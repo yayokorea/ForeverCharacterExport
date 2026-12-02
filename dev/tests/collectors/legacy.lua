@@ -1,9 +1,9 @@
 -- Mocked contract tests for the legacy collector (not a WoW runtime). Every number below is a fixture, not game data.
 -- luacheck: read globals Constants EVALUATION_TREE_FLAG_PROGRESS_BAR LEGACY_TREE_PROFESSIONS LEGACY_TREE_ADVENTURE
 -- luacheck: read globals LEGACY_TREE_PROGRESSION
-local function run()
+local function run(section)
     local addon = AddonUnderTest
-    local section = addon.collectors.legacy(addon)
+    section = section or addon.collectors.legacy(addon)
     local out = addon:NewWriter()
     addon.formatters.legacy(addon, section, out)
     return out:Output(), section
@@ -28,10 +28,10 @@ local CONSTS = {
 local function fixture(options)
     options = options or {}
     local categories = options.categories or { 500, 502, 503 }
-    local info = {
+    local info = options.categoryInfo or {
         [500] = { "Legacy", -1 }, [502] = { "Hunter", 500 }, [503] = { "General", -1 },
     }
-    local counts = { [500] = { 0, 0, 0 }, [502] = { 3, 1, 2 }, [503] = { 1, 0, 1 } }
+    local counts = options.categoryCounts or { [500] = { 0, 0, 0 }, [502] = { 3, 1, 2 }, [503] = { 1, 0, 1 } }
     local achievements = options.achievements or {
         [502] = {
             { 7001, "Mine", 5, true, 1, 2, 3, "Done here", 0, 0, "", false, true },
@@ -41,16 +41,20 @@ local function fixture(options)
         [503] = { { 7100, "General one", 1, false, 0, 0, 0, "x", 0, 0, "", false, false } },
     }
     local criteria = options.criteria or {
+        [7001] = {},
         [7002] = { { "Alt part", 1, true, 1, 1, "", 0 } },
         [7003] = { { "Slay 10", 0, false, 4, 10, "", 1 }, { "Visit", 0, false, 0, 0, "", 0 } },
         [7100] = {},
     }
+    local searchIDs = options.searchIDs or { 7001, 7002, 7003, 7100 }
     local mocks = {
         Constants = { LegacyConsts = options.consts or CONSTS },
         LEGACY_TREE_PROFESSIONS = "Professions Name", LEGACY_TREE_ADVENTURE = "Adventure Name",
         LEGACY_TREE_PROGRESSION = "Progression Name",
         EVALUATION_TREE_FLAG_PROGRESS_BAR = not options.noFlag and 1 or false,
         bit = { band = function(a, b) return (a % (2 * b)) >= b and b or 0 end },
+        GetNumFilteredAchievements = function() return #searchIDs end,
+        GetFilteredAchievementID = function(index) return searchIDs[index] end,
         GetCategoryList = options.categoryList or function() return categories end,
         GetCategoryInfo = function(id) return info[id][1], info[id][2] end,
         GetCategoryNumAchievements = function(id) return unpack(counts[id]) end,
@@ -67,6 +71,7 @@ local function fixture(options)
         C_Traits = {
             GetTraitCurrencyForAchievement = function(currency, id)
                 assert(currency == 700)
+                if id == 7100 then return 0 end
                 return id == 7003 and 3 or 1
             end,
             GetConfigIDByTreeID = options.configByTree or function(tree) return tree * 10 end,
@@ -118,85 +123,108 @@ local function fixture(options)
     return mocks
 end
 
-Tests["collector.legacy.full_read"] = function()
-    WithGlobals(fixture(), function()
-        local text = run()
-        has(text, "faction ID: 900")
-        has(text, "renown level: 2")
-        has(text, "level 2 [level locked=false, milestone, <- current level]")
-        has(text, "level 3 [level locked=true, capstone, <- next reward]: Big Mount (mount 77, account unlock, isCollected=false (meaning unverified))")
-        has(text, "track levels: 3 total, 3 listed (complete)")
-        has(text, "pool: traitCurrencyID 700 (read from tree PROFESSIONS; matches LEGACY_POINTS_TRAIT_CURRENCY_ID)")
-        has(text, "earned (UI shows renown level as points): 2")
-        has(text, "available (unspent, quantity): 5")
-        has(text, "spent (committed, pool-wide): 4")
-        has(text, "maxQuantity (Legacy tree tooltip shows it as 'seasonal cap'): 16")
-        has(text, "relation to maxQuantity not proven): 16")
-        -- source keys stay separate from display names
-        has(text, "tree PROFESSIONS [display=Professions Name] treeID=11 configID=110")
-        has(text, "tree ADVENTURE [display=Adventure Name] treeID=12 configID=120")
-        has(text, "currency 700: spentInTree=4")
-        has(text, "invested node 1 rank 2/3: Perk 160 (spellID 160)")
-        has(text, "no invested nodes (all 1 nodes read with 0 ranks)")
-        -- shared pool counted once, never summed
-        has(text, "shared pool check: currency 700 seen in trees PROFESSIONS, ADVENTURE, PROGRESSION; identical values, counted once, not summed")
-        lacks(text, "spent 12")
-    end)
-end
-
--- Full detail needs Addon.detail.legacy = true; the default (summary) is covered by the tests further down.
-local function withDetail(value, fn)
+local function withOptions(detail, filter, fn)
     local addon = AddonUnderTest
-    local saved = addon.detail
-    addon.detail = value
+    local saved = addon.collectionOptions
+    addon.collectionOptions = { preset = "full", sections = {
+        legacy = { enabled = true, detail = detail, legacyFilter = filter },
+    } }
     local ok, err = pcall(fn)
-    addon.detail = saved
+    addon.collectionOptions = saved
     assert(ok, err)
 end
 
-Tests["collector.legacy.challenges_account_vs_character"] = function()
-    withDetail({ legacy = true }, function() WithGlobals(fixture(), function()
-        local text = run()
-        has(text, "category 502 \"Hunter\" parent=500 total=3 complete=1 incomplete=2 listed=3 [class default tree]")
-        has(text, "default category ID for class: 502")
-        has(text, "[7001] Mine | EARNED by this character | legacy points 1")
-        has(text, "[7002] Alt did it | complete on account, NOT earned by this character | legacy points 1")
-        has(text, "[7003] Kill things | incomplete | legacy points 3 | Do stuff")
-        has(text, "listed summary: earned by this character 1, complete only on other characters 1, incomplete 2")
-        has(text, "challenge detail: 4 listed")
-        has(text, "(complete)")
-        -- criteria only for challenges not earned by this character; progress only with the progress-bar flag
-        has(text, "1: Slay 10 | not done | progress 4/10")
-        has(text, "2: Visit | not done")
-        lacks(text, "raw count")
-        has(text, "7100")
-        has(text, "Detail level: full")
+local function withLimits(overrides, fn)
+    local addon = AddonUnderTest
+    local saved = addon.legacyLimits
+    local limits = {}
+    for key, value in pairs(saved) do limits[key] = value end
+    for key, value in pairs(overrides) do limits[key] = value end
+    addon.legacyLimits = limits
+    local ok, err = pcall(fn)
+    addon.legacyLimits = saved
+    assert(ok, err)
+end
+
+Tests["collector.legacy.full_read"] = function()
+    withOptions("full", "all", function() WithGlobals(fixture(), function()
+        local text, section = run()
+        has(text, "Faction ID: 900")
+        has(text, "renown level: 2")
+        has(text, "level 2 [milestone, current]")
+        has(text, "level 3 [locked, capstone, next]: Big Mount (mount 77, account unlock)")
+        has(text, "track levels: 3 total, 3 listed")
+        has(text, "Point currency: 700")
+        has(text, "Earned (reward-track level): 2")
+        has(text, "Available: 5")
+        has(text, "Spent: 4")
+        has(text, "Seasonal cap: 16")
+        has(text, "Points bar maximum: 16")
+        has(text, "Adventure Name")
+        assert(section.trees[2].sourceKey == "ADVENTURE")
+        has(text, "Points spent: 4")
+        has(text, "invested node 1 rank 2/3: Perk 160 (spellID 160)")
+        has(text, "No invested nodes")
+        lacks(text, "Points spent: 0")
+        lacks(text, "isCollected")
+        assert(section.reward.byLevel[3].rewards.values[1][1].isCollected == false)
     end) end)
 end
 
-Tests["collector.legacy.class_default_listed_first_and_cap_marks_truncation"] = function()
-    local addon = AddonUnderTest
-    local saved = addon.legacyLimits.challengesFull
-    addon.legacyLimits.challengesFull = 2
-    local ok, err = pcall(function()
-        withDetail({ legacy = "full" }, function() WithGlobals(fixture(), function()
-            local text = run()
-            has(text, "challenge detail: 2 listed (cap 2")
-            has(text, "TRUNCATED")
-            has(text, "[7001]")
-            lacks(text, "[7100]")
-            has(text, "listed=2")
-        end) end)
-    end)
-    addon.legacyLimits.challengesFull = saved
-    assert(ok, err)
+Tests["collector.legacy.challenges_account_vs_character"] = function()
+    withOptions("full", "all", function() WithGlobals(fixture(), function()
+        local text = run()
+        has(text, "#### Legacy [500]")
+        has(text, "#### Hunter [502]")
+        has(text, "[7001] Mine | Earned by this character | Legacy points 1")
+        has(text, "[7002] Alt did it | Completed on account | Legacy points 1")
+        has(text, "Completed criteria: 1/1 (Alt part)")
+        has(text, "[7003] Kill things | Legacy points 3 | Do stuff")
+        has(text, "Slay 10: 4/10")
+        has(text, "[7100] General one")
+        has(text, "Challenges shown: 4")
+        lacks(text, "not done")
+        lacks(text, "criteria: none")
+        lacks(text, "Legacy points 0")
+    end) end)
+end
+
+Tests["collector.legacy.blizzard_visibility_is_id_based_and_keeps_ancestors"] = function()
+    local mocks = fixture({ searchIDs = { 7100 }, categoryInfo = {
+        [500] = { "Parent", -1 }, [502] = { "Shared name", -1 }, [503] = { "Shared name", 500 },
+    } })
+    withOptions("full", "all", function() WithGlobals(mocks, function()
+        local text, section = run()
+        has(text, "#### Parent [500]")
+        has(text, "#### Shared name [503]")
+        has(text, "Read entries outside the observed Blizzard results: 3")
+        lacks(text, "#### Shared name [502]")
+        lacks(text, "[7001]")
+        assert(section.challenges.categories[2].id == 502 and section.challenges.listed[1].id == 7001)
+    end) end)
+end
+
+Tests["collector.legacy.class_default_first_and_collection_caps_are_snapshotted"] = function()
+    withOptions("full", "all", function() WithGlobals(fixture(), function()
+        local section, text
+        withLimits({ challengesFull = 2, categories = 2, criteria = 0, visibleIDs = 2 }, function()
+            text, section = run()
+        end)
+        text = run(section)
+        has(text, "Blizzard visibility cap: 2 ID reads")
+        has(text, "Category reads: 2/3 (cap 2)")
+        has(text, "Challenge reads: 2 (cap 2) (collection capped)")
+        has(text, "criteria cap reached")
+        has(text, "[7001]")
+        lacks(text, "[7100]")
+        assert(section.scope.trimmed)
+    end) end)
 end
 
 Tests["collector.legacy.progress_flag_unverified_prints_raw"] = function()
     WithGlobals(fixture({ noFlag = true }), function()
         local text = run()
-        has(text, "raw count 4/10 (progress-bar flag unverified, flags=1)")
-        lacks(text, "progress 4/10")
+        has(text, "Slay 10: raw count 4/10 (progress unverified)")
     end)
 end
 
@@ -204,20 +232,18 @@ Tests["collector.legacy.locked_does_not_report_zero_points"] = function()
     WithGlobals(fixture({ configByTree = function() end, currency = function() end, renownLevels = function() return {} end }),
         function()
             local text = run()
-            has(text, "tree PROFESSIONS")
-            has(text, "<not_collected: no trait config for this tree")
-            has(text, "NOT evidence of zero investment")
-            has(text, "NOT 0 points")
-            has(text, "track levels: <not_collected: GetRenownLevels returned no levels")
-            lacks(text, "available (unspent")
-            lacks(text, "no invested nodes")
+            has(text, "Professions Name: <not_collected")
+            has(text, "points: <not_collected: Legacy point balance unavailable>")
+            has(text, "track levels: <not_collected: reward levels unavailable>")
+            lacks(text, "Available:")
+            lacks(text, "No invested nodes")
         end)
 end
 
 Tests["collector.legacy.renown_zero_is_reported_as_locked_hint"] = function()
     WithGlobals(fixture({ renown = 0 }), function()
         local text = run()
-        has(text, "renown level: 0 (the Legacy UI refuses to open at renown level <= 0")
+        has(text, "renown level: 0 (Legacy locked)")
     end)
 end
 
@@ -225,23 +251,23 @@ Tests["collector.legacy.missing_apis_are_unsupported"] = function()
     WithGlobals({ Constants = false, C_Traits = false, C_MajorFactions = false, GetCategoryList = false,
         C_AddOns = false }, function()
         local text, section = run()
-        has(text, "Constants.LegacyConsts: <unsupported")
+        has(text, "Legacy constants: <unsupported")
         has(text, "reward track: <unsupported")
         has(text, "<unsupported: Constants.LegacyConsts.LEGACY_TREE_PROFESSIONS_ID unavailable")
         has(text, "points: <not_collected")
-        has(text, "challenges: <not_collected: challenge category list unavailable or empty")
+        has(text, "Challenges: <unsupported: function unavailable at runtime [GetCategoryList]>")
         assert(section.challenges.categoryList.status == "unsupported")
-        lacks(text, "available (unspent")
+        lacks(text, "Available:")
     end)
 end
 
 Tests["collector.legacy.staged_changes_are_separate"] = function()
     WithGlobals(fixture({ staged = true }), function()
         local text = run()
-        has(text, "uncommitted staged changes: true")
-        has(text, "available (unspent, quantity): 5")
+        has(text, "Staged changes: true")
+        has(text, "Available: 5")
         has(text, "staged (unapplied) view differs: available=4 spent=5")
-        has(text, "node ranks below may include unapplied changes")
+        has(text, "Node ranks may include staged changes.")
     end)
 end
 
@@ -249,20 +275,19 @@ Tests["collector.legacy.partial_failures_keep_other_reads"] = function()
     local mocks = fixture({ nodeInfo = function(_, node)
         if node == 1 then error("node gone", 0) end
         return { currentRank = FCE_SECRET, ranksPurchased = 0 }
-    end, achievementInfo = function(category, index)
-        if category == 502 and index == 2 then error("achievement boom", 0) end
-        if category == 502 and index == 1 then return 7001, "Mine", 5, true, 1, 2, 3, "d", 0, 0, "", false, true end
-        if category == 502 and index == 3 then return 7003, "Kill things", 5, false, 0, 0, 0, "d", 0, 0, "", false, false end
-        if category == 503 then return 7100, "General one", 1, false, 0, 0, 0, "x", 0, 0, "", false, false end
     end })
+    local read = mocks.GetAchievementInfo
+    mocks.GetAchievementInfo = function(category, index)
+        if category == 502 and index == 2 then error("achievement boom", 0) end
+        return read(category, index)
+    end
     WithGlobals(mocks, function()
         local text = run()
         has(text, "unreadable node 1: <error: node gone [C_Traits.GetNodeInfo]>")
-        has(text, "invested nodes: <not_collected:")
-        lacks(text, "no invested nodes")
-        has(text, "category 502 #2: <error: achievement boom [GetAchievementInfo]>")
-        has(text, "[7001] Mine | EARNED by this character")
-        has(text, "[7003] Kill things | incomplete")
+        lacks(text, "No invested nodes")
+        has(text, "Row 2: <error: achievement boom [GetAchievementInfo]>")
+        has(text, "[7001] Mine | Earned by this character")
+        has(text, "[7003] Kill things")
     end)
 end
 
@@ -270,18 +295,18 @@ Tests["collector.legacy.secret_values_are_restricted"] = function()
     WithGlobals(fixture({ currency = function() return FCE_SECRET end }), function()
         local text = run()
         has(text, "currency: <restricted")
-        has(text, "NOT 0 points")
+        has(text, "points: <not_collected: Legacy point balance unavailable>")
     end)
 end
 
-Tests["collector.legacy.completed_flag_missing_is_unknown_not_incomplete"] = function()
+Tests["collector.legacy.completed_flag_missing_is_unknown"] = function()
     local mocks = fixture({ achievementInfo = function(category, index)
         if category == 502 and index == 1 then return 7001, "Odd", 5, nil, 1, 2, 3, "d", 0, 0, "", false, nil end
     end })
     WithGlobals(mocks, function()
         local text = run()
-        has(text, "[7001] Odd | <not_collected: completed flag missing>")
-        has(text, "unreadable/unknown")
+        has(text, "[7001] Odd | <not_collected: completion flag>")
+        has(text, "Unreadable challenge rows: 3")
     end)
 end
 
@@ -300,37 +325,96 @@ Tests["collector.legacy.never_calls_state_changing_apis"] = function()
     assert(#called == 0, "state-changing API called: " .. table.concat(called, ","))
 end
 
-Tests["collector.legacy.summary_details_only_class_and_my_skills"] = function()
-    local mocks = fixture()
-    -- the character has a skill named like category 503 ("General") -> that category is also detailed
-    mocks.C_SkillInfo = {
-        GetNumSkillLines = function() return 2 end,
-        GetSkillLineInfo = function(i)
-            if i == 1 then return { name = "Header", isHeader = true, skillID = 1 } end
-            return { name = "General", isHeader = false, skillID = 2 }
-        end,
-    }
-    withDetail(nil, function() WithGlobals(mocks, function()
+Tests["collector.legacy.relevant_filter_is_independent_of_detail"] = function()
+    WithGlobals(fixture(), function()
+        for _, detail in ipairs({ "summary", "full" }) do
+            local section
+            withOptions(detail, "relevant", function()
+                local text
+                text, section = run()
+                has(text, "Detail level: " .. detail)
+                has(text, "Filter: Relevant.")
+                has(text, "[7001] Mine")
+                has(text, "[7002] Alt did it")
+                has(text, "[7003] Kill things")
+                lacks(text, "[7100]")
+                has(text, "Confirmed unstarted entries omitted: 1")
+                local last = section.challenges.listed[4]
+                assert(last.id == 7100 and last.criteria.total == 0 and last.relevanceOmitted)
+            end)
+            withOptions(detail, "all", function()
+                has((run()), "[7100]")
+                lacks((run(section)), "[7100]")
+            end)
+        end
+    end)
+end
+
+Tests["collector.legacy.full_preset_defaults_to_all_and_can_override_filter"] = function()
+    local addon = AddonUnderTest
+    local oldDB, oldAccount = addon.db, addon.accountDB
+    addon:InitializeSettings({}, {}, false)
+    local ok, err = pcall(function()
+        WithGlobals(fixture(), function()
+            assert(addon:SetPreset("full"))
+            local text, section = run()
+            assert(section.challenges.cap == 400)
+            has(text, "Detail level: full")
+            has(text, "Filter: All.")
+            has(text, "[7100]")
+            assert(addon:SetSectionOption("legacy", "legacyFilter", "relevant"))
+            text = run()
+            has(text, "Detail level: full")
+            has(text, "Filter: Relevant.")
+            lacks(text, "[7100]")
+        end)
+    end)
+    addon.db, addon.accountDB = oldDB, oldAccount
+    assert(ok, err)
+end
+
+Tests["collector.legacy.completed_locations_are_grouped_with_exact_counts"] = function()
+    local mocks = fixture({ criteria = {
+        [7001] = { { "Punta Verde", 42, true, 1, 1, "", 0 }, { "Mares", 42, false, 0, 1, "", 0 },
+            { "Colina roja", 42, true, 1, 1, "", 0 } },
+    } })
+    WithGlobals(mocks, function()
         local text = run()
-        has(text, "Detail level: summary")
-        has(text, "category 503 \"General\"")
-        has(text, "[my skill]")
-        has(text, "[7001]")
-        has(text, "[7100]")
-        has(text, "Categories matching your profession or skill names: 1 (exact name matches only)")
-        lacks(text, "category 502 \"Hunter\" parent=500 total=3 complete=1 incomplete=2 listed=3 [class default tree] [counts only]")
+        has(text, "Completed criteria: 2/3 (Punta Verde, Colina roja)")
+        lacks(text, "Mares")
+    end)
+end
+
+Tests["collector.legacy.partial_criteria_remain_visible_in_relevant_scope"] = function()
+    local mocks = fixture({ criteria = {
+        [7003] = { { "First location", 42, false, 0, 1, "", 0 }, { "Restricted", 42, FCE_SECRET, 0, 1, "", 0 } },
+    } })
+    withOptions("full", "relevant", function() WithGlobals(mocks, function()
+        local text = run()
+        has(text, "[7003] Kill things")
+        has(text, "Criteria coverage: 1/2 completion flags read")
+        has(text, "Criterion 2: <restricted")
+        lacks(text, "Completed criteria: 0")
+        lacks(text, "Completed criteria observed: 0")
     end) end)
 end
 
-Tests["collector.legacy.summary_lists_unmatched_categories_as_counts_only"] = function()
-    withDetail({}, function() WithGlobals(fixture(), function()
+Tests["collector.legacy.unavailable_visibility_keeps_raw_without_claiming_hidden"] = function()
+    local mocks = fixture({ searchIDs = {} })
+    WithGlobals(mocks, function()
         local text, section = run()
-        -- no skill API in the fixture: only the class category is detailed, 503 shows counts only
-        has(text, "category 503 \"General\" parent=-1 total=1 complete=0 incomplete=1 listed=0 [counts only]")
-        has(text, "[7003]")
-        lacks(text, "[7100]")
-        has(text, "skill line list unreadable")
-        assert(section.challenges.full == false)
+        has(text, "Blizzard visibility: <not_collected: Blizzard challenge search has no results>")
+        lacks(text, "#### Hunter")
+        lacks(text, "hidden")
+        assert(section.challenges.listed[1].id == 7001)
+    end)
+    mocks = fixture({ searchIDs = { FCE_SECRET, 7100 } })
+    withOptions("full", "all", function() WithGlobals(mocks, function()
+        local text, section = run()
+        has(text, "Blizzard visibility: 1 ID reads unavailable")
+        has(text, "[7100] General one")
+        lacks(text, "#### Hunter")
+        assert(section.challenges.visibility.rows[1].status == "restricted")
     end) end)
 end
 
