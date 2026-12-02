@@ -355,7 +355,7 @@ local function buildRows(self, settings, ui)
         else
             button:SetPoint("TOPLEFT", PAD + 104, -12)
         end
-        setTooltip(button, "tooltip.preset")
+        setTooltip(button, preset == "compact" and "tooltip.preset_compact" or "tooltip.preset")
         ui.presetButtons[preset], previous = button, button
     end
 

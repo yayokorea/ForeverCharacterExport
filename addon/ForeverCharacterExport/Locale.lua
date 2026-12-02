@@ -50,6 +50,8 @@ function Addon:GetLocaleKeys()
 end
 
 Addon:RegisterLocale("enUS", {
+    ["tooltip.preset_compact"] = "Apply core character sections and a bag summary to the selected scope."
+        .. " You can enable other sections.",
     ["settings_scope.account"] = "Account defaults",
     ["settings_scope.character"] = "This character",
     ["tooltip.settings_scope_account"] = "Edit shared defaults for characters that inherit them.",

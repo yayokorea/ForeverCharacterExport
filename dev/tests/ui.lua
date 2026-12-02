@@ -289,6 +289,27 @@ Tests["ui.settings_report_tools_return_to_selected_results"] = function()
     end)
 end
 
+Tests["ui.compact_reenable_and_equipment_only_export"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("settings")
+        local ui = Addon.ui
+        click(ui.scopeButtons.character)
+        click(ui.presetButtons.compact)
+        assert(ui.rows.equipment.toggle.checked and not ui.rows.bank.toggle.checked)
+        ui.rows.bank.toggle.checked = true
+        click(ui.rows.bank.toggle)
+        assert(Addon:IsSectionEnabled("bank"))
+        click(findButton("Disable All"))
+        ui.rows.equipment.toggle.checked = true
+        click(ui.rows.equipment.toggle)
+        click(findButton("Export"))
+        local report = Addon.lastReport
+        assert(#report.disabled == #Addon.order - 1)
+        assert(report.options.sections.equipment.enabled and not report.sections.equipment.disabled)
+        for _, name in ipairs(report.disabled) do assert(name ~= "equipment" and report.scope[name].disabled) end
+        assert(Addon:GetPreset() == "standard" and Addon:GetAccountSectionOptions("bank").enabled)
+    end)
+end
 Tests["ui.long_text_is_preserved_and_each_new_result_starts_at_the_top"] = function()
     withUI(nil, function()
         local text = string.rep("Character report\n", 3000)

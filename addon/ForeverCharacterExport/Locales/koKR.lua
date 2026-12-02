@@ -1,6 +1,8 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("koKR", {
+    ["tooltip.preset_compact"] = "선택한 범위에 핵심 캐릭터 구역과 가방 요약을 적용합니다."
+        .. " 다른 구역도 켤 수 있습니다.",
     ["settings_scope.account"] = "계정 기본값",
     ["settings_scope.character"] = "이 캐릭터",
     ["tooltip.settings_scope_account"] = "계정 기본값을 따르는 캐릭터의 공통 설정을 편집합니다.",

@@ -1,6 +1,8 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("deDE", {
+    ["tooltip.preset_compact"] = "Aktiviert wichtige Charakterabschnitte und eine Taschenübersicht."
+        .. " Weitere Abschnitte sind wählbar.",
     ["settings_scope.account"] = "Kontovorgaben",
     ["settings_scope.character"] = "Dieser Charakter",
     ["tooltip.settings_scope_account"] = "Gemeinsame Vorgaben für Charaktere bearbeiten, die sie übernehmen.",

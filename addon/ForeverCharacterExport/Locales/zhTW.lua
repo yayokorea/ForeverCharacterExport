@@ -1,6 +1,7 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhTW", {
+    ["tooltip.preset_compact"] = "在所選範圍內啟用核心角色區段和背包摘要。也可以啟用其他區段。",
     ["settings_scope.account"] = "帳號預設設定",
     ["settings_scope.character"] = "目前角色",
     ["tooltip.settings_scope_account"] = "編輯角色所繼承的帳號預設設定。",
