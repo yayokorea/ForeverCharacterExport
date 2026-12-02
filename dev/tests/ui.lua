@@ -310,7 +310,8 @@ Tests["ui.slash_commands"] = function()
         slash("diag")
         assert(Addon.lastMode == "diag")
         slash("nonsense")
-        assert(Addon.window.edit.text:find("/fce export", 1, true))
+        assert(Addon.window.edit.text:find("/fce help", 1, true))
+        assert(not Addon.window.edit.text:find("\n", 1, true), "unknown commands should get a short hint")
         slash("button")
         assert(Addon.db.minimap.hide == true)
     end)
@@ -321,5 +322,52 @@ Tests["ui.escape_in_the_result_box_closes_the_window"] = function()
         Addon:ShowWindow()
         Addon.window.edit.scripts.OnEscapePressed()
         assert(not Addon.window:IsShown())
+    end)
+end
+
+Tests["ui.slash_help_and_aliases"] = function()
+    withUI(nil, function()
+        local slash = SlashCmdList.FOREVERCHARACTEREXPORT
+        assert(SLASH_FOREVERCHARACTEREXPORT2 == "/charexport")
+        slash("  HeLp  ")
+        local help = Addon.window.edit.text
+        for _, command in ipairs({ "/fce export", "/fce help", "/fce played", "/fce diag", "/fce last",
+            "/fce button", "/fce hide", "/charexport", "/fce all", "/fce window", "/fce toggle" }) do
+            assert(help:find(command, 1, true), command)
+        end
+        assert(Addon.lastReport == nil and not Addon.window.edit.focused)
+        slash("window")
+        assert(not Addon.window:IsShown())
+        slash("toggle")
+        assert(Addon.window:IsShown() and Addon.lastReport == nil)
+        slash("all")
+        assert(Addon.window:IsShown() and Addon.lastReport and Addon.lastMode == "report")
+        assert(Addon.window.edit.focused and Addon.window.edit.highlighted)
+    end)
+end
+
+Tests["ui.slash_played_requests_on_demand_without_opening_the_window"] = function()
+    withUI(nil, function()
+        local slash = SlashCmdList.FOREVERCHARACTEREXPORT
+        local calls, previousRequest = 0, Addon.playedRequest
+        local ok, err = pcall(function()
+            WithGlobals({ print = function() error("addon should not print to chat") end,
+                RequestTimePlayed = function(...)
+                    assert(select("#", ...) == 0, "RequestTimePlayed takes no arguments")
+                    calls = calls + 1
+                end }, function()
+                slash("played")
+                slash("played")
+                assert(calls == 2 and not Addon.window and not Addon.lastReport)
+                assert(Addon.playedRequest == "requested via /fce played")
+            end)
+            WithGlobals({ RequestTimePlayed = false }, function()
+                slash("played")
+                assert(Addon.window:IsShown() and Addon.window.edit.text:find("/played", 1, true))
+                assert(Addon.lastReport == nil)
+            end)
+        end)
+        Addon.playedRequest = previousRequest
+        if not ok then error(err, 0) end
     end)
 end

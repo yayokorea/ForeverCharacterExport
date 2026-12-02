@@ -103,19 +103,18 @@ Addon:On("TIME_PLAYED_MSG", function(self, _, total, level)
     self.playedPersist = saved and "saved" or tostring(reason)
 end)
 
--- RequestTimePlayed is declared in PlayerScriptDocumentation.lua and used by SlashCommands.lua:905. It prints two chat
--- lines, which is accepted. Request once per session at login.
-local requestedTimePlayed = false
-Addon:On("PLAYER_LOGIN", function(self)
-    if requestedTimePlayed then return end
-    requestedTimePlayed = true
+-- PlayerScriptDocumentation.lua declares no arguments, and the native /played calls it without any.
+-- Mainline/ChatFrameOverrides.lua handles TIME_PLAYED_MSG via ChatFrameUtil.DisplayTimePlayed, which uses
+-- AddMessage directly. Request on demand and let the normal event update the snapshot.
+function Addon:RequestPlayedTime()
     if type(RequestTimePlayed) ~= "function" then
         self.playedRequest = "unavailable: RequestTimePlayed missing"
-        return
+        return false
     end
     local ok, err = pcall(RequestTimePlayed)
-    self.playedRequest = ok and "requested at login" or ("failed: " .. tostring(err))
-end)
+    self.playedRequest = ok and "requested via /fce played" or ("failed: " .. tostring(err))
+    return ok
+end
 
 local function ratingBonus(self, constName)
     local index = _G[constName]
@@ -379,7 +378,8 @@ local function format(self, s, out)
     end
 
     out:Add("-- played time")
-    if not self:Describe(s.played) then
+    local playedTag = self:Describe(s.played)
+    if not playedTag then
         local values = s.played.values
         local tail = "[live: TIME_PLAYED_MSG received this session, " .. self:Age(values[3]) .. "]"
         out:Add("played total: " .. duration(values[1]) .. " " .. tail)
@@ -390,10 +390,13 @@ local function format(self, s, out)
             out:Add("played total: " .. duration(data.total))
             out:Add("played this level: " .. duration(data.level))
         else
-            out:Add("played: " .. self:Describe(s.played))
+            out:Add("played: " .. playedTag)
         end
+        out:Add("played refresh: use /fce played or /played, then export again")
     end
-    out:Add("played request: " .. tostring(s.playedRequest or "<not_collected: RequestTimePlayed not called yet>"))
+    if s.playedRequest then
+        out:Add("played request: " .. s.playedRequest)
+    end
     if s.playedPersist and s.playedPersist ~= "saved" then
         out:Add("played persist: <error: " .. s.playedPersist .. ">")
     end
