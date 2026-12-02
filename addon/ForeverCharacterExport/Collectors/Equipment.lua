@@ -65,8 +65,11 @@ function Addon:ReadSpellDescription(spellID, probe)
     return result
 end
 
+local TOOLTIP_LINE_FIELDS = { "type", "leftText", "rightText" }
+
 function Addon:ReadTooltipLines(api, ...)
-    local result = self:ProbeFields(api, { "lines" }, ...)
+    -- TooltipDataLine entries carry ColorMixin fields (leftColor/rightColor, args.colorVal) with function members.
+    local result = self:ProbeListField(api, "lines", TOOLTIP_LINE_FIELDS, ...)
     local data = self:Val(result)
     if returnedNothing(result) then
         return resultState(self, result, "not_collected", "tooltip data unavailable")

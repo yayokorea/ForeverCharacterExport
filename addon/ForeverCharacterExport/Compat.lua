@@ -59,10 +59,49 @@ function Addon:Failure(value)
     return self:State("error", type(value) == "string" and value or "non-string error")
 end
 
--- Shared by Probe and ProbeFields. fields == nil copies every return value whole; fields = { "name", ... } copies
--- only those keys of the FIRST return (a table). The other keys are never read, so a struct that also carries
--- function/userdata members (for example a mixin-style color object) does not fail the whole read.
-local function probeInternal(self, path, fields, ...)
+local function pickObject(value, fields, depth, budget)
+    if not accessible(value) then
+        error("FCE_RESTRICTED", 0)
+    end
+    if type(value) ~= "table" then
+        return copy(value, {}, depth, budget)
+    end
+    local picked = {}
+    for _, key in ipairs(fields) do
+        picked[key] = copy(value[key], {}, depth + 1, budget)
+    end
+    return picked
+end
+
+local function pickListField(value, listKey, itemFields, budget)
+    if not accessible(value) then
+        error("FCE_RESTRICTED", 0)
+    end
+    if type(value) ~= "table" then
+        return value
+    end
+    local raw = value[listKey]
+    if not accessible(raw) then
+        error("FCE_RESTRICTED", 0)
+    end
+    if type(raw) ~= "table" then
+        return { [listKey] = copy(raw, {}, 1, budget) }
+    end
+    local list = {}
+    for index, row in ipairs(raw) do
+        budget.count = budget.count + 1
+        if budget.count > 100000 then
+            error("FCE_VALUE_LIMIT", 0)
+        end
+        list[index] = pickObject(row, itemFields, 2, budget)
+    end
+    return { [listKey] = list }
+end
+
+-- Shared by Probe, ProbeFields, and ProbeListField. project == nil copies every return value whole; otherwise project
+-- narrows the FIRST return value before copying so unread function/userdata members (such as mixin-style color
+-- objects) do not fail the read.
+local function probeInternal(self, path, project, ...)
     local fn = _G
     for part in string.gmatch(path, "[^.]+") do
         if type(fn) ~= "table" then
@@ -84,18 +123,8 @@ local function probeInternal(self, path, fields, ...)
     local arguments = pack(...)
     local ok, values = pcall(function()
         local returned = pack(fn(unpack(arguments, 1, arguments.n)))
-        if fields then
-            local first = returned[1]
-            if not accessible(first) then
-                error("FCE_RESTRICTED", 0)
-            end
-            if type(first) == "table" then
-                local picked = {}
-                for _, key in ipairs(fields) do
-                    picked[key] = copy(first[key], {}, 1, { count = 0 })
-                end
-                returned[1] = picked
-            end
+        if project then
+            returned[1] = project(returned[1])
         end
         return copy(returned, {}, 0, { count = 0 })
     end)
@@ -121,7 +150,16 @@ end
 
 -- Probe that keeps only the listed scalar fields of the first (table) return value.
 function Addon:ProbeFields(path, fields, ...)
-    return probeInternal(self, path, fields, ...)
+    return probeInternal(self, path, function(first)
+        return pickObject(first, fields, 0, { count = 0 })
+    end, ...)
+end
+
+-- Probe that keeps only one list field of the first (table) return value and only itemFields from each list entry.
+function Addon:ProbeListField(path, listKey, itemFields, ...)
+    return probeInternal(self, path, function(first)
+        return pickListField(first, listKey, itemFields, { count = 0 })
+    end, ...)
 end
 
 function Addon:First(result)

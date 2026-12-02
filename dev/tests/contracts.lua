@@ -252,3 +252,34 @@ Tests["core.addon_loaded_reads_guarded_toc_version"] = function()
     Addon.db, Addon.accountDB, Addon.lastReport, Addon.version = db, account, last, version
     assert(ok, err)
 end
+
+Tests["core.probe_list_field_ignores_unread_mixin_and_guards_selected_values"] = function()
+    local colorMixin = { r = 1, g = 1, b = 1, GetRGB = function() return 1, 1, 1 end }
+    WithGlobals({
+        ProbeTooltipLike = function()
+            return {
+                lines = {
+                    { type = 22, leftText = "Helm", leftColor = colorMixin, args = { { colorVal = colorMixin } } },
+                    { type = 0, leftText = "25 Mana", rightText = "Instant", rightColor = colorMixin },
+                },
+                ignoredFn = function() end,
+            }
+        end,
+        ProbeTooltipSecretLine = function()
+            return { lines = { { type = 0, leftText = FCE_SECRET, leftColor = colorMixin } } }
+        end,
+        ProbeTooltipSecretList = function()
+            return { lines = FCE_SECRET }
+        end,
+    }, function()
+        local r = Addon:ProbeListField("ProbeTooltipLike", "lines", { "type", "leftText", "rightText" })
+        assert(r.status == "ok")
+        local data = Addon:Val(r)
+        assert(#data.lines == 2 and data.lines[1].type == 22 and data.lines[1].leftText == "Helm")
+        assert(data.lines[1].leftColor == nil and data.lines[1].args == nil)
+        assert(data.lines[2].rightText == "Instant" and data.lines[2].rightColor == nil)
+
+        assert(Addon:ProbeListField("ProbeTooltipSecretLine", "lines", { "type", "leftText" }).status == "restricted")
+        assert(Addon:ProbeListField("ProbeTooltipSecretList", "lines", { "type", "leftText" }).status == "restricted")
+    end)
+end

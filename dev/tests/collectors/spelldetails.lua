@@ -500,8 +500,10 @@ Tests["collector.spelldetails.cast_range_and_level_zero_require_evidence"] = fun
     mocks.C_TooltipInfo = { GetSpellByID = function(id)
         assert(id == 1 or id == 2 or id == 4, "only zero active spells need tooltip evidence")
         if id == 4 then return end
-        return { lines = { { type = 13, leftText = "Name" },
-            { type = 0, leftText = "25 Mana", rightText = id == 1 and "Sofort" or "Kanalisiert" } } }
+        local color = { r = 1, g = 1, b = 1, GetRGB = function() return 1, 1, 1 end }
+        return { lines = { { type = 13, leftText = "Name", leftColor = color },
+            { type = 0, leftText = "25 Mana", rightText = id == 1 and "Sofort" or "Kanalisiert",
+                leftColor = color, rightColor = color } } }
     end }
     WithGlobals(mocks, function()
         local text, section = run(true)

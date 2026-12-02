@@ -1,0 +1,2147 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ForeverCharacterExport UI Preview — 재설계안</title>
+<style>
+  :root {
+    --window: #16181a;
+    --header: #1e1f22;
+    --border: #3d4045;
+    --line: #2e3036;
+    --panel: #0f1012;
+    --stripe: #1a1c1f;
+    --row-hover: rgba(255, 235, 190, 0.06);
+    --notice: #241f19;
+    --accent: #c2a678;
+    --text: #ebe8e0;
+    --muted: #a8adb5;
+    --dim: #737882;
+    --button: #282a2d;
+    --button-hover: #33363b;
+    --primary: #57452b;
+    --primary-hover: #6b5434;
+    --ok: #a6c9ab;
+    --info: #abc2db;
+    --warn: #e8bf75;
+    --error: #f0968f;
+    --stale: #d1ba94;
+    --action: #f7cc7d;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: radial-gradient(circle at 25% 20%, #1c2229 0%, #0b0d10 65%, #07080a 100%);
+    color: var(--text);
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
+    font-size: 13px;
+    user-select: none;
+    overflow: hidden;
+  }
+
+  .sandbox-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 40px;
+    background: rgba(10, 12, 15, 0.94);
+    border-bottom: 1px solid #262930;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 14px;
+    z-index: 900;
+    font-size: 12px;
+    color: var(--muted);
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .sandbox-bar strong { color: var(--accent); margin-right: 4px; }
+  .sandbox-sep { width: 1px; height: 18px; background: #2c3038; margin: 0 3px; flex-shrink: 0; }
+  .sb-btn {
+    background: #1d2026;
+    color: #cfd4dc;
+    border: 1px solid #323640;
+    border-radius: 3px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font-family: inherit;
+    flex-shrink: 0;
+  }
+  .sb-btn:hover { background: #292d36; color: #fff; }
+  .sb-btn.active { background: #3b3122; border-color: var(--accent); color: #f5e6cc; }
+  .sandbox-hint { margin-left: auto; color: var(--dim); font-size: 11px; }
+
+  .stage {
+    position: fixed;
+    inset: 40px 0 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .minimap-wrap {
+    position: fixed;
+    top: 56px;
+    right: 22px;
+    width: 108px;
+    height: 108px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 45% 45%, #2c3a2b 0%, #1d2720 55%, #111618 100%);
+    border: 2px solid #494235;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255,255,255,0.22);
+    font-size: 11px;
+    z-index: 10;
+  }
+  .minimap-btn {
+    position: absolute;
+    left: -12px;
+    bottom: 12px;
+    width: 31px;
+    height: 31px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #5c492d, #261e14);
+    border: 2px solid var(--accent);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #f5dfb4;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .minimap-btn:hover { transform: scale(1.06); filter: brightness(1.15); }
+  .minimap-btn.hidden { display: none; }
+
+  .fce-window {
+    position: absolute;
+    width: 780px;
+    height: 600px;
+    min-width: 610px;
+    min-height: 440px;
+    max-width: 1320px;
+    max-height: calc(100vh - 64px);
+    background: var(--window);
+    border: 1px solid var(--border);
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    container-type: inline-size;
+  }
+  .fce-window.hidden { display: none; }
+  .fce-rule { height: 2px; background: var(--accent); flex-shrink: 0; }
+
+  .fce-header {
+    height: 48px;
+    background: var(--header);
+    border-bottom: 1px solid var(--line);
+    padding: 0 12px 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    cursor: move;
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+  .fce-title { font-size: 14.5px; font-weight: 700; color: var(--text); letter-spacing: -0.2px; }
+  .fce-version { font-size: 11px; color: var(--dim); }
+
+  .fce-tabs {
+    display: flex;
+    align-items: stretch;
+    height: 100%;
+    margin-left: 8px;
+    gap: 2px;
+  }
+  .fce-tab {
+    position: relative;
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 0 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .fce-tab:hover { color: var(--text); background: rgba(255,255,255,0.03); }
+  .fce-tab.active { color: #f6e7c8; }
+  .fce-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--action); }
+  .tab-dot.error { background: var(--error); }
+  .tab-dot.hidden { display: none; }
+
+  .header-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .fce-close {
+    width: 28px;
+    height: 28px;
+    background: var(--button);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .fce-close:hover { background: #3a2626; border-color: #704040; color: #ffd4d4; }
+
+  .btn {
+    background: var(--button);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+    padding: 0 11px;
+    height: 28px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--button-hover); border-color: #464952; }
+  .btn:active:not(:disabled) { filter: brightness(0.88); }
+  .btn:disabled { opacity: 0.42; cursor: default; }
+  .btn-primary {
+    background: var(--primary);
+    border-color: var(--accent);
+    color: #fff6e5;
+    font-weight: 600;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: #dec496; }
+  .btn-sm { height: 25px; font-size: 11.5px; padding: 0 9px; }
+
+  .btn-sync {
+    background: rgba(87, 69, 43, 0.45);
+    border: 1px solid var(--accent);
+    color: #f7e6c4;
+    height: 25px;
+    font-size: 11.5px;
+    padding: 0 10px;
+  }
+  .btn-sync:hover:not(:disabled) { background: rgba(112, 87, 52, 0.65); }
+  .btn-sync:disabled {
+    background: #1a1c20;
+    border-color: var(--line);
+    color: var(--dim);
+    opacity: 0.85;
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: #101215;
+    border: 1px solid var(--line);
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 11.5px;
+    height: 21px;
+    padding: 0 10px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active {
+    background: #2b2722;
+    border-color: rgba(194, 166, 120, 0.65);
+    color: #f6e7c8;
+    font-weight: 600;
+  }
+  .seg-badge {
+    font-size: 10px;
+    padding: 0 5px;
+    height: 14px;
+    line-height: 14px;
+    border-radius: 7px;
+    background: rgba(194, 166, 120, 0.28);
+    color: #f5dfb4;
+  }
+
+  .mini-seg {
+    display: inline-flex;
+    background: #101215;
+    border: 1px solid #30333b;
+    padding: 1px;
+    gap: 1px;
+    flex-shrink: 0;
+  }
+  .mini-seg button {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--dim);
+    font-family: inherit;
+    font-size: 11px;
+    height: 20px;
+    padding: 0 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .mini-seg button:hover { color: var(--text); }
+  .mini-seg button.active {
+    background: #272a30;
+    border-color: #4b4f5a;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .mini-seg button.active.expanded {
+    background: rgba(87, 69, 43, 0.55);
+    border-color: rgba(194, 166, 120, 0.7);
+    color: #f7e7c8;
+  }
+
+  .btn-count {
+    background: #1a1c20;
+    border: 1px solid #353840;
+    color: #d9d5cc;
+    height: 22px;
+    font-size: 11px;
+    padding: 0 7px;
+    cursor: pointer;
+    font-family: inherit;
+    flex-shrink: 0;
+  }
+  .btn-count:hover { border-color: var(--accent); color: #fff; }
+
+  .fce-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .view {
+    flex: 1;
+    min-height: 0;
+    display: none;
+    flex-direction: column;
+    padding: 12px 16px 14px;
+    gap: 10px;
+  }
+  .view.active { display: flex; }
+  .spacer { margin-left: auto; }
+
+  /* RESULT TAB */
+  .result-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .meta-pill {
+    color: var(--muted);
+    font-size: 11.5px;
+    background: #111316;
+    border: 1px solid var(--line);
+    padding: 3px 9px;
+    white-space: nowrap;
+  }
+  .meta-pill strong { color: #ebd9b8; font-weight: 600; }
+
+  .summary-strip {
+    background: #121417;
+    border: 1px solid var(--line);
+    padding: 6px 11px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 12px;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .summary-strip:hover { border-color: #464952; background: #17191d; }
+  .sum-item { display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .dot-ok { background: var(--ok); }
+  .dot-stale { background: var(--stale); }
+  .dot-warn { background: var(--warn); }
+  .dot-error { background: var(--error); }
+  .sum-link { margin-left: auto; color: var(--dim); font-size: 11.5px; }
+  .summary-strip:hover .sum-link { color: var(--accent); }
+
+  .result-panel {
+    flex: 1;
+    min-height: 120px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .result-panel-head {
+    padding: 7px 12px;
+    border-bottom: 1px solid #1d1f24;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .result-panel-title { color: var(--accent); font-weight: 700; font-size: 12.5px; }
+  .result-panel-size { color: var(--muted); font-size: 11.5px; }
+  .result-panel-time { color: var(--dim); font-size: 11px; }
+  .result-panel-copy { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+  .result-panel-copy.copied { color: var(--ok); font-weight: 600; }
+
+  .result-textarea {
+    flex: 1;
+    width: 100%;
+    background: transparent;
+    border: none;
+    outline: none;
+    resize: none;
+    color: var(--text);
+    font-family: "D2Coding", "Consolas", "Malgun Gothic", monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    padding: 10px 12px;
+    user-select: text;
+  }
+
+  .notice-box {
+    background: var(--notice);
+    border: 1px solid rgba(194, 166, 120, 0.5);
+    padding: 8px 12px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .notice-box.hidden { display: none; }
+  .notice-body { flex: 1; min-width: 0; }
+  .notice-title { color: var(--accent); font-weight: 700; font-size: 12px; margin-bottom: 3px; }
+  .notice-list { margin: 0; padding: 0; list-style: none; font-size: 11.5px; line-height: 1.5; color: var(--text); }
+
+  /* SECTIONS TAB */
+  .sections-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .bar-label { color: var(--dim); font-size: 11px; }
+
+  .sections-wrap {
+    flex: 1;
+    min-height: 160px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .col-headers {
+    display: grid;
+    grid-template-columns: 176px 1fr auto;
+    align-items: center;
+    padding: 0 18px 6px 10px;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .master-check-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .col-right { text-align: right; padding-right: 4px; }
+
+  .sections-panel {
+    flex: 1;
+    min-height: 0;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .group-header {
+    background: #14161a;
+    border-top: 1px solid #23262c;
+    border-bottom: 1px solid #202329;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .group-header:first-child { border-top: none; }
+  .group-count { color: var(--dim); font-weight: 400; }
+
+  .sec-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 176px 1fr auto;
+    align-items: center;
+    min-height: 33px;
+    padding: 0 8px 0 10px;
+    gap: 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.025);
+  }
+  .sec-row.stripe { background: var(--stripe); }
+  .sec-row:hover { background: var(--row-hover); }
+  .sec-row.overridden::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 3px;
+    bottom: 3px;
+    width: 2px;
+    background: var(--accent);
+  }
+
+  .sec-check-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    min-width: 0;
+    height: 100%;
+    padding: 4px 0;
+  }
+  .sec-check {
+    width: 15px;
+    height: 15px;
+    border: 1px solid #595d66;
+    background: #121417;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: #f3c85b;
+    font-weight: 800;
+  }
+  .sec-check.checked { border-color: #9e8453; background: #231e15; }
+  .sec-check.partial { border-color: #8b7a58; background: #1e1b15; color: var(--accent); }
+  .sec-name {
+    color: var(--text);
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sec-row.disabled-row .sec-name { color: var(--dim); }
+
+  .sec-status {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    font-size: 11.5px;
+    height: 100%;
+  }
+  .sec-status-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-ok { color: var(--ok); }
+  .st-off { color: var(--muted); }
+  .st-info { color: var(--info); }
+  .st-warn { color: var(--warn); }
+  .st-error { color: var(--error); font-weight: 600; }
+  .st-stale { color: var(--stale); }
+  .st-action { color: var(--action); font-weight: 600; }
+
+  .info-hint {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 1px solid rgba(168, 173, 181, 0.35);
+    color: var(--dim);
+    font-size: 9px;
+    flex-shrink: 0;
+  }
+  .sec-row:hover .info-hint { border-color: var(--accent); color: var(--accent); }
+
+  .sec-scope-col {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    min-width: 0;
+  }
+  .scope-caption {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: right;
+  }
+  .scope-caption.expanded { color: #dfd0b4; }
+  .scope-caption.plain { color: #545963; }
+
+  @container (max-width: 670px) {
+    .scope-caption.hide-narrow { display: none; }
+  }
+
+  .reset-one {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    background: rgba(87, 69, 43, 0.35);
+    border: 1px solid rgba(194, 166, 120, 0.55);
+    color: #f3dfb8;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .reset-one:hover { background: var(--primary); color: #fff; }
+  .reset-slot { width: 22px; height: 22px; flex-shrink: 0; }
+
+  /* PREFERENCES TAB */
+  .prefs-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-right: 4px;
+  }
+  .pref-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .pref-card-title {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pref-card-sub { color: var(--dim); font-weight: 400; font-size: 11px; }
+  .pref-card-desc { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+  .pref-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .lang-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .lang-opt {
+    background: var(--button);
+    border: 1px solid var(--line);
+    color: var(--text);
+    height: 26px;
+    font-size: 11.5px;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .lang-opt:hover { background: var(--button-hover); }
+  .lang-opt.active { background: var(--primary); border-color: var(--accent); color: #fff6e5; font-weight: 600; }
+
+  .sections-panel::-webkit-scrollbar,
+  .result-textarea::-webkit-scrollbar,
+  .prefs-scroll::-webkit-scrollbar { width: 10px; }
+  .sections-panel::-webkit-scrollbar-track,
+  .result-textarea::-webkit-scrollbar-track,
+  .prefs-scroll::-webkit-scrollbar-track { background: #17191d; border-left: 1px solid #24272d; }
+  .sections-panel::-webkit-scrollbar-thumb,
+  .result-textarea::-webkit-scrollbar-thumb,
+  .prefs-scroll::-webkit-scrollbar-thumb { background: #555a63; border: 2px solid #17191d; }
+  .sections-panel::-webkit-scrollbar-thumb:hover,
+  .result-textarea::-webkit-scrollbar-thumb:hover,
+  .prefs-scroll::-webkit-scrollbar-thumb:hover { background: #878e9b; }
+
+  .wow-tooltip {
+    position: fixed;
+    max-width: 340px;
+    background: rgba(12, 13, 17, 0.97);
+    border: 1px solid #b59b6d;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85), inset 0 0 0 1px rgba(0,0,0,0.7);
+    padding: 8px 10px;
+    pointer-events: none;
+    z-index: 1000;
+    display: none;
+    line-height: 1.48;
+    font-size: 12px;
+  }
+  .wow-tooltip.show { display: block; }
+  .tt-title { color: #ffd966; font-weight: 700; margin-bottom: 3px; }
+  .tt-status { color: #ebe8e0; margin-bottom: 3px; }
+  .tt-reason { color: #c8c5bc; font-size: 11.5px; white-space: pre-line; }
+  .tt-diff {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px solid #2b2d34;
+    font-size: 11.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tt-diff-row { color: #a8adb5; }
+  .tt-diff-row.cur { color: #f6e7c8; }
+  .tt-scope { color: #8f95a0; font-size: 11px; margin-top: 4px; border-top: 1px solid #2b2d34; padding-top: 4px; }
+
+  .resize-grip {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    background:
+      linear-gradient(135deg, transparent 45%, #5a5e68 45%, #5a5e68 55%, transparent 55%),
+      linear-gradient(135deg, transparent 70%, #5a5e68 70%, #5a5e68 80%, transparent 80%);
+    opacity: 0.7;
+  }
+  .resize-grip:hover { opacity: 1; }
+
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #23201b;
+    border: 1px solid var(--accent);
+    color: #f7e9cc;
+    padding: 7px 14px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.7);
+    z-index: 1100;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+  <!-- Preview Sandbox Controls -->
+  <div class="sandbox-bar">
+    <strong>UI 재설계 미리보기</strong>
+    <button class="sb-btn active" id="modeImproved">개선안 모드</button>
+    <button class="sb-btn" id="modeLegacy">기존 상태 비교</button>
+    <div class="sandbox-sep"></div>
+    <span>시나리오:</span>
+    <button class="sb-btn" id="scenNormal">방금 내보내기</button>
+    <button class="sb-btn" id="scenChar21">캐릭터 21개 재정의</button>
+    <button class="sb-btn" id="scenLegacyOpen">유산 창 열림</button>
+    <button class="sb-btn" id="scenError">오류 발생</button>
+    <div class="sandbox-sep"></div>
+    <span>창 폭:</span>
+    <button class="sb-btn" data-w="610" data-h="500">610 (최소)</button>
+    <button class="sb-btn active" data-w="780" data-h="600">780 (기본)</button>
+    <button class="sb-btn" data-w="920" data-h="650">920 (넓게)</button>
+    <div class="sandbox-sep"></div>
+    <button class="sb-btn active" id="toggleGroups">그룹핑 ON</button>
+    <button class="sb-btn" id="sbLangToggle">KO / EN 전환</button>
+  </div>
+
+  <div class="stage">
+    <div class="minimap-wrap" id="minimapWrap">
+      <span id="minimapZone">모단 호수</span>
+      <div class="minimap-btn" id="minimapBtn">F</div>
+    </div>
+
+    <div class="fce-window" id="fceWindow">
+      <div class="fce-rule"></div>
+
+      <div class="fce-header" id="fceHeader">
+        <div class="brand">
+          <span class="fce-title" id="uiTitle"></span>
+          <span class="fce-version">v0.6.0</span>
+        </div>
+
+        <div class="fce-tabs">
+          <button class="fce-tab" id="tabResult"></button>
+          <button class="fce-tab active" id="tabSections">
+            <span id="tabSectionsText"></span>
+            <span class="tab-dot hidden" id="sectionsDot"></span>
+          </button>
+          <button class="fce-tab" id="tabPrefs"></button>
+        </div>
+
+        <div class="header-actions">
+          <button class="btn btn-primary" id="btnGlobalExport"></button>
+          <button class="fce-close" id="btnClose">X</button>
+        </div>
+      </div>
+
+      <div class="fce-body">
+        <!-- TAB 1: RESULT -->
+        <div class="view" id="viewResult">
+          <div class="result-toolbar">
+            <button class="btn btn-primary btn-sm" id="btnSelect"></button>
+            <div class="segmented" id="outputKindGroup">
+              <button class="seg-btn active" data-kind="report" id="btnKindReport"></button>
+              <button class="seg-btn" data-kind="diag" id="btnKindDiag"></button>
+            </div>
+            <button class="btn btn-sm" id="btnLast"></button>
+            <button class="btn btn-sm" id="btnPlayed"></button>
+            <div class="spacer"></div>
+            <span class="meta-pill" id="resultMetaPill"></span>
+          </div>
+
+          <div class="summary-strip" id="summaryStrip"></div>
+
+          <div class="result-panel">
+            <div class="result-panel-head">
+              <span class="result-panel-title" id="resultTitle"></span>
+              <span class="result-panel-size" id="resultSize"></span>
+              <span class="result-panel-time" id="resultTime"></span>
+              <span class="result-panel-copy" id="copyHint"></span>
+            </div>
+            <textarea class="result-textarea" id="resultText" readonly spellcheck="false"></textarea>
+          </div>
+
+          <div class="notice-box" id="noticeBox">
+            <div class="notice-body">
+              <div class="notice-title" id="noticeTitle"></div>
+              <ul class="notice-list" id="noticeList"></ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: SECTIONS -->
+        <div class="view active" id="viewSections">
+          <div class="sections-bar">
+            <div class="segmented" id="scopeGroup">
+              <button class="seg-btn active" data-scope="account" id="btnScopeAccount"></button>
+              <button class="seg-btn" data-scope="character" id="btnScopeCharacter">
+                <span id="scopeCharText"></span>
+                <span class="seg-badge" id="charOverrideBadge" style="display:none;">0</span>
+              </button>
+            </div>
+
+            <button class="btn btn-sync" id="btnSyncAll"></button>
+
+            <div class="spacer"></div>
+
+            <span class="bar-label" id="lblPreset"></span>
+            <div class="segmented" id="presetGroup">
+              <button class="seg-btn" data-preset="compact"></button>
+              <button class="seg-btn" data-preset="standard"></button>
+              <button class="seg-btn active" data-preset="full"></button>
+            </div>
+          </div>
+
+          <div class="sections-wrap">
+            <div class="col-headers">
+              <span class="master-check-wrap" id="masterCheckWrap">
+                <span class="sec-check checked" id="masterCheck">✓</span>
+                <span id="hdrSections"></span>
+              </span>
+              <span id="hdrStatus"></span>
+              <span class="col-right" id="hdrDetail"></span>
+            </div>
+            <div class="sections-panel" id="sectionsPanel"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: PREFERENCES -->
+        <div class="view" id="viewPrefs">
+          <div class="prefs-scroll">
+            <div class="pref-card">
+              <div class="pref-card-title">
+                <span id="prefLangTitle"></span>
+                <span class="pref-card-sub" id="prefLangSub"></span>
+              </div>
+              <div class="lang-grid" id="langGrid"></div>
+            </div>
+
+            <div class="pref-card">
+              <div class="pref-card-title">
+                <span id="prefMinimapTitle"></span>
+              </div>
+              <div class="pref-row">
+                <button class="btn btn-sm" id="btnClickMode"></button>
+                <button class="btn btn-sm" id="btnToggleMinimap"></button>
+                <button class="btn btn-sm" id="btnResetWindow"></button>
+              </div>
+              <div class="pref-card-desc" id="prefMinimapDesc"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="resize-grip" id="resizeGrip"></div>
+    </div>
+  </div>
+
+  <div class="wow-tooltip" id="tooltip"></div>
+  <div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  // Complete koKR + enUS UI string catalog
+  const I18N = {
+    ko: {
+      title: "Forever 캐릭터 내보내기",
+      minimapZone: "모단 호수",
+      headerTooltip: "드래그로 이동 · 더블클릭으로 크기/위치 초기화",
+      closeTooltip: "닫기 (Esc)",
+      resizeTooltip: "드래그하여 크기 조절",
+      tabResult: "결과",
+      tabSections: "수집 항목",
+      tabPrefs: "환경 설정",
+      exportBtn: "내보내기",
+      selectCopy: "전체 선택 · 복사",
+      kindReport: "보고서",
+      kindDiag: "진단 원본",
+      lastBtn: "최근 기록",
+      playedBtn: "플레이 시간 갱신",
+      presetLabel: "프리셋",
+      presetCompact: "간략",
+      presetStandard: "표준",
+      presetFull: "전체",
+      charOverrideTag: " (캐릭터 재정의)",
+      summaryStripTitle: "클릭하여 수집 항목 탭에서 상세 상태 확인",
+      sumOk: "정상",
+      sumStale: "저장 기록",
+      sumAction: "창 열기 필요",
+      sumWarn: "일부 수집",
+      sumError: "오류",
+      sumLink: "수집 항목에서 조정 →",
+      titleReport: "내보내기 결과",
+      titleDiag: "진단 원본",
+      sizeFmt: (l, c) => `${l}줄   ${c.toLocaleString()}자`,
+      copyHint: "Ctrl+C 복사",
+      copiedHint: "선택 및 복사됨 ✓",
+      noticeTitle: n => `수집에 필요한 조치 (${n}개)`,
+      noticeLegacy: "유산 도전과제 창을 열어(검색어 비움) 목록이 뜬 뒤 다시 내보내세요.",
+
+      scopeAccount: "계정 기본값",
+      scopeCharacter: "이 캐릭터",
+      syncChar: n => `계정과 동기화 (${n})`,
+      syncedChar: "계정과 동기화됨",
+      resetAcc: n => `프리셋 초기화 (${n})`,
+      usingPreset: "프리셋 기본값 사용 중",
+      masterCheckTip: "현재 범위의 모든 구역을 한 번에 켜거나 끕니다",
+      hdrSections: (on, total) => `수집 항목 (${on}/${total})`,
+      hdrStatus: "최근 상태",
+      hdrDetail: "상세 / 옵션",
+
+      lblSummary: "요약",
+      lblFull: "상세",
+      lblReagents: "재료 포함",
+      lblRelevant: "관련",
+      lblAll: "전체",
+      recipeCountFmt: n => `${n}개`,
+      recipeCountTipTitle: "열린 제작 창 최대 개수",
+      recipeCountTipBody: "클릭하여 15 → 50 → 100 → 200개 순환",
+      diffTipTitle: (name, rightLbl) => `${name} — 요약 / ${rightLbl} 차이`,
+      legacyFilterTipTitle: "유산 도전과제 필터",
+      resetOneTitle: "이 항목만 초기화",
+      resetOneChar: "캐릭터 별도 설정을 지우고 계정 기본값을 따릅니다.",
+      resetOneAcc: "계정 변경을 지우고 프리셋 원래 값을 따릅니다.",
+      ovNoteChar: "이 캐릭터에서 별도 설정됨",
+      ovNoteAcc: "계정 프리셋에서 별도 변경됨",
+
+      presetHints: {
+        compact: "핵심 8개 구역만 켜고 전부 요약 (가장 짧은 출력)",
+        standard: "21개 전부 켜고 요약 중심 · 전문기술 재료(15개) · 유산 관련 항목",
+        full: "21개 전부 상세 · 완료 퀘스트 전체 · 주문 설명 250개 · 재료 200개",
+      },
+
+      prefLangTitle: "UI 언어",
+      prefLangSub: "즉시 반영 (보고서 본문 영어 유지)",
+      prefMinimapTitle: "미니맵 버튼 & 창",
+      clickWindow: "왼쪽 클릭: 창 열기/닫기",
+      clickExport: "왼쪽 클릭: 바로 내보내기",
+      hideMinimap: "미니맵 버튼 숨기기",
+      showMinimap: "미니맵 버튼 표시",
+      resetWindow: "창 위치·크기 초기화",
+      prefMinimapDesc: "미니맵 버튼을 숨겨도 애드온 컴파트먼트, 단축키(Esc → 단축키), 또는 /fce 명령어로 언제든 열 수 있습니다.",
+      langAuto: "게임 언어 사용",
+
+      stOk: "정상",
+      stOff: "꺼짐",
+      stOffNext: "꺼짐 (다음부터)",
+      stOnNext: "켜짐 (다음부터)",
+      stOnNextReason: "다음 내보내기부터 수집됩니다.",
+      stError: "수집 오류",
+      stErrorReason: "툴팁 API 호출 중 오류 발생 (FCE_UNSUPPORTED_VALUE_TYPE)",
+      stSaved: age => `기록 (${age})`,
+      stOpenWindow: "창 열기 필요",
+      legacyCharRestricted: "현재 생명력 및 자원 읽기 제한 ...",
+      legacyManaRestricted: "현재 마나 읽기 제한 (주 자원) ...",
+      legacyPartial: "일부만 수집함 ...",
+      legacyTrainer: "상급자 기술 목록 미수집 (선택) ...",
+      legacyBank: "저장된 은행 기록 (17일 전)",
+      legacyFlight: "저장된 비행 경로 기록 (2분 전) ...",
+      legacyProf: "저장된 제작법 기록 (7시간 전)",
+
+      reasons: {
+        charLive: "참고: 현재 생명력·마나는 WoW 정책상 애드온 읽기 제한됨.\n플레이 시간: 실시간 수집됨.",
+        charStale: "참고: 현재 생명력·마나는 WoW 정책상 애드온 읽기 제한됨.\n플레이 시간: 이전 저장 기록 사용 중 (결과 탭 '플레이 시간 갱신'으로 갱신).",
+        charLegacy: "게임에서 애드온의 이 값에 대한 접근을 제한했습니다.",
+        equip: "장비 10/19 슬롯 및 탄약 툴팁 정상 수집.",
+        bank: "은행 창이 닫혀 있어 이전 스냅샷을 사용했습니다.\n은행 창을 열고 내보내면 최신화됩니다.",
+        flight: "동부 왕국(2분 전), 칼림도어(17일 전) 스냅샷 사용.",
+        prof: "제작 창이 닫혀 있어 저장된 배운 제작법 기록을 사용했습니다.\n제작 창을 열고 내보내면 재료까지 실시간 수집됩니다.",
+        legacyOk: "유산 경로·트리·도전과제 111건 정상 수집.",
+        legacyNeed: "유산 도전과제 창이 닫혀 있어 블리자드 검색 결과가 비어 있습니다.\n유산 도전과제 창을 열어(검색어 비움) 목록이 뜬 뒤 다시 내보내세요.",
+        pet: "참고: 소환수 현재 생명력·집중은 WoW 정책상 읽기 제한됨.",
+        classstate: "참고: 현재 마나는 WoW 정책상 읽기 제한됨.",
+        classstateLegacy: "마나는 캐릭터 항목에 표시되는 주 자원과 같습니다.",
+        spelldetails: "주문 41개 정상 수집. (자원 소모 없는 주문과 '공격' 설명은 API 특성상 비어 있음)",
+        spelldetailsLegacy: "일부 주문 설명을 불러올 수 없음.",
+        planning: "쿨다운·PvP 한도·플라이아웃 정상 수집.\n참고: 상급자 기술 목록은 상급자 창이 열려 있을 때만 수집 (선택).",
+        planningLegacy: "상급자 창이 열려 있을 때만 기술 목록을 수집할 수 있습니다.",
+      },
+
+      toasts: {
+        syncedChar: "이 캐릭터 설정을 계정 기본값과 동기화했습니다.",
+        resetAcc: "계정 기본값을 프리셋 원래 값으로 초기화했습니다.",
+        exported: "내보내기 완료 — Ctrl+C로 바로 복사하세요",
+        lastLoaded: "이번 접속의 최근 기록을 표시합니다.",
+        playedDone: "/played 수신 완료 — 실시간 플레이 시간이 반영됐습니다",
+        langChanged: name => `UI 언어 변경: ${name}`,
+        winReset: "창 위치·크기를 기본값으로 초기화했습니다.",
+        winClosed: "창 닫힘 (우측 상단 미니맵 F 버튼으로 다시 열기)",
+      },
+    },
+
+    en: {
+      title: "Forever Character Export",
+      minimapZone: "Loch Modan",
+      headerTooltip: "Drag to move · Double-click to reset size & position",
+      closeTooltip: "Close (Esc)",
+      resizeTooltip: "Drag to resize",
+      tabResult: "Result",
+      tabSections: "Sections",
+      tabPrefs: "Preferences",
+      exportBtn: "Export",
+      selectCopy: "Select & Copy",
+      kindReport: "Report",
+      kindDiag: "Raw Diagnostics",
+      lastBtn: "Last Snapshot",
+      playedBtn: "Refresh /played",
+      presetLabel: "Preset",
+      presetCompact: "Compact",
+      presetStandard: "Standard",
+      presetFull: "Full",
+      charOverrideTag: " (Char Override)",
+      summaryStripTitle: "Click to inspect per-section status in Sections",
+      sumOk: "OK",
+      sumStale: "Saved",
+      sumAction: "Window needed",
+      sumWarn: "Partial",
+      sumError: "Errors",
+      sumLink: "Manage sections →",
+      titleReport: "Export Result",
+      titleDiag: "Raw Diagnostics",
+      sizeFmt: (l, c) => `${l} lines   ${c.toLocaleString()} chars`,
+      copyHint: "Ctrl+C to copy",
+      copiedHint: "Selected & Copied ✓",
+      noticeTitle: n => `Actions to complete capture (${n})`,
+      noticeLegacy: "Open Legacy Challenges (with an empty search) and export again once results appear.",
+
+      scopeAccount: "Account Defaults",
+      scopeCharacter: "This Character",
+      syncChar: n => `Sync to Account (${n})`,
+      syncedChar: "Synced with Account",
+      resetAcc: n => `Reset to Preset (${n})`,
+      usingPreset: "Using Preset Defaults",
+      masterCheckTip: "Enable or disable all sections in the current scope",
+      hdrSections: (on, total) => `Sections (${on}/${total})`,
+      hdrStatus: "Recent Status",
+      hdrDetail: "Detail / Options",
+
+      lblSummary: "Summary",
+      lblFull: "Full",
+      lblReagents: "+Reagents",
+      lblRelevant: "Relevant",
+      lblAll: "All",
+      recipeCountFmt: n => `${n}`,
+      recipeCountTipTitle: "Open Crafting Window Limit",
+      recipeCountTipBody: "Click to cycle 15 → 50 → 100 → 200 recipes",
+      diffTipTitle: (name, rightLbl) => `${name} — Summary vs ${rightLbl}`,
+      legacyFilterTipTitle: "Legacy Challenge Filter",
+      resetOneTitle: "Reset this section",
+      resetOneChar: "Clear this character override and inherit Account Defaults.",
+      resetOneAcc: "Clear this account override and inherit the preset default.",
+      ovNoteChar: "Overridden for this character",
+      ovNoteAcc: "Customized from account preset",
+
+      presetHints: {
+        compact: "Core 8 sections only, all in Summary (shortest output)",
+        standard: "All 21 sections, mostly Summary · Profession reagents (15) · Relevant legacy",
+        full: "All 21 sections in Full · All completed quests · 250 spell descriptions · 200 recipes",
+      },
+
+      prefLangTitle: "UI Language",
+      prefLangSub: "Applies immediately (exported report stays in English)",
+      prefMinimapTitle: "Minimap Button & Window",
+      clickWindow: "Left click: Toggle Window",
+      clickExport: "Left click: Export Now",
+      hideMinimap: "Hide Minimap Button",
+      showMinimap: "Show Minimap Button",
+      resetWindow: "Reset Window Position & Size",
+      prefMinimapDesc: "Even if the minimap button is hidden, you can open the window via the AddOn Compartment, Keybindings (Esc → Keybindings), or /fce.",
+      langAuto: "Use Game Language",
+
+      stOk: "OK",
+      stOff: "Off",
+      stOffNext: "Off (next)",
+      stOnNext: "On (next)",
+      stOnNextReason: "Will be collected on the next export.",
+      stError: "Error",
+      stErrorReason: "Tooltip API failed with FCE_UNSUPPORTED_VALUE_TYPE.",
+      stSaved: age => `Saved (${age})`,
+      stOpenWindow: "Open Window",
+      legacyCharRestricted: "Current health and power restricted ...",
+      legacyManaRestricted: "Current mana restricted (primary power) ...",
+      legacyPartial: "Partially collected ...",
+      legacyTrainer: "Trainer list not collected (optional) ...",
+      legacyBank: "Bank snapshot (17d ago)",
+      legacyFlight: "Flight path snapshot (2m ago) ...",
+      legacyProf: "Recipe snapshot (7h ago)",
+
+      reasons: {
+        charLive: "Note: Current health & mana are restricted by WoW addon rules.\nPlayed time: live capture.",
+        charStale: "Note: Current health & mana are restricted by WoW addon rules.\nPlayed time: saved snapshot (click 'Refresh /played' in Result tab).",
+        charLegacy: "The game restricted addon access to this value.",
+        equip: "10/19 equipped slots and ammo tooltip collected cleanly.",
+        bank: "Bank window is closed; showing snapshot captured 17d ago.\nOpen your bank and export again to refresh.",
+        flight: "Using saved snapshots: Eastern Kingdoms (2m ago), Kalimdor (17d ago).",
+        prof: "Crafting window is closed; showing saved learned recipes.\nOpen a profession window to include live reagents & craftable counts.",
+        legacyOk: "Reward track, trees, and 111 challenges collected cleanly.",
+        legacyNeed: "Blizzard challenge search returned no results while the window is closed.\nOpen Legacy Challenges (empty search) and export again.",
+        pet: "Note: Current pet health & focus are restricted by WoW addon rules.",
+        classstate: "Note: Current mana is restricted by WoW addon rules.",
+        classstateLegacy: "Mana is the same primary power shown in the character section.",
+        spelldetails: "41 spells collected cleanly. (Zero-cost spells & Attack description are blank in WoW API.)",
+        spelldetailsLegacy: "Some spell descriptions unavailable.",
+        planning: "Cooldowns, PvP weekly cap, and flyouts collected.\nNote: Trainer services are only readable while a trainer window is open (optional).",
+        planningLegacy: "The trainer list is optional and can only be read while its window is open.",
+      },
+
+      toasts: {
+        syncedChar: "Synced this character to Account Defaults.",
+        resetAcc: "Reset Account Defaults back to preset values.",
+        exported: "Export complete — press Ctrl+C to copy",
+        lastLoaded: "Showing the last snapshot from this session.",
+        playedDone: "/played received — live played time is ready",
+        langChanged: name => `UI language changed: ${name}`,
+        winReset: "Window position & size reset to default.",
+        winClosed: "Window closed (click minimap F button to reopen)",
+      },
+    },
+  };
+
+  // Real summary vs full differences verified from addon/ForeverCharacterExport/Collectors/*.lua
+  const DETAIL_SPECS = {
+    equipment: {
+      ko: {
+        summaryShort: "스탯·마부·효과",
+        fullShort: "+ 툴팁·아이템 문자열",
+        summaryDesc: "장비 기본 정보(템렙·내구도), 스탯, 마부·보석·발동/사용 효과",
+        fullDesc: "요약 + 일반 툴팁 줄 전체(방어도·무기 공격력·세트), 원본 Item string",
+      },
+      en: {
+        summaryShort: "Stats, enchants & effects",
+        fullShort: "+ Full tooltip & item strings",
+        summaryDesc: "Item basics (ilvl, durability), stats, enchants, gems & use/equip effects",
+        fullDesc: "Summary + all plain tooltip lines (armor, weapon damage, sets) & raw item strings",
+      },
+    },
+    bags: {
+      ko: {
+        summaryShort: "아이템 합산",
+        fullShort: "가방·슬롯별 전체",
+        summaryDesc: "전체 슬롯 수와 아이템 이름별 합산 목록",
+        fullDesc: "가방별·슬롯 번호별 개별 목록과 빈 슬롯 위치 포함",
+      },
+      en: {
+        summaryShort: "Aggregated by item",
+        fullShort: "Per bag & slot",
+        summaryDesc: "Slot totals and aggregated item list sorted by name",
+        fullDesc: "Per-bag, per-slot item breakdown including empty slot indices",
+      },
+    },
+    bank: {
+      ko: {
+        summaryShort: "아이템 합산",
+        fullShort: "탭·슬롯별 전체",
+        summaryDesc: "은행 총 슬롯 수와 아이템 이름별 합산 목록",
+        fullDesc: "은행 탭별·슬롯 번호별 개별 목록과 빈 슬롯 위치 포함",
+      },
+      en: {
+        summaryShort: "Aggregated by item",
+        fullShort: "Per tab & slot",
+        summaryDesc: "Bank slot totals and aggregated item list sorted by name",
+        fullDesc: "Per-tab, per-slot item breakdown including empty slot indices",
+      },
+    },
+    quests: {
+      ko: {
+        summaryShort: "진행 중 + 완료 수",
+        fullShort: "+ 완료 목록 전체",
+        summaryDesc: "진행 중인 퀘스트와 완료 퀘스트 개수만 표시",
+        fullDesc: "요약 + 완료한 퀘스트 전체 ID·제목 목록 포함",
+      },
+      en: {
+        summaryShort: "Active + completed count",
+        fullShort: "+ All completed IDs",
+        summaryDesc: "Active quest log and completed quest count only",
+        fullDesc: "Summary + full list of all completed quest IDs & titles",
+      },
+    },
+    skills: {
+      ko: {
+        summaryShort: "상위 기술만",
+        fullShort: "+ 하위 기술 포함",
+        summaryDesc: "직업·전문·무기·방어구·언어 상위 기술 줄만 표시",
+        fullDesc: "요약 + 전문기술 하위 기술 행(child skill) 전체 포함",
+      },
+      en: {
+        summaryShort: "Top-level skills only",
+        fullShort: "+ Child skill rows",
+        summaryDesc: "Top-level class, profession, weapon, armor & language rows only",
+        fullDesc: "Summary + nested child profession skill rows",
+      },
+    },
+    legacy: {
+      ko: {
+        summaryShort: "도전 최대 80 · 설명 제외",
+        fullShort: "최대 400 · 설명 포함",
+        summaryDesc: "보상 트랙·유산 트리 + 도전과제 최대 80개 (설명 제외)",
+        fullDesc: "도전과제 최대 400개와 각 도전과제 설명문 포함",
+        filterRelevant: "달성했거나 진행 중인 도전과제만 표시 (미시작 제외)",
+        filterAll: "아직 시작하지 않은 도전과제까지 전부 표시",
+      },
+      en: {
+        summaryShort: "Cap 80 · no descriptions",
+        fullShort: "Cap 400 · descriptions",
+        summaryDesc: "Reward track, trees & up to 80 challenges without descriptions",
+        fullDesc: "Up to 400 challenges including full challenge descriptions",
+        filterRelevant: "Only earned or in-progress challenges (hides unstarted)",
+        filterAll: "Includes unstarted challenges as well",
+      },
+    },
+    spelldetails: {
+      ko: {
+        summaryShort: "최대 10개 · 설명 제외",
+        fullShort: "최대 250개 · 설명 포함",
+        summaryDesc: "액티브 주문 우선 최대 10개, 시전·사거리·비용·레벨만 표시",
+        fullDesc: "주문 최대 250개 전체와 각 주문 상세 설명문 포함",
+      },
+      en: {
+        summaryShort: "Up to 10 · no text",
+        fullShort: "Up to 250 · descriptions",
+        summaryDesc: "Up to 10 spells (active first), 1-line stats without descriptions",
+        fullDesc: "Up to 250 spells with full spell descriptions",
+      },
+    },
+    planning: {
+      ko: {
+        summaryShort: "배운 플라이아웃만",
+        fullShort: "+ 미습득 슬롯 포함",
+        summaryDesc: "상급자·쿨다운·PvP 주간 한도 + 플라이아웃의 배운 주문만",
+        fullDesc: "요약 + 플라이아웃의 아직 배우지 않은 주문 슬롯까지 전부 포함",
+      },
+      en: {
+        summaryShort: "Known flyouts only",
+        fullShort: "+ Unlearned flyouts",
+        summaryDesc: "Trainer, cooldowns, PvP weekly cap & learned flyout spells only",
+        fullDesc: "Summary + unlearned spell slots inside every flyout",
+      },
+    },
+    professions: {
+      ko: {
+        summaryShort: "이름·횟수·쿨",
+        fullShort: "+ 필요·부족 재료",
+        summaryDesc: "저장된 제작법 + 열린 창 제작법 이름·제작 가능 횟수·재사용 대기시간",
+        fullDesc: "요약 + 필요 재료·부족 수량·제작 조건까지 함께 포함",
+      },
+      en: {
+        summaryShort: "Names, craftable & CDs",
+        fullShort: "+ Reagents & shortages",
+        summaryDesc: "Saved recipes + open window recipe names, craftable counts & cooldowns",
+        fullDesc: "Summary + required reagents, shortages & crafting requirements",
+      },
+    },
+  };
+
+  const SECTIONS = [
+    { id: "character",     group: "core",   ko: "캐릭터",              en: "Character",        plainKo: "기본 정보·스탯·위치·플레이 시간",   plainEn: "Identity, stats, location & played time" },
+    { id: "equipment",     group: "core",   ko: "장비",                en: "Equipment",        hasDetail: true },
+    { id: "bags",          group: "core",   ko: "가방",                en: "Bags",             hasDetail: true },
+    { id: "bank",          group: "core",   ko: "은행",                en: "Bank",             hasDetail: true },
+
+    { id: "quests",        group: "prog",   ko: "퀘스트",              en: "Quests",           hasDetail: true },
+    { id: "talents",       group: "prog",   ko: "특성",                en: "Talents",          plainKo: "활성 특성 트리·투자한 노드",       plainEn: "Active talent tree & purchased nodes" },
+    { id: "skills",        group: "prog",   ko: "숙련도",              en: "Skills",           hasDetail: true },
+    { id: "reputation",    group: "prog",   ko: "평판",                en: "Reputation",       plainKo: "세력별 평판 등급·진행도",          plainEn: "Faction standings & progress" },
+    { id: "currency",      group: "prog",   ko: "화폐/명예",           en: "Currency & Honor", plainKo: "화폐 목록·명예 점수·처치 수",      plainEn: "Currencies, honor & kill counts" },
+    { id: "legacy",        group: "prog",   ko: "유산",                en: "Legacy",           hasDetail: true, hasLegacyFilter: true },
+
+    { id: "spells",        group: "combat", ko: "주문서",              en: "Spellbook",        plainKo: "배운 주문 이름·ID 목록",           plainEn: "Learned spell names & IDs" },
+    { id: "spelldetails",  group: "combat", ko: "주문 세부 정보",      en: "Spell Details",    hasDetail: true },
+    { id: "pet",           group: "combat", ko: "소환수",              en: "Pet",              plainKo: "소환수·충성도·마구간 목록",        plainEn: "Active pet, loyalty & stable" },
+    { id: "actionbars",    group: "combat", ko: "행동 단축바",         en: "Action Bars",      plainKo: "단축바 1~120 · 소환수 바",         plainEn: "Action slots 1–120 & pet bar" },
+    { id: "auras",         group: "combat", ko: "버프/디버프",         en: "Auras",            plainKo: "플레이어·소환수 현재 오라",        plainEn: "Player & pet buffs/debuffs" },
+    { id: "classstate",    group: "combat", ko: "직업 상태",           en: "Class State",      plainKo: "태세·자원·무기 마부·추적",         plainEn: "Forms, resources, enchants & tracking" },
+    { id: "combatdetails", group: "combat", ko: "전투 세부 정보",      en: "Combat Details",   plainKo: "소환수 전투 스탯·무기 숙련",       plainEn: "Pet combat stats & weapon skills" },
+
+    { id: "flightpaths",   group: "other",  ko: "비행 경로",           en: "Flight Paths",     plainKo: "대륙별 발견·연결 비행 지점",       plainEn: "Discovered & connected flight nodes" },
+    { id: "professions",   group: "other",  ko: "전문기술",            en: "Professions",      isProfession: true },
+    { id: "planning",      group: "other",  ko: "계획 (상급자/CD/PvP)", en: "Planning",        hasDetail: true },
+    { id: "addons",        group: "other",  ko: "애드온",              en: "AddOns",           plainKo: "실행 중인 애드온·버전 목록",       plainEn: "Running third-party addons & versions" },
+  ];
+
+  const GROUPS = [
+    { id: "core",   ko: "기본 · 장비 · 소지품",   en: "Core & Storage" },
+    { id: "prog",   ko: "진행 · 평판 · 유산",     en: "Progression & Legacy" },
+    { id: "combat", ko: "주문 · 전투 · 소환수",   en: "Spells & Combat" },
+    { id: "other",  ko: "이동 · 전문기술 · 기타", en: "Travel, Professions & Misc" },
+  ];
+
+  const COMPACT_SET = new Set(["character","equipment","bags","quests","talents","spells","pet","skills"]);
+  const PRESETS = {
+    compact:  { detail: "summary", professionDetail: "summary",  maxRecipes: 15,  legacyFilter: "relevant" },
+    standard: { detail: "summary", professionDetail: "reagents", maxRecipes: 15,  legacyFilter: "relevant" },
+    full:     { detail: "full",    professionDetail: "reagents", maxRecipes: 200, legacyFilter: "all" },
+  };
+  const RECIPE_COUNTS = [15, 50, 100, 200];
+  const LANGUAGES = [
+    ["auto", null], ["koKR", "한국어"], ["enUS", "English"], ["deDE", "Deutsch"],
+    ["esES", "Español (EU)"], ["esMX", "Español (LA)"], ["frFR", "Français"], ["itIT", "Italiano"],
+    ["ptBR", "Português"], ["ruRU", "Русский"], ["zhCN", "简体中文"], ["zhTW", "繁體中文"],
+  ];
+
+  const state = {
+    tab: "sections",
+    uiMode: "improved",
+    useGroups: true,
+    locale: "koKR", // "koKR" or "auto" -> Korean; "enUS" or other -> English preview
+    scope: "account",
+    account: { preset: "full", overrides: {} },
+    character: { preset: null, overrides: {} },
+    minimapClick: "window",
+    minimapVisible: true,
+    playedLive: false,
+    scenario: "normal",
+    lastReportAt: "2026-12-03 01:52:09",
+    lastReportOptions: null,
+    reportKind: "report",
+  };
+
+  function langKey() {
+    return (state.locale === "koKR" || state.locale === "auto") ? "ko" : "en";
+  }
+  function T() {
+    return I18N[langKey()];
+  }
+  function secName(sec) {
+    return langKey() === "ko" ? sec.ko : sec.en;
+  }
+
+  function presetOptionFor(presetKey, sec) {
+    const p = PRESETS[presetKey];
+    const opt = { enabled: presetKey === "compact" ? COMPACT_SET.has(sec.id) : true };
+    if (sec.hasDetail) opt.detail = p.detail;
+    if (sec.hasLegacyFilter) opt.legacyFilter = p.legacyFilter;
+    if (sec.isProfession) {
+      opt.detail = p.professionDetail;
+      opt.maxRecipes = p.maxRecipes;
+    }
+    return opt;
+  }
+
+  function getAccountOption(sec) {
+    const base = presetOptionFor(state.account.preset, sec);
+    const ov = state.account.overrides[sec.id];
+    return ov ? { ...base, ...ov } : base;
+  }
+
+  function getEffectiveOption(sec) {
+    const acc = getAccountOption(sec);
+    const ov = state.character.overrides[sec.id];
+    return ov ? { ...acc, ...ov } : acc;
+  }
+
+  function getScopeOption(sec) {
+    return state.scope === "account" ? getAccountOption(sec) : getEffectiveOption(sec);
+  }
+
+  function hasOverride(secId, scope) {
+    const owner = scope === "character" ? state.character : state.account;
+    const ov = owner.overrides[secId];
+    return !!(ov && Object.keys(ov).length > 0);
+  }
+
+  function countOverrides(scope) {
+    return SECTIONS.filter(s => hasOverride(s.id, scope)).length;
+  }
+
+  function setOption(sec, key, val) {
+    const owner = state.scope === "character" ? state.character : state.account;
+    const parentOpt = state.scope === "character" ? getAccountOption(sec) : presetOptionFor(state.account.preset, sec);
+    if (!owner.overrides[sec.id]) owner.overrides[sec.id] = {};
+    if (parentOpt[key] === val) {
+      delete owner.overrides[sec.id][key];
+      if (Object.keys(owner.overrides[sec.id]).length === 0) delete owner.overrides[sec.id];
+    } else {
+      owner.overrides[sec.id][key] = val;
+    }
+    if (state.scope === "character" && countOverrides("character") === 0) state.character.preset = null;
+  }
+
+  function applyPreset(presetKey) {
+    if (state.scope === "account") {
+      state.account.preset = presetKey;
+      state.account.overrides = {};
+    } else {
+      state.character.preset = presetKey;
+      state.character.overrides = {};
+      for (const sec of SECTIONS) {
+        const target = presetOptionFor(presetKey, sec);
+        const acc = getAccountOption(sec);
+        const diff = Object.keys(target).some(k => target[k] !== acc[k]);
+        if (diff || presetKey !== state.account.preset) {
+          state.character.overrides[sec.id] = { ...target };
+        }
+      }
+    }
+  }
+
+  function resetAllOverrides(scope) {
+    const t = T();
+    if (scope === "character") {
+      state.character.overrides = {};
+      state.character.preset = null;
+      showToast(t.toasts.syncedChar);
+    } else {
+      state.account.overrides = {};
+      showToast(t.toasts.resetAcc);
+    }
+  }
+
+  function resetOneOverride(secId, scope) {
+    const owner = scope === "character" ? state.character : state.account;
+    delete owner.overrides[secId];
+    if (scope === "character" && countOverrides("character") === 0) state.character.preset = null;
+  }
+
+  function snapshotOptions() {
+    const map = {};
+    for (const sec of SECTIONS) map[sec.id] = { ...getEffectiveOption(sec) };
+    return map;
+  }
+  state.lastReportOptions = snapshotOptions();
+
+  function getSectionStatus(sec) {
+    const eff = getEffectiveOption(sec);
+    const prev = state.lastReportOptions[sec.id];
+    const t = T();
+    const isKo = langKey() === "ko";
+
+    if (!eff.enabled) {
+      const changed = prev && prev.enabled;
+      return { level: "off", text: changed ? t.stOffNext : t.stOff, reason: null };
+    }
+    if (prev && !prev.enabled) {
+      return { level: "stale", text: t.stOnNext, reason: t.stOnNextReason };
+    }
+
+    const improved = state.uiMode === "improved";
+    if (state.scenario === "error" && (sec.id === "equipment" || sec.id === "spelldetails")) {
+      return { level: "error", text: t.stError, reason: t.stErrorReason };
+    }
+
+    switch (sec.id) {
+      case "character":
+        return improved
+          ? { level: "ok", text: t.stOk, reason: state.playedLive ? t.reasons.charLive : t.reasons.charStale }
+          : { level: "info", text: t.legacyCharRestricted, reason: t.reasons.charLegacy };
+      case "equipment":
+        return improved
+          ? { level: "ok", text: t.stOk, reason: t.reasons.equip }
+          : { level: "warn", text: t.legacyPartial, reason: null };
+      case "bank":
+        return { level: "stale", text: improved ? t.stSaved(isKo ? "17일 전" : "17d") : t.legacyBank, reason: t.reasons.bank };
+      case "flightpaths":
+        return { level: "stale", text: improved ? t.stSaved(isKo ? "2분 전" : "2m") : t.legacyFlight, reason: t.reasons.flight };
+      case "professions":
+        return { level: "stale", text: improved ? t.stSaved(isKo ? "7시간 전" : "7h") : t.legacyProf, reason: t.reasons.prof };
+      case "legacy":
+        if (state.scenario === "legacyOpen") {
+          return { level: "ok", text: t.stOk, reason: t.reasons.legacyOk };
+        }
+        return improved
+          ? { level: "action", text: t.stOpenWindow, reason: t.reasons.legacyNeed }
+          : { level: "warn", text: t.legacyPartial, reason: null };
+      case "pet":
+        return improved
+          ? { level: "ok", text: t.stOk, reason: t.reasons.pet }
+          : { level: "info", text: t.legacyCharRestricted, reason: t.reasons.charLegacy };
+      case "classstate":
+        return improved
+          ? { level: "ok", text: t.stOk, reason: t.reasons.classstate }
+          : { level: "info", text: t.legacyManaRestricted, reason: t.reasons.classstateLegacy };
+      case "spelldetails":
+        return improved
+          ? { level: "ok", text: t.stOk, reason: t.reasons.spelldetails }
+          : { level: "warn", text: t.legacyPartial, reason: t.reasons.spelldetailsLegacy };
+      case "planning":
+        return improved
+          ? { level: "ok", text: t.stOk, reason: t.reasons.planning }
+          : { level: "info", text: t.legacyTrainer, reason: t.reasons.planningLegacy };
+      default:
+        return { level: "ok", text: t.stOk, reason: null };
+    }
+  }
+
+  function generateReport() {
+    if (state.reportKind === "diag") {
+      return [
+        "-- ForeverCharacterExport 0.6.0 Raw Diagnostics",
+        'return {',
+        '  ["addonVersion"] = "0.6.0", ["build"] = "71139",',
+        '  ["preset"] = "' + (state.character.preset || state.account.preset) + '",',
+        '  ["characterOverrides"] = ' + countOverrides("character") + ',',
+        '  ["apiCounts"] = { ["ok"] = 412, ["empty"] = 19, ["restricted"] = 5, ["error"] = ' + (state.scenario === "error" ? 11 : 0) + ' },',
+        '}',
+      ].join("\n");
+    }
+
+    const lines = [
+      "# ForeverCharacterExport 0.6.0 | WoW 1.60.1 (build 71139, interface 16001)",
+      `# captured ${state.lastReportAt} (client local) | preset: ${state.character.preset || state.account.preset}`,
+      "",
+    ];
+    for (const sec of SECTIONS) {
+      const opt = getEffectiveOption(sec);
+      if (!opt.enabled) continue;
+      const spec = DETAIL_SPECS[sec.id] && DETAIL_SPECS[sec.id].en;
+      const modeTag = opt.detail ? ` (${opt.detail})` : "";
+      lines.push(`## ${sec.id}${modeTag}`);
+      if (sec.id === "character") {
+        lines.push("name: 야요 | race: 나이트 엘프 (NightElf) | class: 사냥꾼 (HUNTER) | level: 19");
+        lines.push("zone: 모단 호수 | money: 1g 50s 65c");
+        lines.push(state.playedLive ? "played total: 1d 8h 09m 14s (live)" : "played time: [stale snapshot 1h ago] 1d 7h 47m 2s");
+      } else if (sec.id === "quests") {
+        lines.push("quest slots: 4/40 (아이언포지에 보고, 백성의 민병대, 데피아즈단, 해안의 위협)");
+        lines.push(opt.detail === "full"
+          ? "completed quests (170 ids): 9 죽음의 땅, 12 백성의 민병대, 13 백성의 민병대 ... (all 170 included)"
+          : "completed quests: 170 ids (summary — completed ID list omitted)");
+      } else if (sec.id === "equipment") {
+        lines.push("Equipped 10/19 slots | Main hand: 민첩성의 튼튼한 육척봉 (4566) +3 AGI, 8.93 DPS");
+        if (opt.detail === "full") lines.push("  공격력 20 - 30 / 속도 2.80 | Item string: item:4566::::::::19:1485:::1:12728::::::");
+      } else if (sec.id === "bags") {
+        lines.push(opt.detail === "full"
+          ? "slots: 17/50 free | Bag 0 [1] 귀환석, [2] 최하급 마나 물약 ... (per bag & slot)"
+          : "slots: 17/50 free | items: 귀환석 x1, 리넨 붕대 x40, 뾰족한 화살 x1869 ... (aggregated)");
+      } else if (sec.id === "spelldetails") {
+        lines.push(opt.detail === "full"
+          ? "Shown: 41/41 (full — includes spell descriptions)"
+          : "Shown: 10/41 (summary — active spells prioritized, descriptions omitted)");
+      } else if (spec) {
+        lines.push(opt.detail === "full" || opt.detail === "reagents" ? spec.fullDesc : spec.summaryDesc);
+      } else {
+        lines.push(`(${sec.plainEn})`);
+      }
+      lines.push("");
+    }
+    lines.push("# end");
+    return lines.join("\n");
+  }
+
+  const $ = id => document.getElementById(id);
+  const fceWindow = $("fceWindow");
+  const tooltipEl = $("tooltip");
+  let toastTimer = null;
+
+  function showToast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+  }
+
+  function showTooltip(e, { title, status, reason, diff, scope }) {
+    let html = "";
+    if (title) html += `<div class="tt-title">${title}</div>`;
+    if (status) html += `<div class="tt-status">${status}</div>`;
+    if (reason) html += `<div class="tt-reason">${reason}</div>`;
+    if (diff) {
+      html += `<div class="tt-diff">${diff.map(d =>
+        `<div class="tt-diff-row ${d.cur ? "cur" : ""}">${d.cur ? "●" : "○"} <strong>${d.label}:</strong> ${d.text}</div>`
+      ).join("")}</div>`;
+    }
+    if (scope) html += `<div class="tt-scope">${scope}</div>`;
+    tooltipEl.innerHTML = html;
+    tooltipEl.classList.add("show");
+    positionTooltip(e);
+  }
+
+  function positionTooltip(e) {
+    const pad = 14;
+    const rect = tooltipEl.getBoundingClientRect();
+    let x = e.clientX + pad;
+    let y = e.clientY + pad;
+    if (x + rect.width > window.innerWidth - 8) x = e.clientX - rect.width - pad;
+    if (y + rect.height > window.innerHeight - 8) y = window.innerHeight - rect.height - 8;
+    tooltipEl.style.left = Math.max(8, x) + "px";
+    tooltipEl.style.top = Math.max(46, y) + "px";
+  }
+
+  function hideTooltip() { tooltipEl.classList.remove("show"); }
+
+  function render() {
+    const t = T();
+    const lk = langKey();
+
+    // Header & chrome
+    $("minimapZone").textContent = t.minimapZone;
+    $("fceHeader").title = t.headerTooltip;
+    $("btnClose").title = t.closeTooltip;
+    $("resizeGrip").title = t.resizeTooltip;
+    $("uiTitle").textContent = t.title;
+    $("tabResult").textContent = t.tabResult;
+    $("tabSectionsText").textContent = t.tabSections;
+    $("tabPrefs").textContent = t.tabPrefs;
+    $("btnGlobalExport").textContent = t.exportBtn;
+
+    $("tabResult").classList.toggle("active", state.tab === "result");
+    $("tabSections").classList.toggle("active", state.tab === "sections");
+    $("tabPrefs").classList.toggle("active", state.tab === "prefs");
+    $("viewResult").classList.toggle("active", state.tab === "result");
+    $("viewSections").classList.toggle("active", state.tab === "sections");
+    $("viewPrefs").classList.toggle("active", state.tab === "prefs");
+
+    // Counts
+    let okCount = 0, staleCount = 0, actionCount = 0, warnCount = 0, errCount = 0, enabledCount = 0;
+    const notices = [];
+    for (const sec of SECTIONS) {
+      const eff = getEffectiveOption(sec);
+      if (eff.enabled) enabledCount++;
+      if (!eff.enabled) continue;
+      const st = getSectionStatus(sec);
+      if (st.level === "error") errCount++;
+      else if (st.level === "action") actionCount++;
+      else if (st.level === "warn") warnCount++;
+      else if (st.level === "stale") staleCount++;
+      else okCount++;
+
+      if (sec.id === "legacy" && state.scenario !== "legacyOpen" && state.uiMode === "improved") {
+        notices.push(t.noticeLegacy);
+      }
+    }
+
+    const dot = $("sectionsDot");
+    dot.classList.remove("hidden", "error");
+    if (errCount > 0) dot.classList.add("error");
+    else if (actionCount + warnCount === 0) dot.classList.add("hidden");
+
+    // Result tab
+    const presetLabels = { compact: t.presetCompact, standard: t.presetStandard, full: t.presetFull };
+    const effPreset = state.character.preset || state.account.preset;
+    $("btnSelect").textContent = t.selectCopy;
+    $("btnKindReport").textContent = t.kindReport;
+    $("btnKindDiag").textContent = t.kindDiag;
+    $("btnLast").textContent = t.lastBtn;
+    $("btnPlayed").textContent = t.playedBtn;
+    $("resultMetaPill").innerHTML = `${t.presetLabel}: <strong>${presetLabels[effPreset]}${countOverrides("character") > 0 ? t.charOverrideTag : ""}</strong> · ${enabledCount}/${SECTIONS.length}`;
+    document.querySelectorAll("#outputKindGroup .seg-btn").forEach(b => {
+      b.classList.toggle("active", b.dataset.kind === state.reportKind);
+    });
+
+    const sumItems = [`<span class="sum-item"><span class="dot dot-ok"></span>${t.sumOk} ${okCount}</span>`];
+    if (staleCount > 0) sumItems.push(`<span class="sum-item"><span class="dot dot-stale"></span>${t.sumStale} ${staleCount}</span>`);
+    if (actionCount > 0) sumItems.push(`<span class="sum-item" style="color:var(--action);"><span class="dot dot-warn"></span>${t.sumAction} ${actionCount}</span>`);
+    if (warnCount > 0) sumItems.push(`<span class="sum-item" style="color:var(--warn);"><span class="dot dot-warn"></span>${t.sumWarn} ${warnCount}</span>`);
+    if (errCount > 0) sumItems.push(`<span class="sum-item" style="color:var(--error);"><span class="dot dot-error"></span>${t.sumError} ${errCount}</span>`);
+    sumItems.push(`<span class="sum-link">${t.sumLink}</span>`);
+    $("summaryStrip").title = t.summaryStripTitle;
+    $("summaryStrip").innerHTML = sumItems.join("");
+
+    const text = generateReport();
+    const ta = $("resultText");
+    if (ta.value !== text) ta.value = text;
+    $("resultTitle").textContent = state.reportKind === "diag" ? t.titleDiag : t.titleReport;
+    $("resultSize").textContent = t.sizeFmt(text.split("\n").length, text.length);
+    $("resultTime").textContent = `(${state.lastReportAt})`;
+    if (!$("copyHint").classList.contains("copied")) $("copyHint").textContent = t.copyHint;
+
+    const noticeBox = $("noticeBox");
+    if (notices.length > 0) {
+      noticeBox.classList.remove("hidden");
+      $("noticeTitle").textContent = t.noticeTitle(notices.length);
+      $("noticeList").innerHTML = notices.map(n => `<li>- ${n}</li>`).join("");
+    } else {
+      noticeBox.classList.add("hidden");
+    }
+
+    // Sections tab
+    const charOvCount = countOverrides("character");
+    const accOvCount = countOverrides("account");
+    $("btnScopeAccount").textContent = t.scopeAccount;
+    $("scopeCharText").textContent = t.scopeCharacter;
+    document.querySelectorAll("#scopeGroup .seg-btn").forEach(b => {
+      b.classList.toggle("active", b.dataset.scope === state.scope);
+    });
+    const badge = $("charOverrideBadge");
+    badge.style.display = charOvCount > 0 ? "inline-block" : "none";
+    badge.textContent = charOvCount;
+
+    const syncBtn = $("btnSyncAll");
+    if (state.scope === "character") {
+      syncBtn.disabled = charOvCount === 0;
+      syncBtn.textContent = charOvCount > 0 ? t.syncChar(charOvCount) : t.syncedChar;
+    } else {
+      syncBtn.disabled = accOvCount === 0;
+      syncBtn.textContent = accOvCount > 0 ? t.resetAcc(accOvCount) : t.usingPreset;
+    }
+
+    $("lblPreset").textContent = t.presetLabel;
+    const activePreset = state.scope === "account" ? state.account.preset : state.character.preset;
+    document.querySelectorAll("#presetGroup .seg-btn").forEach(b => {
+      b.textContent = presetLabels[b.dataset.preset];
+      b.classList.toggle("active", activePreset === b.dataset.preset);
+    });
+
+    const scopeEnabled = SECTIONS.filter(s => getScopeOption(s).enabled).length;
+    const mc = $("masterCheck");
+    mc.classList.remove("checked", "partial");
+    if (scopeEnabled === SECTIONS.length) { mc.classList.add("checked"); mc.textContent = "✓"; }
+    else if (scopeEnabled > 0) { mc.classList.add("partial"); mc.textContent = "–"; }
+    else { mc.textContent = ""; }
+    $("masterCheckWrap").title = t.masterCheckTip;
+    $("hdrSections").textContent = t.hdrSections(scopeEnabled, SECTIONS.length);
+    $("hdrStatus").textContent = t.hdrStatus;
+    $("hdrDetail").textContent = t.hdrDetail;
+
+    renderSections();
+
+    // Preferences tab
+    $("prefLangTitle").textContent = t.prefLangTitle;
+    $("prefLangSub").textContent = t.prefLangSub;
+    $("prefMinimapTitle").textContent = t.prefMinimapTitle;
+    $("prefMinimapDesc").textContent = t.prefMinimapDesc;
+    $("btnClickMode").textContent = state.minimapClick === "window" ? t.clickWindow : t.clickExport;
+    $("btnToggleMinimap").textContent = state.minimapVisible ? t.hideMinimap : t.showMinimap;
+    $("btnResetWindow").textContent = t.resetWindow;
+    $("minimapBtn").classList.toggle("hidden", !state.minimapVisible);
+
+    document.querySelectorAll("#langGrid .lang-opt").forEach(b => {
+      if (b.dataset.code === "auto") b.textContent = t.langAuto;
+      b.classList.toggle("active", b.dataset.code === state.locale);
+    });
+
+    // Sandbox bar state
+    $("modeImproved").classList.toggle("active", state.uiMode === "improved");
+    $("modeLegacy").classList.toggle("active", state.uiMode === "legacy");
+    $("toggleGroups").classList.toggle("active", state.useGroups);
+    $("toggleGroups").textContent = state.useGroups ? "그룹핑 ON" : "그룹핑 OFF";
+    $("sbLangToggle").textContent = lk === "ko" ? "언어: KO → EN" : "Lang: EN → KO";
+  }
+
+  function renderSections() {
+    const panel = $("sectionsPanel");
+    const scrollTop = panel.scrollTop;
+    const t = T();
+    const lk = langKey();
+    panel.innerHTML = "";
+
+    const renderRow = (sec, idx) => {
+      const opt = getScopeOption(sec);
+      const ov = hasOverride(sec.id, state.scope);
+      const st = getSectionStatus(sec);
+      const spec = DETAIL_SPECS[sec.id] && DETAIL_SPECS[sec.id][lk];
+      const name = secName(sec);
+
+      const row = document.createElement("div");
+      row.className = "sec-row"
+        + (idx % 2 === 1 ? " stripe" : "")
+        + (ov ? " overridden" : "")
+        + (!opt.enabled ? " disabled-row" : "");
+
+      const left = document.createElement("div");
+      left.className = "sec-check-label";
+      left.innerHTML = `
+        <span class="sec-check ${opt.enabled ? "checked" : ""}">${opt.enabled ? "✓" : ""}</span>
+        <span class="sec-name">${name}</span>
+      `;
+      left.addEventListener("click", () => {
+        setOption(sec, "enabled", !opt.enabled);
+        render();
+      });
+
+      const statusCell = document.createElement("div");
+      statusCell.className = "sec-status";
+      const showHint = state.uiMode === "improved" && !!st.reason;
+      statusCell.innerHTML = `<span class="sec-status-text st-${st.level}">${st.text}</span>${showHint ? '<span class="info-hint">i</span>' : ""}`;
+      statusCell.addEventListener("mouseenter", e => {
+        if (!st.reason && !ov) return;
+        const ovNote = ov ? (state.scope === "character" ? t.ovNoteChar : t.ovNoteAcc) : null;
+        showTooltip(e, { title: name, status: st.text, reason: st.reason, scope: ovNote });
+      });
+      statusCell.addEventListener("mousemove", positionTooltip);
+      statusCell.addEventListener("mouseleave", hideTooltip);
+
+      const scopeCol = document.createElement("div");
+      scopeCol.className = "sec-scope-col";
+
+      if (spec) {
+        const isExpanded = opt.detail === "full" || opt.detail === "reagents";
+
+        const seg = document.createElement("div");
+        seg.className = "mini-seg";
+        const rightVal = sec.isProfession ? "reagents" : "full";
+        const rightLbl = sec.isProfession ? t.lblReagents : t.lblFull;
+
+        const bSum = document.createElement("button");
+        bSum.textContent = t.lblSummary;
+        bSum.className = !isExpanded ? "active" : "";
+        bSum.addEventListener("click", () => { setOption(sec, "detail", "summary"); render(); });
+
+        const bFull = document.createElement("button");
+        bFull.textContent = rightLbl;
+        bFull.className = isExpanded ? "active expanded" : "";
+        bFull.addEventListener("click", () => { setOption(sec, "detail", rightVal); render(); });
+
+        seg.appendChild(bSum);
+        seg.appendChild(bFull);
+
+        seg.addEventListener("mouseenter", e => showTooltip(e, {
+          title: t.diffTipTitle(name, rightLbl),
+          diff: [
+            { label: t.lblSummary, text: spec.summaryDesc, cur: !isExpanded },
+            { label: rightLbl, text: spec.fullDesc, cur: isExpanded },
+          ],
+        }));
+        seg.addEventListener("mousemove", positionTooltip);
+        seg.addEventListener("mouseleave", hideTooltip);
+        scopeCol.appendChild(seg);
+
+        if (sec.hasLegacyFilter) {
+          const fseg = document.createElement("div");
+          fseg.className = "mini-seg";
+          const bRel = document.createElement("button");
+          bRel.textContent = t.lblRelevant;
+          bRel.className = opt.legacyFilter === "relevant" ? "active" : "";
+          bRel.addEventListener("click", () => { setOption(sec, "legacyFilter", "relevant"); render(); });
+
+          const bAll = document.createElement("button");
+          bAll.textContent = t.lblAll;
+          bAll.className = opt.legacyFilter === "all" ? "active expanded" : "";
+          bAll.addEventListener("click", () => { setOption(sec, "legacyFilter", "all"); render(); });
+
+          fseg.appendChild(bRel);
+          fseg.appendChild(bAll);
+          fseg.addEventListener("mouseenter", e => showTooltip(e, {
+            title: t.legacyFilterTipTitle,
+            diff: [
+              { label: t.lblRelevant, text: spec.filterRelevant, cur: opt.legacyFilter === "relevant" },
+              { label: t.lblAll, text: spec.filterAll, cur: opt.legacyFilter === "all" },
+            ],
+          }));
+          fseg.addEventListener("mousemove", positionTooltip);
+          fseg.addEventListener("mouseleave", hideTooltip);
+          scopeCol.appendChild(fseg);
+        }
+
+        if (sec.isProfession) {
+          const cnt = document.createElement("button");
+          cnt.className = "btn-count";
+          cnt.textContent = t.recipeCountFmt(opt.maxRecipes);
+          cnt.addEventListener("click", () => {
+            const next = RECIPE_COUNTS[(RECIPE_COUNTS.indexOf(opt.maxRecipes) + 1) % RECIPE_COUNTS.length];
+            setOption(sec, "maxRecipes", next);
+            render();
+          });
+          cnt.addEventListener("mouseenter", e => showTooltip(e, {
+            title: t.recipeCountTipTitle,
+            reason: t.recipeCountTipBody,
+          }));
+          cnt.addEventListener("mousemove", positionTooltip);
+          cnt.addEventListener("mouseleave", hideTooltip);
+          scopeCol.appendChild(cnt);
+        }
+      }
+
+      if (ov) {
+        const rb = document.createElement("button");
+        rb.className = "reset-one";
+        rb.textContent = "↺";
+        rb.addEventListener("mouseenter", e => showTooltip(e, {
+          title: t.resetOneTitle,
+          reason: state.scope === "character" ? t.resetOneChar : t.resetOneAcc,
+        }));
+        rb.addEventListener("mousemove", positionTooltip);
+        rb.addEventListener("mouseleave", hideTooltip);
+        rb.addEventListener("click", () => { hideTooltip(); resetOneOverride(sec.id, state.scope); render(); });
+        scopeCol.appendChild(rb);
+      } else {
+        const slot = document.createElement("span");
+        slot.className = "reset-slot";
+        scopeCol.appendChild(slot);
+      }
+
+      row.appendChild(left);
+      row.appendChild(statusCell);
+      row.appendChild(scopeCol);
+      panel.appendChild(row);
+    };
+
+    if (state.useGroups) {
+      for (const g of GROUPS) {
+        const members = SECTIONS.filter(s => s.group === g.id);
+        const onCount = members.filter(s => getScopeOption(s).enabled).length;
+        const hdr = document.createElement("div");
+        hdr.className = "group-header";
+        hdr.innerHTML = `<span>${lk === "ko" ? g.ko : g.en}</span><span class="group-count">${onCount}/${members.length}</span>`;
+        panel.appendChild(hdr);
+        members.forEach((sec, idx) => renderRow(sec, idx));
+      }
+    } else {
+      SECTIONS.forEach((sec, idx) => renderRow(sec, idx));
+    }
+    panel.scrollTop = scrollTop;
+  }
+
+  // Build inline language grid
+  const langGrid = $("langGrid");
+  for (const [code, label] of LANGUAGES) {
+    const b = document.createElement("button");
+    b.className = "lang-opt";
+    b.dataset.code = code;
+    b.textContent = label || "";
+    b.addEventListener("click", () => {
+      state.locale = code;
+      render();
+      const shown = label || T().langAuto;
+      showToast(T().toasts.langChanged(shown));
+    });
+    langGrid.appendChild(b);
+  }
+
+  document.querySelectorAll("#presetGroup .seg-btn").forEach(btn => {
+    btn.addEventListener("mouseenter", e => {
+      const t = T();
+      showTooltip(e, {
+        title: `${t.presetLabel}: ${btn.textContent}`,
+        reason: t.presetHints[btn.dataset.preset],
+      });
+    });
+    btn.addEventListener("mousemove", positionTooltip);
+    btn.addEventListener("mouseleave", hideTooltip);
+    btn.addEventListener("click", () => { applyPreset(btn.dataset.preset); render(); });
+  });
+
+  $("tabResult").addEventListener("click", () => { state.tab = "result"; render(); });
+  $("tabSections").addEventListener("click", () => { state.tab = "sections"; render(); });
+  $("tabPrefs").addEventListener("click", () => { state.tab = "prefs"; render(); });
+  $("summaryStrip").addEventListener("click", () => { state.tab = "sections"; render(); });
+
+  function doExport(kind = "report") {
+    state.reportKind = kind;
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    state.lastReportAt = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    state.lastReportOptions = snapshotOptions();
+    state.tab = "result";
+    fceWindow.classList.remove("hidden");
+    render();
+    const ta = $("resultText");
+    ta.focus();
+    ta.select();
+    showToast(T().toasts.exported);
+  }
+
+  $("btnGlobalExport").addEventListener("click", () => doExport("report"));
+  document.querySelectorAll("#outputKindGroup .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => { state.reportKind = btn.dataset.kind; render(); });
+  });
+  $("btnLast").addEventListener("click", () => {
+    state.reportKind = "report";
+    render();
+    showToast(T().toasts.lastLoaded);
+  });
+  $("btnPlayed").addEventListener("click", () => {
+    state.playedLive = true;
+    render();
+    showToast(T().toasts.playedDone);
+  });
+  $("btnSelect").addEventListener("click", () => {
+    const ta = $("resultText");
+    ta.focus();
+    ta.select();
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).catch(() => {});
+    const hint = $("copyHint");
+    hint.textContent = T().copiedHint;
+    hint.classList.add("copied");
+    setTimeout(() => { hint.textContent = T().copyHint; hint.classList.remove("copied"); }, 1800);
+  });
+
+  $("masterCheckWrap").addEventListener("click", () => {
+    const allOn = SECTIONS.every(s => getScopeOption(s).enabled);
+    for (const sec of SECTIONS) setOption(sec, "enabled", !allOn);
+    render();
+  });
+
+  document.querySelectorAll("#scopeGroup .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => { state.scope = btn.dataset.scope; render(); });
+  });
+  $("btnSyncAll").addEventListener("click", () => { resetAllOverrides(state.scope); render(); });
+  $("btnClickMode").addEventListener("click", () => {
+    state.minimapClick = state.minimapClick === "window" ? "export" : "window";
+    render();
+  });
+  $("btnToggleMinimap").addEventListener("click", () => {
+    state.minimapVisible = !state.minimapVisible;
+    render();
+  });
+  $("btnResetWindow").addEventListener("click", () => {
+    fceWindow.style.left = "";
+    fceWindow.style.top = "";
+    fceWindow.style.width = "780px";
+    fceWindow.style.height = "600px";
+    showToast(T().toasts.winReset);
+  });
+
+  $("btnClose").addEventListener("click", () => {
+    fceWindow.classList.add("hidden");
+    showToast(T().toasts.winClosed);
+  });
+  $("minimapBtn").addEventListener("click", () => {
+    if (state.minimapClick === "export") doExport("report");
+    else fceWindow.classList.toggle("hidden");
+  });
+  $("minimapBtn").addEventListener("contextmenu", e => {
+    e.preventDefault();
+    fceWindow.classList.remove("hidden");
+    state.tab = "sections";
+    render();
+  });
+
+  // Sandbox toolbar
+  $("modeImproved").addEventListener("click", () => { state.uiMode = "improved"; render(); });
+  $("modeLegacy").addEventListener("click", () => { state.uiMode = "legacy"; render(); });
+  $("toggleGroups").addEventListener("click", () => { state.useGroups = !state.useGroups; render(); });
+  $("sbLangToggle").addEventListener("click", () => {
+    state.locale = langKey() === "ko" ? "enUS" : "koKR";
+    render();
+  });
+  $("scenNormal").addEventListener("click", () => {
+    state.scenario = "normal";
+    state.character.overrides = {};
+    state.character.preset = null;
+    state.account.preset = "full";
+    state.account.overrides = {};
+    state.lastReportOptions = snapshotOptions();
+    render();
+  });
+  $("scenChar21").addEventListener("click", () => {
+    state.scenario = "normal";
+    state.scope = "character";
+    state.account.preset = "standard";
+    applyPreset("full");
+    state.tab = "sections";
+    render();
+  });
+  $("scenLegacyOpen").addEventListener("click", () => { state.scenario = "legacyOpen"; render(); });
+  $("scenError").addEventListener("click", () => { state.scenario = "error"; render(); });
+  document.querySelectorAll(".sb-btn[data-w]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".sb-btn[data-w]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      fceWindow.style.width = btn.dataset.w + "px";
+      fceWindow.style.height = btn.dataset.h + "px";
+      fceWindow.style.left = "";
+      fceWindow.style.top = "";
+    });
+  });
+
+  // Drag & resize
+  let drag = null;
+  $("fceHeader").addEventListener("mousedown", e => {
+    if (e.target.closest("button")) return;
+    const rect = fceWindow.getBoundingClientRect();
+    drag = { type: "move", sx: e.clientX, sy: e.clientY, left: rect.left, top: rect.top - 40 };
+    fceWindow.style.left = drag.left + "px";
+    fceWindow.style.top = drag.top + "px";
+  });
+  $("fceHeader").addEventListener("dblclick", e => {
+    if (e.target.closest("button")) return;
+    fceWindow.style.left = "";
+    fceWindow.style.top = "";
+    fceWindow.style.width = "780px";
+    fceWindow.style.height = "600px";
+    showToast(T().toasts.winReset);
+  });
+  $("resizeGrip").addEventListener("mousedown", e => {
+    e.preventDefault();
+    const rect = fceWindow.getBoundingClientRect();
+    drag = { type: "size", sx: e.clientX, sy: e.clientY, w: rect.width, h: rect.height };
+  });
+  window.addEventListener("mousemove", e => {
+    if (!drag) return;
+    if (drag.type === "move") {
+      fceWindow.style.left = Math.max(0, drag.left + (e.clientX - drag.sx)) + "px";
+      fceWindow.style.top = Math.max(0, drag.top + (e.clientY - drag.sy)) + "px";
+    } else {
+      fceWindow.style.width = Math.max(610, Math.min(1320, drag.w + (e.clientX - drag.sx))) + "px";
+      fceWindow.style.height = Math.max(440, Math.min(window.innerHeight - 60, drag.h + (e.clientY - drag.sy))) + "px";
+    }
+  });
+  window.addEventListener("mouseup", () => { drag = null; });
+  window.addEventListener("keydown", e => { if (e.key === "Escape") fceWindow.classList.add("hidden"); });
+
+  render();
+})();
+</script>
+</body>
+</html>

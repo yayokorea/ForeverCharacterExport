@@ -253,14 +253,15 @@ Tests["collector.equipment.stats_effects_and_item_string_survive_summary_and_ful
     env.C_Spell = { GetSpellDescription = function() return "" end }
     env.C_TooltipInfo = { GetInventoryItem = function(unit, slot)
         assert(unit == "player" and slot == 1)
+        local color = { r = 1, g = 1, b = 1, GetRGB = function() return 1, 1, 1 end }
         return { lines = {
-            { type = 22, leftText = "Helm of Test" },
-            { type = 15, leftText = "|cff00ff00Enchant: +5 Agility|r" },
-            { type = 3, leftText = "Sapphire" },
-            { type = 30, leftText = "Socket Bonus: +4 Stamina" },
-            { type = 45, leftText = "Equip: Adds a benefit." },
-            { type = 46, leftText = "Chance on hit: Does something." },
-            { type = 0, leftText = "Set: Adds a set benefit." },
+            { type = 22, leftText = "Helm of Test", leftColor = color },
+            { type = 15, leftText = "|cff00ff00Enchant: +5 Agility|r", leftColor = color },
+            { type = 3, leftText = "Sapphire", leftColor = color },
+            { type = 30, leftText = "Socket Bonus: +4 Stamina", leftColor = color },
+            { type = 45, leftText = "Equip: Adds a benefit.", leftColor = color },
+            { type = 46, leftText = "Chance on hit: Does something.", leftColor = color },
+            { type = 0, leftText = "Set: Adds a set benefit.", leftColor = color, args = { { colorVal = color } } },
         } }
     end }
     WithGlobals(env, function()
