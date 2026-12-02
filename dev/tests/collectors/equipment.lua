@@ -60,10 +60,10 @@ local function world(items, extra)
     return env
 end
 
-local function run()
+local function run(report)
     local section = Addon.collectors.equipment(Addon)
     local out = Addon:NewWriter()
-    Addon.formatters.equipment(Addon, section, out)
+    Addon.formatters.equipment(Addon, section, out, report)
     return section, out:Output()
 end
 
@@ -83,22 +83,22 @@ Tests["collector.equipment.normal_data"] = function()
         local section, text = run()
         assert(section.summary.equipped == 5, "equipped " .. tostring(section.summary.equipped))
         assert(section.summary.empty == 14 and section.summary.unresolved == 0)
-        assert(string.find(text, "Head (HeadSlot, slot 1): Helm of Test (100)", 1, true), text)
+        assert(string.find(text, "Head: Helm of Test (100)", 1, true), text)
         assert(string.find(text, "quality=4 (Epic)", 1, true))
         assert(string.find(text, "ilvl=70", 1, true))
         assert(string.find(text, "durability=90/100 (90%)", 1, true))
         assert(string.find(text, "type=Armor/Leather INVTYPE_CHEST", 1, true))
         -- the bow that the old output missed
-        assert(string.find(text, "Ranged/Relic (RangedSlot, slot 18): 뿔나무 곡궁 (2506)", 1, true), text)
-        -- summary: lowest durability comes from the broken legs (0%), broken count from the API flag
-        assert(string.find(text, "lowest durability 0% (Legs)", 1, true), text)
+        assert(string.find(text, "Ranged/Relic: 뿔나무 곡궁 (2506)", 1, true), text)
+        -- summary: Lowest durability comes from the broken legs (0%), broken count from the API flag
+        assert(string.find(text, "Lowest durability 0% (Legs)", 1, true), text)
         assert(string.find(text, "broken items 1", 1, true))
         assert(string.find(text, "BROKEN", 1, true))
-        assert(string.find(text, "equipped 5/19 slots", 1, true))
-        -- a ring has no durability value: reported as such, not as 0 or empty
-        assert(string.find(text, "durability=none reported", 1, true))
+        assert(string.find(text, "Equipped 5/19 slots", 1, true))
+        -- A ring with no durability skips the durability field.
+        assert(not string.match(text, "Ring 1:[^\n]*durability="), text)
         -- ammo slot (exists in the Camelot UI): ID 0 is a valid ID, count is printed
-        assert(string.find(text, "Ammo (AmmoSlot, slot 0): Rough Arrow (2512)", 1, true), text)
+        assert(string.find(text, "Ammo: Rough Arrow (2512)", 1, true), text)
         assert(string.find(text, "count=842", 1, true))
         assert(string.find(text, "ranged slot shown: true", 1, true))
     end)
@@ -107,8 +107,7 @@ end
 Tests["collector.equipment.empty_slot_only_for_valid_slot_with_no_item"] = function()
     WithGlobals(world(sample()), function()
         local _, text = run()
-        assert(string.find(text, "Shirt (ShirtSlot, slot 6): <empty slot>", 1, true), text)
-        assert(string.find(text, "Tabard (TabardSlot, slot 7): <empty slot>", 1, true))
+        assert(string.find(text, "Empty slots: Neck, Shoulder, Back, Shirt, Tabard", 1, true), text)
     end)
     -- Unresolved slot ID: never <empty slot>, never a guessed number.
     local env = world(sample())
@@ -118,8 +117,8 @@ Tests["collector.equipment.empty_slot_only_for_valid_slot_with_no_item"] = funct
     end
     WithGlobals(env, function()
         local section, text = run()
-        assert(string.find(text, "Neck (NeckSlot, slot ID unresolved): <not_collected", 1, true), text)
-        assert(not string.find(text, "Neck (NeckSlot, slot ID unresolved): <empty slot>", 1, true))
+        assert(string.find(text, "Neck: <not_collected", 1, true), text)
+        assert(not string.find(text, "Neck: <empty slot>", 1, true))
         assert(section.summary.unresolved == 1)
         assert(section.slots[2].slotID == nil)
     end)
@@ -129,9 +128,9 @@ Tests["collector.equipment.truly_empty_character"] = function()
     WithGlobals(world({}), function()
         local section, text = run()
         assert(section.summary.equipped == 0 and section.summary.empty == 19)
-        assert(string.find(text, "Head (HeadSlot, slot 1): <empty slot>", 1, true))
-        assert(string.find(text, "lowest durability <not_collected: no durability value read>", 1, true), text)
-        assert(string.find(text, "Ammo (AmmoSlot, slot 0): <empty slot>", 1, true))
+        assert(string.find(text, "Empty slots: Head, Neck", 1, true))
+        assert(not string.find(text, "Lowest durability", 1, true), text)
+        assert(string.find(text, "Ranged/Relic, Ammo", 1, true))
     end)
 end
 
@@ -141,8 +140,8 @@ Tests["collector.equipment.ranged_not_shown_and_ammo_hidden"] = function()
     env["C_PaperDollInfo"].AmmoNeeded = function() return false end
     WithGlobals(env, function()
         local _, text = run()
-        assert(string.find(text, "RangedSlot, slot 18): <empty slot> (ranged slot not shown in UI)", 1, true), text)
-        assert(string.find(text, "(UI hides ammo slot: ammoNeeded=false)", 1, true))
+        assert(string.find(text, "ranged slot shown: false", 1, true), text)
+        assert(string.find(text, "ammo needed: false", 1, true))
     end)
 end
 
@@ -154,9 +153,9 @@ Tests["collector.equipment.missing_apis_are_unsupported_not_empty"] = function()
         local section, text = run()
         assert(section.rangedSlotShown.status == "unsupported")
         assert(section.summary.unresolved == 19 and section.summary.empty == 0)
-        assert(not string.find(text, "<empty slot>", 1, true), text)
+        assert(not string.find(text, "Empty slots:", 1, true), text)
         assert(string.find(text, "ranged slot shown: <unsupported", 1, true))
-        assert(string.find(text, "slot ID unresolved): <unsupported", 1, true))
+        assert(string.find(text, "Head: <unsupported", 1, true))
     end)
     -- Slot IDs fine, but every item read is unsupported: unresolved, not empty.
     local env = world(sample())
@@ -164,7 +163,7 @@ Tests["collector.equipment.missing_apis_are_unsupported_not_empty"] = function()
     WithGlobals(env, function()
         local section, text = run()
         assert(section.summary.unresolved == 19 and section.summary.equipped == 0)
-        assert(not string.find(text, "<empty slot>", 1, true), text)
+        assert(not string.find(text, "Empty slots:", 1, true), text)
     end)
 end
 
@@ -186,9 +185,10 @@ Tests["collector.equipment.restricted_value_is_tagged"] = function()
         -- the other slots are not lost
         assert(string.find(text, "Chest of Test (101)", 1, true))
         -- unreadable link for the legs: item still present (texture/ID), name tagged, ID kept
-        assert(string.find(text, "Legs (LegsSlot, slot 11): <not_collected: item link unavailable> (102)", 1, true),
+        assert(string.find(text, "Legs: <unsupported: function unavailable at runtime [C_Item.GetItemNameByID]> (102)", 1, true),
             text)
-        assert(string.find(text, "lowest durability 45% (Chest)", 1, true), text)
+        assert(string.find(text, "link=<restricted", 1, true), text)
+        assert(string.find(text, "Lowest durability 45% (Chest)", 1, true), text)
     end)
 end
 
@@ -215,7 +215,67 @@ Tests["collector.equipment.slot_ids_come_from_the_api"] = function()
     end
     WithGlobals(env, function()
         local _, text = run()
-        assert(string.find(text, "Head (HeadSlot, slot 77): Odd Helm (9)", 1, true), text)
+        assert(string.find(text, "Head: Odd Helm (9)", 1, true), text)
         assert(string.find(text, "durability=1/2 (50%)", 1, true))
+    end)
+end
+
+Tests["collector.equipment.unknown_item_reads_are_not_grouped_with_empty_slots"] = function()
+    local env = world({})
+    env.GetInventoryItemID = function(_, slot)
+        if slot == 1 then return FCE_DENIED end
+        if slot == 2 then error("item unavailable", 0) end
+    end
+    WithGlobals(env, function()
+        local section, text = run()
+        assert(section.summary.unresolved == 2 and section.summary.empty == 17)
+        assert(string.find(text, "Head: <not_collected", 1, true))
+        assert(string.find(text, "<restricted:", 1, true))
+        assert(string.find(text, "<error: item unavailable", 1, true))
+        assert(string.find(text, "Empty slots: Shoulder, Back", 1, true))
+    end)
+end
+
+Tests["collector.equipment.stats_effects_and_item_string_survive_summary_and_full"] = function()
+    local env = world({ [1] = sample()[1] })
+    env.GetInventoryItemLink = function(_, slot)
+        if slot == 1 then return "|Hitem:100:123:456:0:0:0:0:0:60:0:0:0:2:789:999|h[Helm of Test]|h" end
+    end
+    env.C_Item.GetItemStats = function(linkText)
+        assert(string.find(linkText, "item:100:123:456", 1, true))
+        return { ITEM_MOD_AGILITY_SHORT = 8, RESISTANCE0_NAME = 49, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 3.8,
+            RAW_BONUS = 2 }
+    end
+    env.C_Item.GetItemSpell = function(id)
+        assert(id == 100)
+        return "Mend", 91
+    end
+    env.C_Spell = { GetSpellDescription = function() return "" end }
+    env.C_TooltipInfo = { GetInventoryItem = function(unit, slot)
+        assert(unit == "player" and slot == 1)
+        return { lines = {
+            { type = 22, leftText = "Helm of Test" },
+            { type = 15, leftText = "|cff00ff00Enchant: +5 Agility|r" },
+            { type = 3, leftText = "Sapphire" },
+            { type = 30, leftText = "Socket Bonus: +4 Stamina" },
+            { type = 45, leftText = "Equip: Adds a benefit." },
+            { type = 46, leftText = "Chance on hit: Does something." },
+            { type = 0, leftText = "Set: Adds a set benefit." },
+        } }
+    end }
+    WithGlobals(env, function()
+        local section, text = run()
+        for _, expected in ipairs({ "+8 AGI", "+49 Armor", "3.80 DPS", "RAW_BONUS=2", "Item spell: Mend (91)",
+            "Modifiers: enchant ID 123, gem 1 ID 456, bonus IDs 789, 999",
+            "Enchant: +5 Agility", "Sapphire", "Socket Bonus: +4 Stamina", "Equip: Adds a benefit.",
+            "Chance on hit: Does something.", "Effect: <not_collected: description not loaded" }) do
+            assert(string.find(text, expected, 1, true), expected .. " missing in " .. text)
+        end
+        assert(not string.find(text, "Item string:", 1, true))
+        assert(section.slots[1].itemString == "item:100:123:456:0:0:0:0:0:60:0:0:0:2:789:999")
+        local report = { options = { sections = { equipment = { detail = "full" } } } }
+        local _, full = run(report)
+        assert(string.find(full, section.slots[1].itemString, 1, true))
+        assert(string.find(full, "Set: Adds a set benefit.", 1, true))
     end)
 end
