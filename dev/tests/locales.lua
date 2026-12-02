@@ -1,0 +1,153 @@
+-- luacheck: read globals AddonUnderTest WithGlobals WithMockUI
+-- luacheck: globals Tests
+local Addon = AddonUnderTest
+local locales = { "enUS", "koKR", "zhCN", "zhTW", "deDE", "frFR", "esES", "esMX", "ptBR", "ruRU", "itIT" }
+
+local function translations(code)
+    return assert(Addon.locales[code], "locale not registered: " .. code)
+end
+
+local function withLocale(code, fn)
+    local saved = Addon.localeOverride
+    Addon:SetLocaleOverride(code)
+    local ok, err = pcall(fn)
+    Addon:SetLocaleOverride(saved)
+    if not ok then error(err, 0) end
+end
+
+Tests["locales.registered_with_british_english_fallback"] = function()
+    for _, code in ipairs(locales) do translations(code) end
+    withLocale(nil, function()
+        WithGlobals({ GetLocale = function() return "enGB" end }, function()
+            assert(Addon:GetActiveLocale() == "enGB")
+            for _, key in ipairs(Addon:GetLocaleKeys()) do
+                assert(Addon:L(key) == translations("enUS")[key], "enGB fallback differs for " .. key)
+            end
+            assert(Addon:L("ui.updated", "now", 1, 2) == "now - Sections 1/2")
+        end)
+    end)
+end
+
+Tests["locales.keys_and_nonempty_values_match_english"] = function()
+    local keys = Addon:GetLocaleKeys()
+    local expected = {}
+    for _, key in ipairs(keys) do expected[key] = true end
+    assert(next(expected), "no English locale keys")
+    for _, code in ipairs(locales) do
+        local locale = translations(code)
+        for _, key in ipairs(keys) do
+            local value = rawget(locale, key)
+            assert(type(value) == "string" and value:find("%S"), code .. " missing or blank value for " .. key)
+        end
+        for key in pairs(locale) do
+            assert(expected[key], code .. " has unexpected key " .. tostring(key))
+        end
+    end
+end
+
+local function formatSpecifiers(value, context)
+    local specifiers = {}
+    local start = 1
+    while true do
+        local percent = value:find("%", start, true)
+        if not percent then return table.concat(specifiers, " ") end
+        local specifier = value:match("^%%%%", percent)
+            or value:match("^%%[%-+ #0]*%d*%.?%d*[cdiouxXeEfgGqs]", percent)
+        assert(specifier, context .. " has an invalid format specifier at byte " .. percent)
+        specifiers[#specifiers + 1] = specifier
+        start = percent + #specifier
+    end
+end
+
+Tests["locales.format_specifiers_match_english_in_order"] = function()
+    local english = translations("enUS")
+    for _, key in ipairs(Addon:GetLocaleKeys()) do
+        local expected = formatSpecifiers(english[key], "enUS " .. key)
+        for _, code in ipairs(locales) do
+            local context = code .. " " .. key
+            local actual = formatSpecifiers(translations(code)[key], context)
+            assert(actual == expected, context .. " expected [" .. expected .. "], got [" .. actual .. "]")
+        end
+    end
+end
+
+Tests["locales.slash_help_preserves_commands"] = function()
+    local commands = { "/fce", "/fce export", "/fce help", "/fce played", "/fce diag", "/fce last", "/fce button",
+        "/fce hide" }
+    for _, code in ipairs(locales) do
+        local help = translations(code)["slash.help"]
+        local documented = {}
+        for command in ("\n" .. help):gmatch("\n(/fce[^\n]-)[ \t]+%- ") do documented[command] = true end
+        for _, command in ipairs(commands) do
+            assert(documented[command], code .. " slash help is missing " .. command)
+        end
+        assert(help:find("%f[%w/]/charexport%f[^%w_]"), code .. " slash help is missing /charexport")
+    end
+end
+
+Tests["locales.strings_avoid_unsafe_glyphs"] = function()
+    local unsafe = { "×", "·", "…", "•" }
+    for _, code in ipairs(locales) do
+        for key, value in pairs(translations(code)) do
+            for _, glyph in ipairs(unsafe) do
+                assert(not value:find(glyph, 1, true), code .. " " .. key .. " contains unsafe glyph " .. glyph)
+            end
+        end
+    end
+end
+
+Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
+    WithMockUI(nil, function()
+        -- Seed a successful flight map read to clear any failed attempt from the collector tests.
+        WithGlobals({
+            GetTaxiMapID = function() return 1 end,
+            C_TaxiMap = {
+                GetAllTaxiNodes = function() return { { nodeID = 1, name = "Mock Flight Point" } } end,
+                GetTaxiNodesForMap = function() return {} end,
+            },
+        }, function() Addon.Dispatch(nil, "TAXIMAP_OPENED", 1) end)
+        assert(Addon:Persisted("flightpaths"), "mock flight map capture failed")
+        Addon.db.snapshots.flightpaths = nil
+
+        local baseline
+        withLocale("enUS", function()
+            baseline = Addon:Report(Addon:Collect(), false)
+        end)
+        local englishStructure = {
+            "## bank  [Bank not collected]\n",
+            "## flightpaths  [Flight paths not collected]\n",
+            "Needs a player action first:\n- Open the bank and export again.\n"
+                .. "- Open a flight master's map and export again.\n",
+        }
+        for _, line in ipairs(englishStructure) do
+            assert(baseline:find(line, 1, true), "missing English report text: " .. line)
+        end
+        assert(not baseline:find("[\128-\255]"), "the default mock report should contain only ASCII")
+
+        for _, code in ipairs({ "koKR", "deDE", "zhCN", "ruRU" }) do
+            withLocale(code, function()
+                -- Build a fresh window as each client locale would at login.
+                Addon.window, Addon.ui = nil, nil
+                local locale, english = translations(code), translations("enUS")
+                for _, key in ipairs({ "tab.settings", "section.flightpaths", "status.bank_missing", "action.bank" }) do
+                    assert(locale[key] ~= english[key], code .. " fixture needs a translated " .. key)
+                end
+                local frame = Addon:ShowWindow("settings")
+                assert(Addon.ui.settingsTab.text == locale["tab.settings"], code .. " settings tab")
+                assert(Addon.ui.rows.flightpaths.label == locale["section.flightpaths"], code .. " flight paths label")
+                Addon:Run("report")
+                local report = Addon.lastReport
+                assert(Addon.ui.rows.bank.status.text == locale["status.bank_missing"], code .. " bank status")
+                assert(Addon.ui.rows.flightpaths.status.text == locale["status.flight_missing"],
+                    code .. " flight status")
+                local actions = Addon:NeedsAction(report)
+                assert(#actions == 2 and actions[1] == locale["action.bank"]
+                    and actions[2] == locale["action.flight"], code .. " collection actions")
+                assert(Addon.ui.notice:IsShown() and Addon.ui.actions.text == "- " .. table.concat(actions, "\n- "),
+                    code .. " rendered collection actions")
+                assert(Addon:Report(report, false) == baseline, code .. " changed the default English report")
+                assert(frame.edit.text == baseline, code .. " changed the report displayed in the window")
+            end)
+        end
+    end)
+end
