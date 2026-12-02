@@ -1,7 +1,7 @@
 local _, Addon = ...
 -- luacheck: read globals Minimap GameTooltip GetCursorPosition GameFontHighlight GameFontHighlightSmall
 -- luacheck: read globals GameFontDisable GameFontDisableSmall UISpecialFrames
--- luacheck: read globals Settings
+-- luacheck: read globals Settings IsMouseButtonDown
 -- luacheck: globals SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
 -- luacheck: globals BINDING_HEADER_FOREVERCHARACTEREXPORT BINDING_NAME_FCE_TOGGLE_WINDOW BINDING_NAME_FCE_EXPORT_NOW
 -- luacheck: globals ForeverCharacterExport_ToggleWindow ForeverCharacterExport_ExportNow
@@ -12,9 +12,9 @@ local _, Addon = ...
 --  * Blizzard_APIDocumentationGenerated/SimpleFrameAPIDocumentation.lua: movement, sizing and user placement.
 --    StartMoving/StartSizing/StopMovingOrSizing are protected APIs used only on our ordinary frame.
 --    SimpleEditBoxAPIDocumentation.lua: multiline, unrestricted text length, focus and selection.
---  * Blizzard_SharedXML/SecureScrollTemplates.xml:44 defines UIPanelScrollFrameTemplate, loaded by SharedXML.toc
---    and used by this addon's 0.3.0 UI. The wheel-only fallback uses SimpleScriptRegion:EnableMouseWheel.
---    Blizzard_UIPanels_Game/Mainline/QuestMapFrame.lua:1034,1379,1896 shows scroll offsets and measured wrapped text.
+--  * Blizzard_SharedXML/SecureScrollTemplates.xml shows native ScrollFrame range, offset and wheel scripts.
+--    Blizzard_UIPanels_Game/Mainline/QuestMapFrame.lua shows native scroll offsets and child rect updates.
+--    Blizzard_SharedTalentUI/Blizzard_SharedTalentFrame.lua shows scaled cursor coordinates and mouse state.
 --  * Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:1642 shows the native resize handle and mouse scripts.
 --    Shared/Button/CheckButtonTemplates.xml:42 defines the checkbox art, including active and highlight textures.
 --  * Blizzard_MainMenuBarBagButtons/Shared/MainMenuBarBagButtons.lua:187 uses solid native textures, and
@@ -146,14 +146,84 @@ local function separator(parent, y)
     line:SetHeight(1)
 end
 
-local function makeScroll(name, parent)
-    local ok, scroll = pcall(CreateFrame, "ScrollFrame", name, parent, "UIPanelScrollFrameTemplate")
-    if ok and scroll then return scroll end
-    scroll = CreateFrame("ScrollFrame", nil, parent)
-    scroll:EnableMouseWheel(true)
-    scroll:SetScript("OnMouseWheel", function(source, delta)
-        local target = source:GetVerticalScroll() - delta * 40
-        source:SetVerticalScroll(math.max(0, math.min(source:GetVerticalScrollRange(), target)))
+local function makeScroll(parent)
+    local scroll = CreateFrame("ScrollFrame", nil, parent)
+    local track = CreateFrame("Frame", nil, parent)
+    track:SetWidth(10)
+    track:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 6, 0)
+    track:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 6, 0)
+    texture(track, COLOR.line)
+    track:EnableMouse(true)
+    track:Hide()
+
+    local thumb = CreateFrame("Frame", nil, track)
+    texture(thumb, COLOR.muted)
+    thumb:EnableMouse(true)
+
+    local function setOffset(offset)
+        scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScrollRange(), offset)))
+    end
+
+    local function wheel(_, delta)
+        setOffset(scroll:GetVerticalScroll() - delta * 40)
+    end
+    for _, widget in ipairs({ scroll, track, thumb }) do
+        widget:EnableMouseWheel(true)
+        widget:SetScript("OnMouseWheel", wheel)
+    end
+
+    local travel, thumbTop = 0, 0
+    local function updateThumb()
+        local range, height = scroll:GetVerticalScrollRange(), scroll:GetHeight()
+        if range <= 0 or height <= 1 then
+            track:Hide()
+            return
+        end
+        local thumbHeight = math.min(height - 1, math.max(18, height * height / (height + range)))
+        travel = height - thumbHeight
+        thumbTop = travel * math.max(0, math.min(1, scroll:GetVerticalScroll() / range))
+        thumb:SetHeight(thumbHeight)
+        thumb:SetPoint("TOPLEFT", track, "TOPLEFT", 1, -thumbTop)
+        thumb:SetPoint("TOPRIGHT", track, "TOPRIGHT", -1, -thumbTop)
+        track:Show()
+    end
+    local function updateRange()
+        local offset = scroll:GetVerticalScroll()
+        if offset < 0 or offset > scroll:GetVerticalScrollRange() then setOffset(offset) end
+        updateThumb()
+    end
+    scroll:SetScript("OnScrollRangeChanged", updateRange)
+    scroll:SetScript("OnSizeChanged", updateRange)
+    scroll:SetScript("OnShow", updateRange)
+    scroll:SetScript("OnVerticalScroll", updateThumb)
+
+    local function cursorFromTop()
+        local _, y = GetCursorPosition()
+        return track:GetTop() - y / track:GetEffectiveScale()
+    end
+    local function stopDrag()
+        thumb:SetScript("OnUpdate", nil)
+    end
+    thumb:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" then return end
+        local grab = cursorFromTop() - thumbTop
+        thumb:SetScript("OnUpdate", function()
+            if not IsMouseButtonDown("LeftButton") then
+                stopDrag()
+                return
+            end
+            setOffset((cursorFromTop() - grab) / travel * scroll:GetVerticalScrollRange())
+        end)
+    end)
+    thumb:SetScript("OnMouseUp", function(_, button)
+        if button == "LeftButton" then stopDrag() end
+    end)
+    track:SetScript("OnHide", stopDrag)
+    track:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" then return end
+        local page = scroll:GetHeight()
+        if cursorFromTop() < thumbTop then page = -page end
+        setOffset(scroll:GetVerticalScroll() + page)
     end)
     return scroll
 end
@@ -312,7 +382,7 @@ local function buildMain(self, frame, ui)
     ui.resultSize:SetPoint("TOPLEFT", 12, -30)
     ui.resultSize:SetPoint("TOPRIGHT", -12, -30)
 
-    local scroll = makeScroll("ForeverCharacterExportResultScroll", panel)
+    local scroll = makeScroll(panel)
     scroll:SetPoint("TOPLEFT", 12, -36)
     scroll:SetPoint("BOTTOMRIGHT", -30, 10)
     local edit = CreateFrame("EditBox", nil, scroll)
@@ -321,6 +391,8 @@ local function buildMain(self, frame, ui)
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
     edit:SetMaxLetters(0)
+    edit:EnableMouseWheel(true)
+    edit:SetScript("OnMouseWheel", scroll:GetScript("OnMouseWheel"))
     edit:SetScript("OnEscapePressed", function() frame:Hide() end)
     edit:SetScript("OnTextChanged", function(source, userInput)
         if userInput and ui.rawText ~= nil then
@@ -344,7 +416,7 @@ local function buildMain(self, frame, ui)
     surface(notice, COLOR.notice, COLOR.primary)
     ui.noticeTitle = makeLabel(notice, "", COLOR.accent)
     ui.noticeTitle:SetPoint("TOPLEFT", 12, -8)
-    local noticeScroll = makeScroll("ForeverCharacterExportNoticeScroll", notice)
+    local noticeScroll = makeScroll(notice)
     noticeScroll:SetPoint("TOPLEFT", 12, -27)
     noticeScroll:SetPoint("BOTTOMRIGHT", -30, 8)
     local noticeBody = CreateFrame("Frame", nil, noticeScroll)
@@ -414,7 +486,7 @@ local function buildRows(self, settings, ui)
     panel:SetPoint("TOPLEFT", PAD, -90)
     panel:SetPoint("BOTTOMRIGHT", -PAD, 99)
     surface(panel, COLOR.panel)
-    local scroll = makeScroll("ForeverCharacterExportSettingsScroll", panel)
+    local scroll = makeScroll(panel)
     scroll:SetPoint("TOPLEFT", 1, -1)
     scroll:SetPoint("BOTTOMRIGHT", -28, 1)
     local heading = localizedLabel(ui, settings, "ui.sections", COLOR.accent)

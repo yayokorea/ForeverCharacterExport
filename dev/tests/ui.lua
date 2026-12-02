@@ -40,6 +40,8 @@ local function stub(kind, name, parent, template)
     function methods.SetHeight(self, h) self.height = h end
     function methods.GetWidth(self) return self.width end
     function methods.GetHeight(self) return self.height end
+    function methods.GetTop(self) return self.top or 0 end
+    function methods.GetEffectiveScale(self) return self.scale or 1 end
     function methods.GetFrameLevel(self) return self.frameLevel or 1 end
     function methods.SetFrameLevel(self, level) self.frameLevel = level end
     function methods.SetPoint(self, point, ...)
@@ -80,7 +82,11 @@ local function stub(kind, name, parent, template)
     function methods.CreateTexture(self, ...) return stub("Texture", nil, self, ...) end
     function methods.GetVerticalScrollRange(self) return self.range or 0 end
     function methods.GetVerticalScroll(self) return self.offset or 0 end
-    function methods.SetVerticalScroll(self, offset) self.offset = offset end
+    function methods.SetVerticalScroll(self, offset)
+        if self:GetVerticalScroll() == offset then return end
+        self.offset = offset
+        if self.scripts.OnVerticalScroll then self.scripts.OnVerticalScroll(self, offset) end
+    end
     function methods.StartMoving(self) self.moving = true end
     function methods.StartSizing(self, point) self.sizing = point end
     function methods.StopMovingOrSizing(self) self.moving, self.sizing = nil, nil end
@@ -111,7 +117,6 @@ local function withUI(options, fn)
     local screen = stub("Frame", "UIParent")
     screen:SetSize(options.screenWidth or 1920, options.screenHeight or 1080)
     local globals = { CreateFrame = function(kind, name, parent, template)
-        if options.failTemplates and options.failTemplates[template] then error("template missing: " .. template) end
         return stub(kind, name, parent, template)
     end, UIParent = screen, Minimap = stub("Frame", "Minimap"), GameTooltip = stub("Frame"),
         GameFontHighlight = {}, GameFontHighlightSmall = {}, GameFontDisable = {}, GameFontDisableSmall = {},
@@ -140,6 +145,23 @@ end
 local function click(widget, which)
     assert(widget.scripts.OnClick, "no OnClick on " .. tostring(widget.text))
     widget.scripts.OnClick(widget, which or "LeftButton")
+end
+
+local function changeRange(scroll, range)
+    scroll.range = range
+    scroll.scripts.OnScrollRangeChanged(scroll, 0, range)
+end
+
+local function scrollBar(scroll)
+    for _, track in ipairs(created) do
+        if track.parent == scroll.parent and track.scripts.OnMouseDown and track.points[1]
+            and track.points[1][2] == scroll then
+            for _, thumb in ipairs(created) do
+                if thumb.parent == track and thumb.scripts.OnMouseDown then return track, thumb end
+            end
+        end
+    end
+    error("missing scrollbar for " .. scroll.kind)
 end
 
 Tests["ui.load_time_creates_no_frames_and_registers_slash"] = function()
@@ -264,7 +286,7 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
         end
         for _, widget in ipairs(created) do
             local t = widget.template
-            assert(t == nil or t == "UICheckButtonArtTemplate" or t == "UIPanelScrollFrameTemplate"
+            assert(t == nil or t == "UICheckButtonArtTemplate"
                 or widget.kind == "FontString" or widget.kind == "Texture", tostring(t))
             assert(widget.text ~= "Resize" and widget.text ~= "Refresh")
         end
@@ -426,9 +448,16 @@ Tests["ui.long_text_is_preserved_and_each_new_result_starts_at_the_top"] = funct
         local text = string.rep("Character report\n", 3000)
         Addon:ShowText(text, "report", true)
         local ui = Addon.ui
-        ui.scroll.offset = 1000
-        Addon:ShowText(text .. "end", "report", true)
-        assert(ui.edit.text == text .. "end" and ui.scroll.offset == 0)
+        ui.scroll:SetHeight(200)
+        changeRange(ui.scroll, 2000)
+        local _, thumb = scrollBar(ui.scroll)
+        for _, kind in ipairs({ "diag", "report" }) do
+            ui.scroll:SetVerticalScroll(1000)
+            assert(thumb.points[1][5] < 0)
+            Addon:ShowText(text .. kind, kind, true)
+            assert(ui.edit.text == text .. kind and ui.scroll:GetVerticalScroll() == 0)
+            assert(thumb.points[1][5] == 0 and ui.edit.focused and ui.edit.highlighted)
+        end
         click(findButton("Select Text"))
         assert(ui.edit.focused and ui.edit.highlighted)
     end)
@@ -513,11 +542,18 @@ Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = functio
         Addon:RefreshSettingsUI()
         assert(ui.notice:IsShown() and ui.actions.text:find("Collection action 12", 1, true))
         assert(ui.noticeBody.height > ui.notice.height and ui.resultPanel.points[2][3] > ui.notice.height)
+        ui.noticeScroll:SetHeight(84)
+        changeRange(ui.noticeScroll, ui.noticeBody.height - 84)
+        local track = scrollBar(ui.noticeScroll)
+        assert(track:IsShown())
+        ui.noticeScroll:SetVerticalScroll(40)
         Addon:Run("last")
         assert(ui.kind == "last" and ui.notice:IsShown() and ui.actions.text:find("- Collection action 12", 1, true))
+        assert(ui.noticeScroll:GetVerticalScroll() == 40)
         notices = {}
         Addon:RefreshSettingsUI()
         assert(not ui.notice:IsShown() and ui.resultPanel.points[2][3] == 16)
+        assert(ui.noticeScroll:GetVerticalScroll() == 0)
     end)
 end
 
@@ -581,17 +617,76 @@ Tests["ui.restored_size_respects_scaled_ui_parent_dimensions"] = function()
     end)
 end
 
-Tests["ui.missing_scroll_template_falls_back_to_a_plain_scroll_frame"] = function()
-    withUI({ failTemplates = { UIPanelScrollFrameTemplate = true } }, function()
+Tests["ui.custom_scrollbars_share_native_wheel_and_range_behavior"] = function()
+    withUI(nil, function()
         Addon:BuildWindow()
-        for _, scroll in ipairs({ Addon.ui.scroll, Addon.ui.settingsScroll, Addon.ui.noticeScroll }) do
+        local ui = Addon.ui
+        for _, scroll in ipairs({ ui.scroll, ui.settingsScroll, ui.noticeScroll }) do
             assert(scroll.kind == "ScrollFrame" and scroll.template == nil)
-            scroll.range = 60
-            scroll.scripts.OnMouseWheel(scroll, -2)
-            assert(scroll.offset == 60)
-            scroll.scripts.OnMouseWheel(scroll, 2)
-            assert(scroll.offset == 0)
+            local track, thumb = scrollBar(scroll)
+            assert(not track:IsShown())
+            scroll:SetHeight(100)
+            changeRange(scroll, 100)
+            assert(track:IsShown() and thumb.height == 50 and thumb.points[1][5] == 0)
+
+            local content = scroll == ui.scroll and ui.edit or scroll
+            content.scripts.OnMouseWheel(content, -1)
+            assert(scroll:GetVerticalScroll() == 40 and thumb.points[1][5] == -20)
+            thumb.scripts.OnMouseWheel(thumb, -2)
+            assert(scroll:GetVerticalScroll() == 100 and thumb.points[1][5] == -50)
+            track.scripts.OnMouseWheel(track, 1)
+            assert(scroll:GetVerticalScroll() == 60 and thumb.points[1][5] == -30)
+
+            scroll:SetHeight(150)
+            scroll.scripts.OnSizeChanged(scroll)
+            assert(thumb.height == 90 and thumb.points[1][5] == -36)
+            changeRange(scroll, 30)
+            assert(scroll:GetVerticalScroll() == 30 and thumb.height == 125 and thumb.points[1][5] == -25)
+            changeRange(scroll, 0)
+            scroll.scripts.OnMouseWheel(scroll, -1)
+            assert(scroll:GetVerticalScroll() == 0 and not track:IsShown())
         end
+    end)
+end
+
+Tests["ui.custom_scrollbar_pages_and_drags_at_the_effective_scale"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("settings")
+        local scroll = Addon.ui.settingsScroll
+        local track, thumb = scrollBar(scroll)
+        track.top, track.scale = 500, 0.8
+        scroll:SetHeight(100)
+        changeRange(scroll, 300)
+        local cursor, pressed = 85, true
+        WithGlobals({ GetCursorPosition = function() return 0, (track.top - cursor) * track.scale end,
+            IsMouseButtonDown = function() return pressed end }, function()
+            track.scripts.OnMouseDown(track, "RightButton")
+            assert(scroll:GetVerticalScroll() == 0)
+            track.scripts.OnMouseDown(track, "LeftButton")
+            assert(scroll:GetVerticalScroll() == 100 and thumb.points[1][5] == -25)
+            cursor = 5
+            track.scripts.OnMouseDown(track, "LeftButton")
+            assert(scroll:GetVerticalScroll() == 0)
+
+            thumb.scripts.OnMouseDown(thumb, "LeftButton")
+            cursor = 55
+            thumb.scripts.OnUpdate(thumb)
+            assert(math.abs(scroll:GetVerticalScroll() - 200) < 0.001)
+            cursor = 160
+            thumb.scripts.OnUpdate(thumb)
+            assert(scroll:GetVerticalScroll() == 300)
+            pressed = false
+            thumb.scripts.OnUpdate(thumb)
+            assert(not thumb.scripts.OnUpdate)
+
+            pressed, cursor = true, 85
+            thumb.scripts.OnMouseDown(thumb, "LeftButton")
+            thumb.scripts.OnMouseUp(thumb, "LeftButton")
+            assert(not thumb.scripts.OnUpdate)
+            thumb.scripts.OnMouseDown(thumb, "LeftButton")
+            changeRange(scroll, 0)
+            assert(not thumb.scripts.OnUpdate and not track:IsShown())
+        end)
     end)
 end
 
