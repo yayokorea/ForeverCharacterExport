@@ -85,13 +85,15 @@ local function readSlot(self, bagID, slot, ctx)
     end
     local linkName, linkID = self:LinkInfo(info.hyperlink)
     local itemID = type(info.itemID) == "number" and info.itemID or linkID
-    if not itemID then
+    if not itemID or itemID <= 0 or itemID % 1 ~= 0 then
         return "unreadable", problem("error", "item info without itemID", infoApi)
     end
-    if type(info.stackCount) ~= "number" then
+    if type(info.stackCount) ~= "number" or info.stackCount < 1 or info.stackCount % 1 ~= 0 then
         return "unreadable", problem("error", "item info without stackCount", infoApi)
     end
     local name = type(info.itemName) == "string" and info.itemName ~= "" and info.itemName or linkName
+    local bound
+    if type(info.isBound) == "boolean" then bound = info.isBound end
     return "item", {
         slot = slot,
         itemID = itemID,
@@ -99,11 +101,16 @@ local function readSlot(self, bagID, slot, ctx)
         count = info.stackCount,
         quality = type(info.quality) == "number" and info.quality or nil,
         locked = info.isLocked == true or nil,
+        link = type(info.hyperlink) == "string" and info.hyperlink or nil,
+        bound = bound,
+        readable = info.isReadable == true or nil,
+        loot = info.hasLoot == true or nil,
+        noValue = info.hasNoValue == true or nil,
     }
 end
 
 -- Reads one container. Returns a small plain table (safe to persist):
---  id, enumName, name, size, free, family, emptySlots{}, items{ {slot,itemID,name,count,quality,locked} },
+--  id, enumName, name, size, free, family, emptySlots{}, items{ {slot,itemID,name,count,quality,link,...} },
 --  unreadable{ State+slot }, unreadableCount, sizeState/freeState (State when that value was unreadable),
 --  bagItem{itemID,name} / bagItemState.
 -- opts.bagItem: also read the bag item equipped in this slot. opts.noTotals: keep out of slot totals.
@@ -126,7 +133,7 @@ function Addon:ReadContainer(bagID, opts)
     end
     local sizeResult = probe("C_Container.GetContainerNumSlots", bagID)
     local size = self:Val(sizeResult, 1)
-    if type(size) ~= "number" or size < 0 or size ~= floor(size) then
+    if type(size) ~= "number" or size < 0 or size % 1 ~= 0 then
         bag.sizeState = stateFrom(sizeResult)
         if sizeResult.status == "ok" then
             bag.sizeState.reason = "unexpected container size value"
@@ -147,12 +154,13 @@ function Addon:ReadContainer(bagID, opts)
 
     local freeResult = probe("C_Container.GetContainerNumFreeSlots", bagID)
     local freeApi = self:Val(freeResult, 1)
-    if type(freeApi) == "number" then
+    if type(freeApi) == "number" and freeApi >= 0 and freeApi <= size and freeApi == floor(freeApi) then
         bag.family = self:Val(freeResult, 2)
         if type(bag.family) ~= "number" then bag.family = nil end
     else
         bag.freeState = stateFrom(freeResult)
         if freeResult.status == "ok" then bag.freeState.reason = "unexpected free-slot value" end
+        freeApi = nil
     end
 
     if opts.bagItem then
@@ -174,8 +182,7 @@ function Addon:ReadContainer(bagID, opts)
 
     local ctx = { probe = probe }
 
-    local last = size
-    for slot = 1, last do
+    for slot = 1, size do
         local kind, payload = readSlot(self, bagID, slot, ctx)
         if kind == "item" then
             bag.items[#bag.items + 1] = payload
@@ -185,11 +192,6 @@ function Addon:ReadContainer(bagID, opts)
             bag.unreadableCount = bag.unreadableCount + 1
             payload.slot = slot
             bag.unreadable[#bag.unreadable + 1] = payload
-            if payload.status == "unsupported" then
-                -- Every remaining slot would fail the same way.
-                bag.unreadableCount = bag.unreadableCount + (last - slot)
-                break
-            end
         end
     end
 
@@ -205,12 +207,30 @@ function Addon:ReadContainer(bagID, opts)
     return bag
 end
 
+-- Use the API's opaque item link data, excluding the display name and color.
+local function itemPayload(item)
+    return item.link and item.link:match("|H([^|]+)|h")
+end
+
+local function itemTraits(item)
+    return (item.quality and (" quality=" .. item.quality) or " quality=<not_collected>")
+        .. (item.bound == true and " bound" or "")
+        .. (item.readable and " readable" or "")
+        .. (item.loot and " contains loot" or "")
+        .. (item.noValue and " no vendor value" or "")
+end
+
+local function variantKey(item, payload)
+    return table.concat({ item.itemID, tostring(item.quality), tostring(item.bound), tostring(item.readable),
+        tostring(item.loot), tostring(item.noValue), payload or "" }, "/")
+end
+
 -- Totals and the aggregated item list over a list of bags (as returned by ReadContainer).
-function Addon:SummarizeContainers(bags)
+function Addon:SummarizeContainers(bags, full)
     local summary = {
         total = 0, free = 0, special = 0, unreadBags = 0, unreadableSlots = 0, freeUnknown = 0, stacks = 0, items = {},
     }
-    local byID = {}
+    local byVariant, payloads, distinctPayloads = {}, {}, {}
     for _, bag in ipairs(bags) do
         if type(bag.size) ~= "number" then
             summary.unreadBags = summary.unreadBags + 1
@@ -227,22 +247,32 @@ function Addon:SummarizeContainers(bags)
             summary.unreadableSlots = summary.unreadableSlots + bag.unreadableCount
             for _, item in ipairs(bag.items) do
                 summary.stacks = summary.stacks + 1
-                local entry = byID[item.itemID]
-                if not entry then
-                    entry = { itemID = item.itemID, name = item.name, count = 0 }
-                    byID[item.itemID] = entry
-                    summary.items[#summary.items + 1] = entry
+                local id = item.itemID
+                local payload = itemPayload(item) or false
+                if payloads[id] ~= nil and payloads[id] ~= payload then distinctPayloads[id] = true end
+                payloads[id] = payload
+                if not full then
+                    local key = variantKey(item, payload)
+                    local entry = byVariant[key]
+                    if not entry then
+                        entry = { itemID = id, name = item.name, count = 0, key = key,
+                            traits = itemTraits(item), payload = payload }
+                        byVariant[key] = entry
+                        summary.items[#summary.items + 1] = entry
+                    end
+                    entry.count = entry.count + item.count
+                    entry.name = entry.name or item.name
                 end
-                entry.count = entry.count + item.count
-                entry.name = entry.name or item.name
             end
         end
     end
     table.sort(summary.items, function(a, b)
         if (a.name == nil) ~= (b.name == nil) then return a.name ~= nil end
         if a.name ~= b.name then return a.name < b.name end
-        return a.itemID < b.itemID
+        if a.itemID ~= b.itemID then return a.itemID < b.itemID end
+        return a.key < b.key
     end)
+    summary.distinctPayloads = distinctPayloads
     return summary
 end
 
@@ -282,14 +312,61 @@ local function bagHeader(self, bag)
     return text
 end
 
--- Prints totals, then an aggregated item list, then every container. opts: afterTotals(summary)
+local function linkText(self, summary, id, payload)
+    if summary.distinctPayloads[id] then
+        return " link=" .. (payload and self:Clean(payload) or "<not_collected>")
+    end
+    return ""
+end
+
+local function writeStacks(self, out, items, summary)
+    local first, last, key, counts
+    local function flush()
+        if not first then return end
+        local slots = first.slot == last.slot and tostring(first.slot) or (first.slot .. "-" .. last.slot)
+        local stacks = "x" .. table.concat(counts, ", x")
+        if #counts > 1 then stacks = stacks .. " (per slot)" end
+        out:Add("  [" .. slots .. "] " .. itemText(self, first.name, first.itemID) .. " " .. stacks
+            .. itemTraits(first) .. (first.locked and " locked" or "")
+            .. linkText(self, summary, first.itemID, itemPayload(first)))
+    end
+    for _, item in ipairs(items) do
+        local variant = variantKey(item, itemPayload(item))
+        if last and item.slot == last.slot + 1 and variant == key and item.name == first.name
+            and item.locked == first.locked then
+            counts[#counts + 1] = item.count
+        else
+            flush()
+            first, key, counts = item, variant, { item.count }
+        end
+        last = item
+    end
+    flush()
+end
+
+local function unknownSlots(self, bag)
+    local statuses, parts = {}, {}
+    for _, state in ipairs(bag.unreadable) do
+        statuses[state.status] = (statuses[state.status] or 0) + 1
+    end
+    for _, status in ipairs(self.statusOrder) do
+        if statuses[status] then parts[#parts + 1] = status .. "=" .. statuses[status] end
+    end
+    local rest = bag.unreadableCount - #bag.unreadable
+    if rest > 0 then parts[#parts + 1] = "unclassified=" .. rest end
+    local detail = #parts > 0 and (" (" .. table.concat(parts, ", ") .. ")") or ""
+    return " | unknown slots " .. bag.unreadableCount .. detail
+end
+
+-- Prints totals and every container. Summary adds the aggregated item list. opts.afterTotals(summary)
 -- (called right after the totals line, used for the ammo line).
 function Addon:WriteContainers(out, bags, opts)
     opts = opts or {}
-    local summary = self:SummarizeContainers(bags)
+    local full = opts.mode ~= "summary"
+    local summary = self:SummarizeContainers(bags, full)
 
     local line = "slots: " .. summary.free .. " free / " .. summary.total .. " total"
-    if summary.freeUnknown == 0 then
+    if summary.freeUnknown == 0 and summary.unreadBags == 0 then
         line = line .. " (" .. (summary.total - summary.free) .. " used)"
     end
     if summary.special > 0 then
@@ -307,41 +384,43 @@ function Addon:WriteContainers(out, bags, opts)
     out:Add(line)
     if opts.afterTotals then opts.afterTotals(summary) end
 
-    if #summary.items == 0 then
+    if summary.stacks == 0 then
         out:Add("items: none read (" .. (summary.unreadBags + summary.unreadableSlots > 0
             and "NOT proof of empty: some containers/slots were unreadable" or "all readable slots are empty") .. ")")
+    elseif full then
+        out:Add("item stacks read: " .. summary.stacks)
     else
-        out:Add("items (" .. #summary.items .. " types in " .. summary.stacks .. " stacks, sorted by name):")
+        out:Add("items (" .. #summary.items .. " variants in " .. summary.stacks .. " stacks, sorted by name):")
         for _, item in ipairs(summary.items) do
-            out:Add("- " .. itemText(self, item.name, item.itemID) .. " x" .. item.count)
+            out:Add("- " .. itemText(self, item.name, item.itemID) .. " x" .. item.count .. item.traits
+                .. linkText(self, summary, item.itemID, item.payload))
         end
     end
 
     for _, bag in ipairs(bags) do
         if type(bag.size) ~= "number" then
-            out:Add("### Bag " .. tostring(bag.id) .. (bag.enumName and (" [" .. bag.enumName .. "]") or "")
-                .. ": " .. (self:Describe(bag.sizeState) or "<not_collected: size unreadable>"))
+            local state = self:Describe(bag.sizeState) or "<not_collected: size unreadable>"
+            out:Add(bagHeader(self, bag) .. ": " .. state)
         elseif bag.size == 0 then
-            out:Add("### Bag " .. tostring(bag.id) .. (bag.enumName and (" [" .. bag.enumName .. "]") or "")
-                .. ": size 0 (no container in this slot)")
+            out:Add(bagHeader(self, bag) .. ": size 0 (no container in this slot) | free 0 | unknown slots 0")
+        elseif bag.noTotals and bag.unreadableCount == 0 and #bag.emptySlots == bag.size and not bag.freeMismatch then
+            out:Add(bagHeader(self, bag) .. " | size " .. bag.size .. " | free " .. bag.size
+                .. " | unknown slots 0 | empty keyring")
         else
             local head = bagHeader(self, bag) .. " | size " .. bag.size .. " | free "
                 .. (bag.free ~= nil and tostring(bag.free) or (self:Describe(bag.freeState) or "<not_collected>"))
             if bag.freeCounted then head = head .. " (counted)" end
             if bag.family and bag.family ~= 0 then head = head .. " | bagFamily " .. bag.family end
-            out:Add(head)
+            out:Add(head .. (not full and unknownSlots(self, bag) or ""))
             if bag.freeMismatch then
                 out:Add("  [free-slot API and counted empty slots disagree: " .. tostring(bag.free) .. " vs "
                     .. bag.freeMismatch .. "]")
             end
-            for _, item in ipairs(bag.items) do
-                out:Add("  [" .. item.slot .. "] " .. itemText(self, item.name, item.itemID) .. " x" .. item.count
-                    .. (item.quality and (" quality=" .. item.quality) or "") .. (item.locked and " locked" or ""))
-            end
-            if #bag.emptySlots > 0 then
+            if full then writeStacks(self, out, bag.items, summary) end
+            if full and #bag.emptySlots > 0 then
                 out:Add("  empty slots (" .. #bag.emptySlots .. "): " .. ranges(bag.emptySlots))
             end
-            if bag.unreadableCount > 0 then
+            if full and bag.unreadableCount > 0 then
                 out:Add("  UNREADABLE slots (" .. bag.unreadableCount .. ", not proof of empty):")
                 for _, state in ipairs(bag.unreadable) do
                     out:Add("  [" .. tostring(state.slot) .. "] " .. (self:Describe(state) or "?"))
@@ -381,14 +460,25 @@ local function bagIDs()
 end
 
 -- Sum of stacks whose class is Projectile. Only claims "none" when every item type was classified.
-local function computeAmmo(self, summary)
+local function computeAmmo(self, bags)
     local projectile = type(Enum) == "table" and type(Enum.ItemClass) == "table" and Enum.ItemClass.Projectile
     if type(projectile) ~= "number" then
         return self:State("not_collected", "Enum.ItemClass.Projectile unavailable; items cannot be classified")
     end
     local api = "C_Item.GetItemInfoInstant"
-    local ammo = { total = 0, items = {}, unclassified = 0 }
-    for _, item in ipairs(summary.items) do
+    local ammo, byID, items = { total = 0, items = {}, unclassified = 0 }, {}, {}
+    for _, bag in ipairs(bags) do
+        for _, item in ipairs(bag.items) do
+            local entry = byID[item.itemID]
+            if not entry then
+                entry = { itemID = item.itemID, name = item.name, count = 0 }
+                items[#items + 1], byID[item.itemID] = entry, entry
+            end
+            entry.count = entry.count + item.count
+            entry.name = entry.name or item.name
+        end
+    end
+    for _, item in ipairs(items) do
         local result = self:Probe(api, item.itemID)
         if result.status == "unsupported" then
             local state = self:State("unsupported", "function unavailable at runtime; items cannot be classified")
@@ -414,7 +504,8 @@ Addon:RegisterCollector("bags", function(self)
     if not ids then
         return self:State("not_collected", source)
     end
-    local section = { bagIdSource = source, ids = { ids[1], ids[#ids] }, bags = {} }
+    local section = { mode = self:IsDetailFull("bags") and "full" or "summary",
+        bagIdSource = source, ids = { ids[1], ids[#ids] }, bags = {} }
     for _, id in ipairs(ids) do
         section.bags[#section.bags + 1] = self:ReadContainer(id, { bagItem = id ~= ids[1] })
     end
@@ -422,7 +513,7 @@ Addon:RegisterCollector("bags", function(self)
         section.bags[#section.bags + 1] = self:ReadContainer(keyring, { noTotals = true })
         section.keyringId = keyring
     end
-    section.ammo = computeAmmo(self, self:SummarizeContainers(section.bags))
+    section.ammo = computeAmmo(self, section.bags)
     return section
 end, function(self, section, out)
     if type(section) ~= "table" or type(section.bags) ~= "table" then
@@ -434,6 +525,7 @@ end, function(self, section, out)
         .. (section.keyringId and (" + keyring " .. section.keyringId .. " (not counted in slot totals)") or "")
         .. " [range from " .. tostring(section.bagIdSource) .. "]")
     self:WriteContainers(out, section.bags, {
+        mode = section.mode,
         afterTotals = function(summary)
             local ammo = section.ammo
             if type(ammo) == "table" and ammo.status == nil and ammo.total ~= nil then

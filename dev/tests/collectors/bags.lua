@@ -35,8 +35,9 @@ local function mockContainer(layout, overrides)
         if not item then return end
         return {
             iconFileID = 1, stackCount = item.count, isLocked = item.locked or false, quality = item.quality,
-            isReadable = false, hasLoot = false, hyperlink = link(item.id, item.name), isFiltered = false,
-            hasNoValue = false, itemID = item.id, isBound = false, itemName = item.name,
+            isReadable = item.readable or false, hasLoot = item.loot or false,
+            hyperlink = item.link or link(item.id, item.name), isFiltered = false,
+            hasNoValue = item.noValue or false, itemID = item.id, isBound = item.bound or false, itemName = item.name,
         }
     end
     function C.ContainerIDToInventoryID(id)
@@ -78,7 +79,7 @@ local function bagLayout()
     }
 end
 
-local function run(layout, extra, fn)
+local function run(layout, extra, fn, summary)
     local globals = {
         Enum = mockEnum(),
         C_Container = mockContainer(layout),
@@ -91,7 +92,11 @@ local function run(layout, extra, fn)
         if value == false then globals[key] = nil else globals[key] = value end
     end
     WithGlobals(globals, function()
-        local section = Addon.collectors.bags(Addon)
+        local detail = Addon.IsDetailFull
+        Addon.IsDetailFull = function(_, name) return name == "bags" and not summary end
+        local ok, section = pcall(Addon.collectors.bags, Addon)
+        Addon.IsDetailFull = detail
+        assert(ok, section)
         local out = Addon:NewWriter()
         if section.bags then Addon.formatters.bags(Addon, section, out) end
         fn(section, out:Output())
@@ -123,15 +128,10 @@ Tests["collector.bags.normal"] = function()
         has(text, "bag ids scanned: 0..5 + keyring -1 (not counted in slot totals)")
         has(text, "slots: 19 free / 24 total (5 used)")
         has(text, "ammo: 716 in bags (" .. ARROW_NAME .. " (" .. ARROW .. ") x716)")
-        has(text, "- " .. ARROW_NAME .. " (" .. ARROW .. ") x716")
-        has(text, "- Linen Cloth (2589) x20")
-        has(text, "(4 types in 6 stacks, sorted by name):")
-        local linen = string.find(text, "- Linen Cloth", 1, true)
-        local arrow = string.find(text, "- " .. ARROW_NAME, 1, true)
-        local water = string.find(text, "- Refreshing Spring Water", 1, true)
-        assert(linen < water and water < arrow, "item list must be sorted by name")
+        has(text, "item stacks read: 6")
+        hasNot(text, "- Linen Cloth (2589) x20")
         has(text, "### Bag 0 [Backpack] \"Backpack\" | size 16 | free 12")
-        has(text, "[1] " .. ARROW_NAME .. " (" .. ARROW .. ") x200 quality=1")
+        has(text, "[1-3] " .. ARROW_NAME .. " (" .. ARROW .. ") x200, x200, x316 (per slot) quality=1")
         has(text, "[5] Linen Cloth (2589) x20 quality=1 locked")
         has(text, "empty slots (12): 4,6-16")
         has(text, "### Bag 1 [Bag_1] \"Big Bag\" | bag item: Big Bag (1234) | size 8 | free 7")
@@ -145,6 +145,65 @@ Tests["collector.bags.normal"] = function()
         -- per-slot reads must not inflate the coverage tally: only problems and states are tagged
         local _, problems = Addon:Tally(section)
         assert(#problems == 0, "no problems expected in a healthy read")
+    end)
+end
+
+Tests["collector.bags.summary_aggregates_variants_and_keeps_raw_slots"] = function()
+    local layout = bagLayout()
+    layout[-1].items = {}
+    layout[0].items[4] = { id = ARROW, name = ARROW_NAME, count = 30, quality = 2, bound = true }
+    layout[0].items[6] = { id = ARROW, name = ARROW_NAME, count = 100, quality = 1, locked = true }
+    layout[0].items[7] = { id = ARROW, name = ARROW_NAME, count = 90, quality = 1,
+        link = "|Hitem:2515:1234|h[" .. ARROW_NAME .. "]|h", readable = true, loot = true, noValue = true }
+    local mock = mockContainer(layout)
+    local original = mock.GetContainerItemInfo
+    mock.GetContainerItemInfo = function(id, slot)
+        if id == 0 and slot == 5 then return FCE_SECRET end
+        return original(id, slot)
+    end
+    run(layout, { C_Container = mock }, function(section, text)
+        assert(section.mode == "summary")
+        has(text, "items (4 variants in 7 stacks, sorted by name):")
+        local water = assert(text:find("- Refreshing Spring Water", 1, true))
+        local arrows = assert(text:find("- " .. ARROW_NAME, 1, true))
+        assert(water < arrows)
+        has(text, "x816 quality=1")
+        has(text, "x30 quality=2 bound")
+        has(text, "x90 quality=1 readable contains loot no vendor value link=item:2515:1234")
+        has(text, "size 16 | free 9 | unknown slots 1 (restricted=1)")
+        has(text, "size 4 | free 4 | unknown slots 0 | empty keyring")
+        has(text, "[ReagentBag]: size 0")
+        hasNot(text, "[1-3]")
+        hasNot(text, "empty slots (")
+        hasNot(text, "locked")
+        local report = { sections = { bags = section } }
+        local raw = Addon:Export(report)
+        has(raw, '["mode"] = "summary"')
+        has(raw, '["slot"] = 6')
+        has(raw, '["locked"] = true')
+        has(raw, '["status"] = "restricted"')
+        hasNot(Addon:Report(report, true), "[1-3]")
+    end, true)
+end
+
+Tests["collector.bags.full_breaks_runs_at_gaps_and_trait_changes"] = function()
+    local layout = bagLayout()
+    local function arrow(count, locked, bound, itemLink)
+        return { id = ARROW, name = ARROW_NAME, count = count, quality = 1,
+            locked = locked, bound = bound, link = itemLink }
+    end
+    layout[0].items = {
+        [1] = arrow(1), [2] = arrow(2), [4] = arrow(4), [5] = arrow(5, true), [6] = arrow(6, false, true),
+        [7] = arrow(7, false, true, "|Hitem:2515:1234|h[" .. ARROW_NAME .. "]|h"),
+    }
+    run(layout, nil, function(_, text)
+        local item = ARROW_NAME .. " (" .. ARROW .. ") "
+        has(text, "[1-2] " .. item .. "x1, x2 (per slot) quality=1")
+        has(text, "[4] " .. item .. "x4 quality=1")
+        has(text, "[5] " .. item .. "x5 quality=1 locked")
+        has(text, "[6] " .. item .. "x6 quality=1 bound")
+        has(text, "[7] " .. item .. "x7 quality=1 bound link=item:2515:1234")
+        hasNot(text, "- " .. item)
     end)
 end
 
@@ -169,6 +228,17 @@ Tests["collector.bags.unsupported_container_api"] = function()
         assert(section.bags[1].sizeState.status == "unsupported")
         local counts = Addon:Tally(section)
         assert(counts.unsupported >= 7)
+    end)
+end
+
+Tests["collector.bags.missing_item_api_preserves_confirmed_empty_slots"] = function()
+    local layout = bagLayout()
+    local mock = mockContainer(layout, { GetContainerItemInfo = false })
+    run(layout, { C_Container = mock }, function(section, text)
+        local bag = section.bags[1]
+        assert(bag.unreadableCount == 4 and #bag.emptySlots == 12)
+        has(text, "[1] <unsupported:")
+        has(text, "empty slots (12): 4,6-16")
     end)
 end
 
@@ -248,7 +318,7 @@ Tests["collector.bags.partial_failure_keeps_other_bags"] = function()
         has(text, "### Bag 2 [Bag_2]: <not_collected: API returned no value; readiness/availability unresolved "
             .. "[C_Container.GetContainerNumSlots]>")
         has(text, "[PARTIAL: 1 container(s) unreadable, see below]")
-        has(text, "- " .. ARROW_NAME .. " (" .. ARROW .. ") x716")
+        has(text, "ammo: 716 in bags")
         has(text, "### Bag 1 [Bag_1]")
     end)
 end

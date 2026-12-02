@@ -80,14 +80,22 @@ end
 -- Runs fn with a fresh SavedVariables table and bank state; restores the shared addon table afterwards.
 local function withBank(layout, extra, fn)
     local saved = { Addon.db, Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote }
+    local detail, full = Addon.IsDetailFull, true
+    Addon.IsDetailFull = function(self, name)
+        if name == "bank" then return full end
+        return detail(self, name)
+    end
     Addon.db = { snapshots = {} }
     Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote = nil, nil, nil
     local globals = { Enum = mockEnum(), C_Container = mockContainer(layout), C_Bank = mockBank() }
     for key, value in pairs(extra or {}) do
         if value == false then globals[key] = nil else globals[key] = value end
     end
-    local ok, err = pcall(WithGlobals, globals, fn)
+    local ok, err = pcall(WithGlobals, globals, function()
+        fn(function(value) full = value end)
+    end)
     Addon.db, Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote = saved[1], saved[2], saved[3], saved[4]
+    Addon.IsDetailFull = detail
     if not ok then error(err, 0) end
 end
 
@@ -132,16 +140,17 @@ Tests["collector.bank.open_event_snapshots_and_formats_stale"] = function()
         local entry = Addon:Persisted("bank")
         assert(entry and entry.capturedAt == 123456, "snapshot stored with a capture time")
         assert(entry.data.trigger == "BANKFRAME_OPENED")
+        assert(Addon.bankSnapshotNote == nil)
         -- open at export time: live read, labelled as such, stored snapshot only referenced
         local _, live = report()
         has(live, "bank is OPEN now: live read below (not a stored snapshot)")
         has(live, "### Character bank (BankType 0)")
         has(live, "slots: 39 free / 42 total (3 used)")
-        has(live, "- " .. ARROW_NAME .. " (" .. ARROW .. ") x1000")
         has(live, "### Bag 6 Bank | size 28 | free 26")
         has(live, "[1] " .. ARROW_NAME .. " (" .. ARROW .. ") x1000 quality=1")
         has(live, "### Account bank (BankType 2)")
-        has(live, "- Hearthstone (6948) x1")
+        has(live, "[1] Hearthstone (6948) x1")
+        hasNot(live, "- Hearthstone (6948) x1")
         has(live, "bank last stored snapshot: [stale snapshot captured")
         -- closed: only the stale snapshot, even when the live API now returns nothing
         fire("BANKFRAME_CLOSED")
@@ -152,11 +161,67 @@ Tests["collector.bank.open_event_snapshots_and_formats_stale"] = function()
             has(text, "bank: [stale snapshot captured")
             has(text, "not a live read]")
             has(text, "trigger: BANKFRAME_OPENED")
-            has(text, "- Silk Cloth (4306) x20")
+            has(text, "[3] Silk Cloth (4306) x20")
             has(text, "empty slots (26): 2-3,5-28")
             hasNot(text, "OPEN now")
             hasNot(text, "no snapshot stored yet")
         end)
+    end)
+end
+
+Tests["collector.bank.summary_observation_supports_later_full_snapshot_report"] = function()
+    withBank(bankLayout(), nil, function(setFull)
+        setFull(false)
+        fire("BANKFRAME_OPENED")
+        local _, live = report()
+        has(live, "- Silk Cloth (4306) x20")
+        hasNot(live, "[3] Silk Cloth")
+        fire("BANKFRAME_CLOSED")
+        local stored = Addon:Persisted("bank")
+        local summary, text = report()
+        assert(summary.mode == "summary" and summary.snapshot.capturedAt == 123456)
+        has(text, "- Silk Cloth (4306) x20")
+        has(text, "### Bag 7 Bag 2 \"Bank Bag 2\" | size 14 | free 13 | unknown slots 0")
+        hasNot(text, "empty slots (")
+
+        setFull(true)
+        WithGlobals({ C_Container = false }, function()
+            local full, fullText = report()
+            assert(full.mode == "full" and full.snapshot == stored and full.live == nil)
+            has(fullText, "bank: [stale snapshot captured")
+            has(fullText, "[3] Silk Cloth (4306) x20")
+            has(fullText, "empty slots (13): 1-2,4-14")
+            hasNot(fullText, "- Silk Cloth")
+            local snapshot = { sections = { bank = summary } }
+            local last = Addon:Report(snapshot, true)
+            has(last, "- Silk Cloth (4306) x20")
+            hasNot(last, "[3] Silk Cloth")
+            local raw = Addon:Export(snapshot)
+            has(raw, '["mode"] = "summary"')
+            has(raw, '["capturedAt"] = 123456')
+            has(raw, '["slot"] = 3')
+            has(raw, '["link"] =')
+        end)
+    end)
+end
+
+Tests["collector.bank.legacy_snapshots_without_new_item_fields_render_in_both_modes"] = function()
+    withBank({}, nil, function(setFull)
+        Addon.db.snapshots.bank = { capturedAt = 120000, data = { trigger = "BANKFRAME_OPENED", types = {
+            { label = "Character bank", bankType = 0, viewable = true, tabs = {
+                { id = 6, size = 2, free = 1, tabName = "Old tab", unreadable = {}, unreadableCount = 0,
+                    emptySlots = { 2 }, items = { { slot = 1, itemID = 4306, name = "Silk Cloth", count = 4 } } },
+            } },
+        } } }
+        local _, full = report()
+        has(full, "[1] Silk Cloth (4306) x4 quality=<not_collected>")
+        has(full, "empty slots (1): 2")
+        setFull(false)
+        local _, summary = report()
+        has(summary, "### Bag 6 Old tab | size 2 | free 1 | unknown slots 0")
+        has(summary, "- Silk Cloth (4306) x4")
+        has(summary, "bank: [stale snapshot captured")
+        hasNot(summary, "[1] Silk Cloth")
     end)
 end
 
@@ -213,7 +278,7 @@ Tests["collector.bank.unsupported_bank_api_keeps_old_snapshot"] = function()
             has(text, "tabs: <unsupported: function unavailable at runtime [C_Bank.FetchPurchasedBankTabData]>")
             has(text, "live read produced no readable container; falling back to the stored snapshot (stale):")
             has(text, "bank: [stale snapshot captured")
-            has(text, "- Silk Cloth (4306) x20")
+            has(text, "[3] Silk Cloth (4306) x20")
             has(text, "last snapshot attempt this session: BAG_UPDATE_DELAYED: not stored")
             assert(section.live.readableBags == 0)
         end)
@@ -290,10 +355,10 @@ Tests["collector.bank.restricted_slot_and_bad_tab_do_not_erase_the_rest"] = func
         has(text, "[PARTIAL: 1 container(s) unreadable, see below]")
         has(text, "[PARTIAL: 1 slot(s) unreadable]")
         has(text, "[4] <restricted: API returned a secret or inaccessible value [C_Container.GetContainerItemInfo]>")
-        has(text, "### Bag 7: <not_collected: API returned no value; readiness/availability unresolved "
+        has(text, "### Bag 7 Bag 2: <not_collected: API returned no value; readiness/availability unresolved "
             .. "[C_Container.GetContainerNumSlots]>")
         has(text, "[1] " .. ARROW_NAME .. " (" .. ARROW .. ") x1000")
-        has(text, "- Hearthstone (6948) x1")
+        has(text, "[1] Hearthstone (6948) x1")
         local section = Addon.collectors.bank(Addon)
         local _, problems = Addon:Tally(section)
         assert(#problems >= 2, "stale unreadable values still show in the coverage footer")

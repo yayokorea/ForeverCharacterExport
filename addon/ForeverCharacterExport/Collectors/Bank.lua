@@ -27,7 +27,7 @@ local function stateOf(result)
     return { status = status, reason = result.reason or "unexpected value", api = result.api }
 end
 
--- Reads every viewable bank type. Plain, small, persistable data. Does not touch UI state.
+-- Reads every viewable bank type with its raw slots, independent of the current report mode.
 -- data.types[i] = { key, label, bankType, viewable, tabs = {containers}, tabsState, viewState, state }
 -- data.readableBags: number of containers whose size was read (0 means nothing useful, do not persist).
 function Addon:ReadBank()
@@ -86,7 +86,7 @@ local function snapshot(self, trigger)
     end
     data.trigger = trigger
     local ok, err = self:Persist("bank", data)
-    self.bankSnapshotNote = ok and nil or (trigger .. ": not stored (" .. tostring(err) .. ")")
+    self.bankSnapshotNote = not ok and (trigger .. ": not stored (" .. tostring(err) .. ")") or nil
     return ok
 end
 
@@ -132,7 +132,7 @@ Addon:On("BAG_UPDATE_DELAYED", function(self)
 end)
 
 Addon:RegisterCollector("bank", function(self)
-    local section = { open = self.bankOpen == true }
+    local section = { open = self.bankOpen == true, mode = self:IsDetailFull("bank") and "full" or "summary" }
     local entry = self:Persisted("bank")
     section.snapshot = entry
     if not entry then
@@ -169,7 +169,7 @@ end, function(self, section, out)
                 elseif #entry.tabs == 0 then
                     out:Add("tabs: none purchased (C_Bank.FetchPurchasedBankTabData returned an empty list)")
                 else
-                    self:WriteContainers(out, entry.tabs)
+                    self:WriteContainers(out, entry.tabs, { mode = section.mode })
                 end
             end
         end
@@ -185,7 +185,9 @@ end, function(self, section, out)
             end
             return
         end
-        out:Add("live read produced no readable container; falling back to the stored snapshot (stale):")
+        if section.snapshot then
+            out:Add("live read produced no readable container; falling back to the stored snapshot (stale):")
+        end
     end
     if not section.snapshot then
         out:Add("bank: <not_collected: no snapshot stored yet; open the bank once>")
