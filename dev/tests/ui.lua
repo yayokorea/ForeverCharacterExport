@@ -215,7 +215,7 @@ Tests["ui.export_button_collects_shows_text_and_selects_it"] = function()
         click(findButton("Export"))
         assert(Addon.lastReport ~= nil)
         local text = frame.edit.text
-        assert(text:find("# ForeverCharacterExport 0.4.0", 1, true), text:sub(1, 120))
+        assert(text:find("# ForeverCharacterExport 0.5.0", 1, true), text:sub(1, 120))
         assert(frame.edit.focused and frame.edit.highlighted and ui.select.enabled)
         assert(ui.select.fill.alpha == 1)
         assert(ui.updated.text:find("Sections 21/21", 1, true), ui.updated.text)

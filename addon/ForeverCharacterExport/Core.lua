@@ -1,6 +1,6 @@
 local addonName, Addon = ...
 Addon.name = addonName
-Addon.version = "0.4.0"
+Addon.version = "0.5.0"
 Addon.collectors = {}
 Addon.formatters = {}
 Addon.handlers = {}

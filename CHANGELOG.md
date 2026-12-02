@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Set English (`enUS`/`enGB`) as the default UI language and added automatic client-locale translations for `koKR`, `zhCN`, `zhTW`, `deDE`, `frFR`, `esES`, `esMX`, `ptBR`, `ruRU`, and `itIT`, including localized TOC metadata.
+- Standardized exported report text across all 21 sections into clean, consistent English, removed internal development notes from report output, and improved multi-locale pet command/stance classification.
+- Improved window usability: `Esc` now closes the window from either tab, the result box is read-only to prevent accidental edits while copying, disabled buttons are visually distinct, `/fce button` stays synced with the Settings tab, and narrow-window text wrapping is fixed.
+- Added tooltips for all Settings controls, a **Played Time** button under Report Tools, a header version badge, minimap hover highlighting, and collection action notices when viewing **Last Report**.
+
 ## 0.4.0
 
 - Added a per-character list of learned recipes with names and recipe IDs, including Cooking and First Aid. Open each profession's crafting window to capture its list for later exports.
