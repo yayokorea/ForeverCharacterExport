@@ -117,12 +117,16 @@ local function collectPower(self, section)
     local power = {}
     section.power = power
     local mana = enumMember("PowerType", "Mana")
+    local primary = self:Read(power, "primary", "UnitPowerType", "player")
+    if type(primary) == "number" and primary ~= mana then
+        power.primaryCurrent = self:Probe("UnitPower", "player", primary)
+        power.primaryMax = self:Probe("UnitPowerMax", "player", primary)
+    end
     if not mana then
         power.state = unsupported(self, "Enum.PowerType.Mana unavailable; mana pool not read", "Enum.PowerType.Mana")
         return
     end
     power.manaType = mana
-    power.primary = self:Probe("UnitPowerType", "player")
     power.mana = self:Probe("UnitPower", "player", mana)
     power.manaMax = self:Probe("UnitPowerMax", "player", mana)
 end
@@ -173,6 +177,7 @@ local function collectWeapon(self, section)
     end
     weapon.total = #list
     weapon.complete = #list <= MAX_WEAPON_SLOTS
+    weapon.permanentType = enumMember("ItemEnchantType", "Permanent")
     for index = 1, math.min(#list, MAX_WEAPON_SLOTS) do
         local item = list[index]
         item.info = self:Probe("C_Item.GetWeaponEnchantInfo", item.slot)
@@ -325,25 +330,35 @@ end, function(self, section, out, report)
     local duplicateMana = sameType and primary == power.manaType and type(mana) == "number"
         and mana == self:Val(vitals.power) and type(manaMax) == "number" and manaMax > 0
         and manaMax == self:Val(vitals.powerMax)
-    if power.state or not duplicateMana or not duplicateType then out:Add("### Mana pool") end
-    if power.state then
-        out:State("Mana", power.state)
-    else
+    local showPrimaryPool = power.primaryCurrent ~= nil
+    if showPrimaryPool and sameType then
+        local current, maximum = self:Val(power.primaryCurrent), self:Val(power.primaryMax)
+        showPrimaryPool = type(current) ~= "number" or current ~= self:Val(vitals.power)
+            or type(maximum) ~= "number" or maximum ~= self:Val(vitals.powerMax)
+    end
+    if power.state or not duplicateMana or not duplicateType or showPrimaryPool then
+        out:Add("### Resources")
         if not duplicateType then
             out:Result("Primary resource", power.primary, function(value, values)
                 return self:Fmt(values[2]) .. " (powerType " .. self:Fmt(value) .. ")"
             end)
         end
+        if showPrimaryPool then
+            out:Result("Primary resource current", power.primaryCurrent)
+            out:Result("Primary resource maximum", power.primaryMax)
+        end
+    end
+    if power.state then
+        out:State("Mana", power.state)
+    elseif not duplicateMana then
         local curTag, maxTag = self:Describe(power.mana), self:Describe(power.manaMax)
         local label = type(primary) == "number" and primary ~= power.manaType and "Alternate mana" or "Mana"
         if curTag or maxTag then
             out:Add(label .. ": current=" .. (curTag or self:Fmt(mana)) .. " max=" .. (maxTag or self:Fmt(manaMax)))
-        elseif not duplicateMana then
-            if manaMax == 0 and mana == 0 then
-                out:Add(label .. ": <empty: no mana pool (max mana is 0)>")
-            else
-                out:Add(label .. ": " .. self:Fmt(mana) .. " / " .. self:Fmt(manaMax))
-            end
+        elseif manaMax == 0 and mana == 0 then
+            out:Add(label .. ": <empty: no mana pool (max mana is 0)>")
+        else
+            out:Add(label .. ": " .. self:Fmt(mana) .. " / " .. self:Fmt(manaMax))
         end
     end
 
@@ -361,22 +376,31 @@ end, function(self, section, out, report)
     -- Weapon enchants -----------------------------------------------------------------------------------------
     local weapon = section.weapon
     out:Add("### Weapon enchants")
-    local allEmptyEnchants = weapon.complete and #weapon.slots > 0
+    local noTemporaryEnchants = weapon.complete and #weapon.slots > 0
+    local hasPermanent = false
     for _, item in ipairs(weapon.slots) do
         local list = self:Val(item.info)
         if type(list) ~= "table" then
-            allEmptyEnchants = false
+            noTemporaryEnchants = false
             break
         end
         for _, enchant in pairs(list) do
-            if type(enchant) ~= "table" or enchant.hasEnchant ~= false then allEmptyEnchants = false end
+            if type(enchant) ~= "table" then
+                noTemporaryEnchants = false
+            elseif enchant.hasEnchant == true and weapon.permanentType
+                and enchant.enchantType == weapon.permanentType then
+                hasPermanent = true
+            elseif enchant.hasEnchant ~= false then
+                noTemporaryEnchants = false
+            end
         end
+    end
+    if noTemporaryEnchants then
+        out:Add("Temporary enchants: <empty: none on " .. #weapon.slots .. " weapon slots>")
     end
     if weapon.state then
         out:State("Weapon enchants", weapon.state)
-    elseif allEmptyEnchants then
-        out:Add("Temporary enchants: <empty: none on " .. #weapon.slots .. " weapon slots>")
-    else
+    elseif not noTemporaryEnchants or hasPermanent then
         for _, item in ipairs(weapon.slots) do
             local label = "- " .. item.name .. " (slot " .. item.slot .. ")"
             local tag = self:Describe(item.info)
@@ -392,7 +416,7 @@ end, function(self, section, out, report)
                     if type(a) == type(b) then return a < b end
                     return type(a) < type(b)
                 end)
-                if #keys == 0 then
+                if #keys == 0 and not noTemporaryEnchants then
                     out:Add(label .. ": <empty: API returned no enchant entries>")
                 end
                 for position, key in ipairs(keys) do
@@ -402,7 +426,7 @@ end, function(self, section, out, report)
                         break
                     elseif type(enchant) ~= "table" then
                         out:Add(label .. ": <error: unexpected enchant entry of type " .. type(enchant) .. ">")
-                    else
+                    elseif not noTemporaryEnchants or enchant.hasEnchant == true then
                         local seconds = type(enchant.timeLeft) == "number" and math.floor(enchant.timeLeft / 1000)
                         local typeName = enumName("ItemEnchantType", enchant.enchantType)
                         -- One C_Item.GetWeaponEnchantInfo(slot) call returned several entries (the UI loops over
@@ -497,7 +521,7 @@ end, function(self, section, out, report)
                         out:Add("- " .. name .. " filter: " .. (self:Describe(entry.filter)
                             or "<error: invalid tracking filter>"))
                     end
-                elseif type(filter) == "table" then
+                elseif type(filter) == "table" and type(filter.filterID) == "number" then
                     filters[state] = filters[state] + 1
                 else
                     out:Add("- " .. name .. " (" .. state .. "): " .. (self:Describe(entry.filter)

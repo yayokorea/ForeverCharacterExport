@@ -127,6 +127,40 @@ Tests["core.formatter_error_is_contained"] = function()
     end)
 end
 
+Tests["core.report_passes_snapshot_context_for_equipment_spell_dedup"] = function()
+    local order, db, account, last = Addon.order, Addon.db, Addon.accountDB, Addon.lastReport
+    Addon.order = { "equipment", "spelldetails" }
+    Addon:InitializeSettings({}, {})
+    local ok, err = pcall(function()
+        WithGlobals({
+            C_PaperDollInfo = { GetInventorySlotInfo = function(name) if name == "HeadSlot" then return 1 end end },
+            GetInventoryItemID = function(_, slot) if slot == 1 then return 100 end end,
+            GetInventoryItemLink = function(_, slot) if slot == 1 then return "|Hitem:100|h[Helm]|h" end end,
+            C_Item = {
+                GetItemStats = function() return { ITEM_MOD_AGILITY_SHORT = 7 } end,
+                GetItemSpell = function() return "Helm Benefit", 883 end,
+            },
+            C_Spell = { GetSpellDescription = function() return "Helm bonus." end },
+        }, function()
+            local both = Addon:Collect()
+            local text = Addon:Report(both)
+            assert(not text:find("formatter failed", 1, true), text)
+            assert(text:find("Stats: +7 AGI", 1, true), text)
+            assert(not text:find("### Equipped item details", 1, true), text)
+            assert(Addon:Export(both):find('["spelldetails"]', 1, true))
+
+            assert(Addon:SetSectionEnabled("equipment", false))
+            local alone = Addon:Report(Addon:Collect())
+            assert(alone:find("### Equipped item details", 1, true), alone)
+            assert(alone:find("Stats: +7 AGI", 1, true), alone)
+            assert(alone:find("Item spell: Helm Benefit", 1, true), alone)
+            assert(Addon:Report(both) == text, "the earlier report keeps its captured options")
+        end)
+    end)
+    Addon.order, Addon.db, Addon.accountDB, Addon.lastReport = order, db, account, last
+    assert(ok, err)
+end
+
 Tests["core.raw_export_is_stable"] = function()
     withTestCollector(function() return { value = Addon:Probe("GetServerTime") } end, function() end, function()
         local report = Addon:Collect()

@@ -70,21 +70,6 @@ Addon:On("ADDON_LOADED", function(self, _, loaded)
     self:InitializeSettings(character, account, legacyCharacter)
 end)
 
--- Compatibility for collectors that still read the old detail field directly.
--- Install values only around the collector call so the legacy fields never become saved settings again.
-local LEGACY_DETAIL = { legacy = true, planning = true, spelldetails = true }
-
-local function collectSection(self, name, collector, report)
-    local oldDetail = self.detail
-    if LEGACY_DETAIL[name] then
-        self.detail = { [name] = report.options.sections[name].detail }
-    end
-    local ok, result = pcall(collector, self, report)
-    self.detail = oldDetail
-    if ok then return result end
-    return self:Failure(result)
-end
-
 function Addon:Collect()
     local options = self:SnapshotOptions()
     local previousOptions = self.collectionOptions
@@ -114,7 +99,9 @@ function Addon:Collect()
         elseif not collector then
             report.sections[name] = self:State("not_collected", "collector not registered")
         else
-            report.sections[name] = collectSection(self, name, collector, report)
+            local ok, section = pcall(collector, self, report)
+            if not ok then section = self:Failure(section) end
+            report.sections[name] = section
         end
         report.scope[name] = self:SectionScope(sectionOptions, report.sections[name])
     end

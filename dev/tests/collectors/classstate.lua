@@ -430,6 +430,20 @@ Tests["collector.classstate.confirmed_empty_totems_compact_without_losing_raw_sl
     end)
 end
 
+Tests["collector.classstate.permanent_enchant_keeps_its_details"] = function()
+    WithGlobals(hunter({
+        C_Item = { GetWeaponEnchantInfo = function(slot)
+            if slot == 0 then return { { hasEnchant = true, enchantType = 1, enchantID = 77 } } end
+            return {}
+        end },
+    }), function()
+        local text = run()
+        has(text, "Temporary enchants: <empty: none on 3 weapon slots>")
+        has(text, "enchantType=1 (Permanent) enchantID=77")
+        hasNot(text, "- OffHand (slot 1):")
+    end)
+end
+
 Tests["collector.classstate.only_dedupes_matching_readable_character_power"] = function()
     WithGlobals(hunter({ UnitPowerType = function() return 0, "MANA" end }), function()
         local solo, section = run()
@@ -445,12 +459,29 @@ Tests["collector.classstate.only_dedupes_matching_readable_character_power"] = f
             powerMax = section.power.manaMax,
         }
         local text = render({ vitals = vitals })
-        hasNot(text, "### Mana pool")
+        hasNot(text, "### Resources")
         has(text, "- Form 1:")
         has(render({ disabled = true, vitals = vitals }), "Mana: 400 / 1000")
         has(render({ status = "error", vitals = vitals }), "Primary resource: MANA")
         vitals.power = Addon:State("restricted", "combat")
         has(render({ vitals = vitals }), "Mana: 400 / 1000")
         assert(section.power.mana.values[1] == 400)
+    end)
+end
+
+Tests["collector.classstate.off_character_keeps_primary_and_alternate_resources"] = function()
+    WithGlobals(hunter(), function()
+        local solo, section = run()
+        has(solo, "Primary resource: FOCUS")
+        has(solo, "Primary resource current: 90")
+        has(solo, "Alternate mana: 400 / 1000")
+        local out = Addon:NewWriter()
+        Addon.formatters.classstate(Addon, section, out, { sections = { character = { vitals = {
+            powerType = section.power.primary,
+            power = section.power.primaryCurrent,
+            powerMax = section.power.primaryMax,
+        } } } })
+        hasNot(out:Output(), "Primary resource")
+        has(out:Output(), "Alternate mana: 400 / 1000")
     end)
 end
