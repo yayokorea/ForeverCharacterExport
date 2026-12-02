@@ -1,4 +1,6 @@
 -- Mocked contract tests for Settings.lua and the Core/Export parts it drives (not a WoW runtime).
+-- luacheck: read globals WithGlobals
+-- luacheck: globals AddonUnderTest Tests ForeverCharacterExportDB
 local Addon = AddonUnderTest
 
 local function withDb(db, fn)
@@ -137,6 +139,91 @@ local function result(status, api, value)
     return { status = status, api = api, reason = "mocked " .. status }
 end
 
+Tests["settings.locale_lookup_merge_fallback_and_formatting"] = function()
+    local locales, override = Addon.locales, Addon.localeOverride
+    Addon.locales = { enUS = locales.enUS }
+    Addon:SetLocaleOverride(nil)
+    local ok, err = pcall(function()
+        WithGlobals({ GetLocale = function() return "esMX" end }, function()
+            Addon:RegisterLocale("esES", { ["btn.close"] = "Cerrar", ["btn.recipe_count"] = "%d recetas" })
+            Addon:RegisterLocale("esES", { ["btn.export"] = "Exportar" })
+            Addon:RegisterLocale("esMX", { ["btn.export"] = "Exportar ahora" })
+            assert(Addon:GetActiveLocale() == "esMX")
+            assert(Addon:L("btn.export") == "Exportar ahora" and Addon:L("btn.close") == "Cerrar")
+            assert(Addon:L("btn.recipe_count", 50) == "50 recetas")
+            assert(Addon:L("btn.recipe_count") == "%d recetas")
+            assert(Addon:L("btn.recipe_count", {}) == "%d recetas")
+            assert(Addon:L("tab.result") == "Results")
+            assert(Addon:L("missing.key") == "missing.key")
+            assert(Addon:LDefault("btn.recipe_count", 50) == "50")
+            assert(Addon:LDefault("btn.export") == "Export")
+            Addon:SetLocaleOverride("enGB")
+            assert(Addon:GetActiveLocale() == "enGB" and Addon:L("btn.export") == "Export")
+            Addon:SetLocaleOverride("unknown")
+            assert(Addon:L("btn.close") == "X")
+            Addon:SetLocaleOverride(nil)
+            assert(Addon:GetActiveLocale() == "esMX")
+        end)
+        WithGlobals({ GetLocale = false }, function()
+            assert(Addon:GetActiveLocale() == "enUS")
+        end)
+        local keys = Addon:GetLocaleKeys()
+        for i = 2, #keys do assert(keys[i - 1] < keys[i]) end
+        for _, name in ipairs(Addon.order) do
+            assert(locales.enUS["section." .. name] == Addon.sectionLabels[name])
+        end
+    end)
+    Addon.locales = locales
+    Addon:SetLocaleOverride(override)
+    assert(ok, err)
+end
+
+Tests["settings.localized_summary_and_actions_keep_reports_in_english"] = function()
+    withDb(freshDb(), function()
+        local locales, override = Addon.locales, Addon.localeOverride
+        Addon.locales = { enUS = locales.enUS }
+        Addon:RegisterLocale("esES", {
+            ["section.bank"] = "Banco",
+            ["status.ok"] = "Bien",
+            ["status.bank_missing"] = "Falta el banco",
+            ["status.flight_snapshot"] = "Mapa guardado (%s)",
+            ["age.minutes"] = "hace %d minutos",
+            ["reason.flight_snapshot"] = "Las horas pueden variar.",
+            ["action.bank"] = "Abre el banco.",
+        })
+        Addon:SetLocaleOverride("esMX")
+        local ok, err = pcall(function()
+            local report = {
+                startedAt = result("ok", "GetServerTime", 100000),
+                sections = {
+                    character = {},
+                    bank = { open = false, snapshotState = { status = "not_collected" } },
+                    flightpaths = { snapshot = { capturedAt = 98800, data = { maps = { { nodes = {} } } } } },
+                },
+            }
+            local by = summary(report)
+            assert(Addon:SectionLabel("bank") == "Banco" and Addon.sectionLabels.bank == "Bank")
+            assert(by.character.text == "Bien" and by.character.reportText == "OK" and by.character.isNormal)
+            assert(by.bank.text == "Falta el banco" and by.bank.reportText == "Bank not collected")
+            assert(by.flightpaths.text == "Mapa guardado (hace 20 minutos)")
+            assert(by.flightpaths.reason == "Las horas pueden variar.")
+            assert(by.flightpaths.reportReason == "Capture times may differ by map.")
+            assert(Addon:NeedsAction(report)[1] == "Abre el banco.")
+            assert(Addon:NeedsAction(report, true)[1] == "Open the bank and export again.")
+            local text = Addon:Report(report, false)
+            has(text, "## character\n")
+            has(text, "## bank  [Bank not collected]")
+            has(text, "## flightpaths  [Flight path snapshot (20m ago)]")
+            has(text, by.flightpaths.reportReason)
+            has(text, "Open the bank and export again.")
+            assert(not text:find("Abre el banco.", 1, true))
+        end)
+        Addon.locales = locales
+        Addon:SetLocaleOverride(override)
+        assert(ok, err)
+    end)
+end
+
 Tests["settings.summary_distinguishes_unread_unsupported_error_and_empty"] = function()
     local report = { sections = {} }
     local ok = { status = "ok", api = "A", values = { n = 1, 1 } }
@@ -156,15 +243,15 @@ Tests["settings.summary_distinguishes_unread_unsupported_error_and_empty"] = fun
         currency = { status = "empty", reason = "empty list" },
     }
     local by = summary(report)
-    assert(by.character.level == "ok" and by.character.text == "정상")
-    assert(by.equipment.level == "warn" and by.equipment.text == "일부 미수집")
+    assert(by.character.level == "ok" and by.character.text == "OK" and by.character.isNormal)
+    assert(by.equipment.level == "warn" and by.equipment.text == "Partially collected")
     assert(by.bags.level == "unsupported")
     assert(by.bank.level == "error")
     assert(by.quests.level == "unsupported" and by.talents.level == "error" and by.spells.level == "warn")
     assert(by.pet.level == "off")
-    assert(by.actionbars.level == "error" and by.actionbars.text == "일부 수집 오류")
-    assert(by.currency.level == "ok" and by.currency.text == "비어 있음")
-    assert(by.reputation.level == "warn" and by.reputation.text == "아직 수집 안 함", "missing section")
+    assert(by.actionbars.level == "error" and by.actionbars.text == "Partial collection error")
+    assert(by.currency.level == "ok" and by.currency.text == "Empty" and by.currency.isNormal == false)
+    assert(by.reputation.level == "warn" and by.reputation.text == "Not yet collected", "missing section")
 end
 
 Tests["settings.expected_client_limits_and_optional_data_have_no_main_action"] = function()
@@ -183,14 +270,14 @@ Tests["settings.expected_client_limits_and_optional_data_have_no_main_action"] =
         spelldetails = { spells = { { description = blank } } },
     } }
     local by = summary(report)
-    assert(by.character.level == "info" and by.character.text == "현재 생명력·자원 제한")
-    has(by.character.reason, "/fce played 또는 /played")
+    assert(by.character.level == "info" and by.character.text == "Current health and power restricted")
+    has(by.character.reason, "/fce played or /played")
     assert(by.pet.level == "info" and by.pet.text == by.character.text)
     assert(by.classstate.level == "info")
-    has(by.classstate.reason, "캐릭터 구역의 주 자원")
-    assert(by.planning.level == "info" and by.planning.text == "교관 목록 미수집 (선택)")
-    assert(by.spelldetails.level == "info" and by.spelldetails.text == "일부 주문 설명 없음")
-    has(by.spelldetails.reason, "이후에도 비어 있을 수 있습니다")
+    has(by.classstate.reason, "primary power shown in the character section")
+    assert(by.planning.level == "info" and by.planning.text == "Trainer list not collected (optional)")
+    assert(by.spelldetails.level == "info" and by.spelldetails.text == "Some spell descriptions unavailable")
+    has(by.spelldetails.reason, "may stay blank")
     assert(#Addon:NeedsAction(report) == 0)
 
     report.sections.character.vitals.healthMax = result("error", "UnitHealthMax")
@@ -198,8 +285,8 @@ Tests["settings.expected_client_limits_and_optional_data_have_no_main_action"] =
     report.sections.spelldetails.items = { { spellDescription = result("error", blank.api) } }
     by = summary(report)
     assert(by.character.level == "error" and by.spelldetails.level == "error")
-    assert(by.classstate.text == "현재 마나 제한", "secondary mana is a separate pool")
-    has(by.spelldetails.reason, "일부 주문 설명 없음")
+    assert(by.classstate.text == "Current mana restricted", "secondary mana is a separate pool")
+    has(by.spelldetails.reason, "Some spell descriptions unavailable")
     assert(Addon:Tally(report.sections.spelldetails).not_collected == 1, "raw status stays intact")
 end
 
@@ -219,8 +306,8 @@ Tests["settings.saved_bank_and_flight_paths_are_report_scoped"] = function()
         Addon:Persist("flightpaths", taxi)
         local actions = Addon:NeedsAction(report)
         assert(#actions == 2, "new saved variables must not change an earlier report's status")
-        has(actions[1], "은행을 열고")
-        has(actions[2], "비행 조련사 지도를 열고")
+        has(actions[1], "Open the bank")
+        has(actions[2], "Open a flight master's map")
         local text = Addon:Report(report, false)
         has(text, "build 71139, interface 16001")
         has(text, "Needs a player action first:")
@@ -235,14 +322,14 @@ Tests["settings.saved_bank_and_flight_paths_are_report_scoped"] = function()
         report.sections.bank = { open = false, snapshot = { capturedAt = 98800, data = bank } }
         report.sections.flightpaths = { snapshot = { capturedAt = 96400, data = taxi } }
         by = summary(report)
-        assert(by.bank.level == "stale" and by.bank.text == "은행 저장본 (20분 전)")
-        assert(by.flightpaths.level == "stale" and by.flightpaths.text == "비행 경로 저장본 (1시간 전)")
+        assert(by.bank.level == "stale" and by.bank.text == "Bank snapshot (20m ago)")
+        assert(by.flightpaths.level == "stale" and by.flightpaths.text == "Flight path snapshot (1h ago)")
         Addon.db.snapshots = {}
         assert(#Addon:NeedsAction(report) == 0, "the saved data is in the report")
         text = Addon:Report(report, true)
         has(text, "STALE: earlier snapshot of this session")
-        has(text, "## bank  [은행 저장본 (20분 전)]")
-        has(text, "## flightpaths  [비행 경로 저장본 (1시간 전)]")
+        has(text, "## bank  [Bank snapshot (20m ago)]")
+        has(text, "## flightpaths  [Flight path snapshot (1h ago)]")
         assert(not text:find("Needs a player action first:", 1, true))
 
         report.sections.bank.open, report.sections.bank.live = true, bank
@@ -253,7 +340,7 @@ Tests["settings.saved_bank_and_flight_paths_are_report_scoped"] = function()
             lastAttempt = result("unsupported", "C_TaxiMap.GetAllTaxiNodes"),
         }
         by = summary(report)
-        assert(by.bank.level == "ok" and by.bank.text == "실시간 수집")
+        assert(by.bank.level == "ok" and by.bank.text == "Collected live")
         assert(by.flightpaths.level == "unsupported" and #Addon:NeedsAction(report) == 0)
 
         report.sections.bank.live = { readableBags = 0, apiState = result("error", "C_Bank.CanViewBank") }
@@ -261,7 +348,7 @@ Tests["settings.saved_bank_and_flight_paths_are_report_scoped"] = function()
         report.sections.bank.snapshotState = nil
         by = summary(report)
         assert(by.bank.level == "stale")
-        has(by.bank.text, "수집 오류")
+        has(by.bank.text, "Collection error")
         assert(#Addon:NeedsAction(report) == 0)
     end)
 end
@@ -273,36 +360,37 @@ Tests["settings.learned_recipe_status_respects_structured_snapshots_and_legacy_r
             state = Addon:State("not_collected", "profession window not open"),
         }
         local report = { startedAt = result("ok", "GetServerTime", 100000), sections = { professions = section } }
-        assert(summary(report).professions.text == "제작 목록 닫힘")
+        assert(summary(report).professions.text == "Crafting window closed")
         assert(#Addon:NeedsAction(report) == 0, "legacy reports have no learned recipe snapshot state")
 
-        local cooking = { professionID = 185, name = "요리", capture = "missing" }
-        local firstAid = { professionID = 129, name = "응급치료", capture = "missing" }
+        local cooking = { professionID = 185, name = "Cooking", capture = "missing" }
+        local firstAid = { professionID = 129, name = "First Aid", capture = "missing" }
         section.learnedRecipes = { entries = {}, expected = { cooking }, expectedCoverage = "unavailable" }
-        assert(summary(report).professions.text == "제작법 저장본 없음")
+        assert(summary(report).professions.text == "No recipe snapshot")
         assert(#Addon:NeedsAction(report) == 0, "unverified craft lines produce no action")
         section.learnedRecipes.expectedCoverage = "partial"
         assert(summary(report).professions.level == "action")
-        has(table.concat(Addon:NeedsAction(report)), "요리 제작 목록을 열고")
+        has(table.concat(Addon:NeedsAction(report)), "Open the crafting window for Cooking")
 
         cooking.capture = "captured"
         section.learnedRecipes.entries = {
-            { professionID = 185, name = "요리", capturedAt = 92600, recipes = { { id = 1, name = "요리법" } } },
-            { professionID = 164, name = "대장기술", capturedAt = 99400, recipes = { { id = 2, name = "도안" } } },
+            { professionID = 185, name = "Cooking", capturedAt = 92600, recipes = { { id = 1, name = "Recipe" } } },
+            { professionID = 164, name = "Blacksmithing", capturedAt = 99400,
+                recipes = { { id = 2, name = "Pattern" } } },
         }
         local saved = summary(report).professions
-        assert(saved.level == "stale" and saved.text == "제작법 저장본 (10분 전)")
+        assert(saved.level == "stale" and saved.text == "Recipe snapshot (10m ago)")
         assert(#Addon:NeedsAction(report) == 0, "a closed window does not invalidate captured entries")
 
         section.learnedRecipes.expected[2] = firstAid
-        has(table.concat(Addon:NeedsAction(report)), "응급치료 제작 목록을 열고")
+        has(table.concat(Addon:NeedsAction(report)), "Open the crafting window for First Aid")
         section.learnedRecipes.lastScan = { professionID = 129, result = "active_filter", filter = "searchBox" }
-        has(table.concat(Addon:NeedsAction(report)), "응급치료 제작 목록의 필터를 해제하고")
+        has(table.concat(Addon:NeedsAction(report)), "Clear the crafting filters for First Aid")
         section.learnedRecipes.lastScan.result = "save_failed"
         assert(#Addon:NeedsAction(report) == 0)
-        has(summary(report).professions.text, "제작법 저장 오류")
+        has(summary(report).professions.text, "Recipe save error")
         section.learnedRecipes = { entries = {}, expected = {}, expectedCoverage = "confirmed" }
-        assert(summary(report).professions.text == "제작 가능 전문기술 없음")
+        assert(summary(report).professions.text == "No crafting professions")
         assert(#Addon:NeedsAction(report) == 0)
 
         section.learnedRecipes, section.state = nil, nil
@@ -312,17 +400,17 @@ Tests["settings.learned_recipe_status_respects_structured_snapshots_and_legacy_r
         assert(#Addon:NeedsAction(report) == 0)
         section.list.shown = 0
         local filtered = summary(report).professions
-        assert(filtered.level == "info" and filtered.text == "표시된 제작법 없음")
-        has(filtered.reason, "필터")
+        assert(filtered.level == "info" and filtered.text == "No recipes shown")
+        has(filtered.reason, "filters")
     end)
 end
 
 Tests["settings.played_time_distinguishes_uncollected_saved_and_live"] = function()
     local section = { played = result("not_collected", "event TIME_PLAYED_MSG") }
     local report = { sections = { character = section } }
-    assert(summary(report).character.text == "플레이 시간 미수집 (선택)")
+    assert(summary(report).character.text == "Played time not collected (optional)")
     section.playedStale = { capturedAt = 90000, data = { total = 1000, level = 100 } }
-    assert(summary(report).character.text == "플레이 시간 저장본")
+    assert(summary(report).character.text == "Played time snapshot")
     section.played = result("ok", "event TIME_PLAYED_MSG", 1100)
     assert(summary(report).character.level == "ok")
     assert(#Addon:NeedsAction(report) == 0)

@@ -1,6 +1,8 @@
 -- Mocked tests for UI.lua. The stub records widgets and handlers; it is NOT the WoW widget system, so these only
 -- prove the wiring (clicks change saved settings, text/colour calls happen, geometry is saved), never rendering.
--- luacheck: read globals Minimap
+-- luacheck: read globals WithGlobals UIParent GameFontDisable
+-- luacheck: read globals SlashCmdList SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
+-- luacheck: globals AddonUnderTest Tests UISpecialFrames GameTooltip
 local Addon = AddonUnderTest
 
 local created -- every stub of the current test, in creation order
@@ -12,7 +14,11 @@ local function stub(kind, name, parent, template)
     local methods = {}
     function methods.SetScript(self, event, fn) self.scripts[event] = fn end
     function methods.GetScript(self, event) return self.scripts[event] end
-    function methods.SetText(self, text) self.text = text; self.texts[#self.texts + 1] = text end
+    function methods.SetText(self, text)
+        self.text = text
+        self.texts[#self.texts + 1] = text
+        if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, false) end
+    end
     function methods.GetText(self) return self.text end
     function methods.Show(self) self.shown = true end
     function methods.Hide(self)
@@ -47,6 +53,15 @@ local function stub(kind, name, parent, template)
     function methods.ClearFocus(self) self.focused, self.highlighted = false, false end
     function methods.HighlightText(self) self.highlighted = true end
     function methods.SetEnabled(self, enabled) self.enabled = enabled end
+    function methods.SetDisabledFontObject(self, font) self.disabledFont = font end
+    function methods.SetAlpha(self, alpha) self.alpha = alpha end
+    function methods.SetWordWrap(self, wrap) self.wordWrap = wrap end
+    function methods.SetMaxLines(self, lines) self.maxLines = lines end
+    function methods.SetHighlightTexture(self, asset, blend) self.highlight = { asset, blend } end
+    function methods.SetOwner(self, owner) self.owner, self.lines = owner, {} end
+    function methods.IsOwned(self, owner) return self.owner == owner end
+    function methods.AddLine(self, line) self.lines[#self.lines + 1] = line end
+    function methods.UpdateScrollChildRect(self) self.rectUpdates = (self.rectUpdates or 0) + 1 end
     function methods.SetTextColor(self, ...) self.color = { ... } end
     function methods.GetStringHeight(self)
         local _, newlines = (self.text or ""):gsub("\n", "")
@@ -89,7 +104,8 @@ local function withUI(options, fn)
         if options.failTemplates and options.failTemplates[template] then error("template missing: " .. template) end
         return stub(kind, name, parent, template)
     end, UIParent = screen, Minimap = stub("Frame", "Minimap"), GameTooltip = stub("Frame"),
-        GameFontHighlight = {}, GameFontHighlightSmall = {} }
+        GameFontHighlight = {}, GameFontHighlightSmall = {}, GameFontDisable = {}, GameFontDisableSmall = {},
+        UISpecialFrames = {} }
     local ok, err = pcall(function() WithGlobals(globals, fn) end)
     Addon.window, Addon.ui, Addon.launcher, Addon.db, Addon.detail = saved.window, saved.ui, saved.launcher,
         saved.db, saved.detail
@@ -136,15 +152,15 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
             local t = widget.template
             assert(t == nil or t == "UICheckButtonArtTemplate" or t == "UIPanelScrollFrameTemplate"
                 or widget.kind == "FontString" or widget.kind == "Texture", tostring(t))
-            assert(widget.text ~= "크기" and widget.text ~= "새로고침")
+            assert(widget.text ~= "Resize" and widget.text ~= "Refresh")
         end
         for _, name in ipairs(Addon.order) do
             local expected = name == "legacy" or name == "spelldetails" or name == "planning" or name == "professions"
             assert((ui.rows[name].detail ~= nil) == expected, name)
         end
-        click(findButton("설정"))
+        click(findButton("Settings"))
         assert(ui.settings:IsShown() and not ui.main:IsShown())
-        click(findButton("결과"))
+        click(findButton("Results"))
         assert(ui.main:IsShown() and not ui.settings:IsShown() and not frame.edit.focused)
     end)
 end
@@ -159,9 +175,9 @@ Tests["ui.checkbox_click_saves_section_state"] = function()
         row.toggle.checked = true
         click(row.toggle)
         assert(Addon.db.sections.pet == nil)
-        click(findButton("모두 끄기"))
+        click(findButton("Disable All"))
         for _, name in ipairs(Addon.order) do assert(Addon.db.sections[name] == false) end
-        click(findButton("모두 켜기"))
+        click(findButton("Enable All"))
         assert(next(Addon.db.sections) == nil)
     end)
 end
@@ -171,18 +187,18 @@ Tests["ui.detail_buttons_set_spelldetails_legacy_planning_and_professions"] = fu
         Addon:BuildWindow()
         for _, name in ipairs({ "legacy", "spelldetails", "planning" }) do
             local button = Addon.ui.rows[name].detail
-            assert(button.text == "요약")
+            assert(button.text == "Summary")
             click(button)
-            assert(Addon.db.detail[name] == "full" and Addon.detail[name] == "full" and button.text == "전체", name)
+            assert(Addon.db.detail[name] == "full" and Addon.detail[name] == "full" and button.text == "Full", name)
             click(button)
-            assert(Addon.db.detail[name] == nil and button.text == "요약")
+            assert(Addon.db.detail[name] == nil and button.text == "Summary")
         end
         local professions = Addon.ui.rows.professions
-        assert(professions.detail.text == "재료" and professions.count.text == "15개")
+        assert(professions.detail.text == "Reagents" and professions.count.text == "15")
         click(professions.detail)
-        assert(Addon.db.professions.detail == "summary" and professions.detail.text == "요약")
+        assert(Addon.db.professions.detail == "summary" and professions.detail.text == "Summary")
         click(professions.count)
-        assert(Addon.db.professions.maxRecipes == 50 and professions.count.text == "50개")
+        assert(Addon.db.professions.maxRecipes == 50 and professions.count.text == "50")
         local limits = Addon.collectors.professions(Addon).limits
         assert(limits.detail == "summary" and limits.maxRecipes == 50)
     end)
@@ -193,17 +209,19 @@ Tests["ui.export_button_collects_shows_text_and_selects_it"] = function()
         local frame = Addon:ShowWindow()
         local ui = Addon.ui
         assert(not frame.edit.focused and not ui.select.enabled)
-        click(findButton("내보내기"))
+        assert(ui.select.disabledFont == GameFontDisable and ui.select.fill.alpha < 1)
+        click(findButton("Export"))
         assert(Addon.lastReport ~= nil)
         local text = frame.edit.text
         assert(text:find("# ForeverCharacterExport 0.4.0", 1, true), text:sub(1, 120))
         assert(frame.edit.focused and frame.edit.highlighted and ui.select.enabled)
-        assert(ui.updated.text:find("켜진 구역 21/21", 1, true), ui.updated.text)
+        assert(ui.select.fill.alpha == 1)
+        assert(ui.updated.text:find("Sections 21/21", 1, true), ui.updated.text)
         local report = Addon.lastReport
-        click(findButton("설정"))
+        click(findButton("Settings"))
         assert(not frame.edit.focused and not frame.edit.highlighted)
-        click(findButton("결과"))
-        click(findButton("결과 선택"))
+        click(findButton("Results"))
+        click(findButton("Select Text"))
         assert(frame.edit.focused and frame.edit.highlighted and frame.edit.text == text and Addon.lastReport == report)
     end)
 end
@@ -211,14 +229,14 @@ end
 Tests["ui.settings_report_tools_return_to_selected_results"] = function()
     withUI(nil, function()
         local frame = Addon:ShowWindow("settings")
-        assert(findButton("원본 진단").parent == Addon.ui.settings)
-        assert(findButton("직전 보고서").parent == Addon.ui.settings)
-        click(findButton("원본 진단"))
+        assert(findButton("Raw Diagnostics").parent == Addon.ui.settings)
+        assert(findButton("Last Report").parent == Addon.ui.settings)
+        click(findButton("Raw Diagnostics"))
         assert(frame.edit.text:find("diagnostic", 1, true) and Addon.lastMode == "diag")
         assert(Addon.ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
         local report = Addon.lastReport
-        click(findButton("설정"))
-        click(findButton("직전 보고서"))
+        click(findButton("Settings"))
+        click(findButton("Last Report"))
         assert(frame.edit.text:find("STALE", 1, true) and Addon.lastReport == report)
         assert(Addon.ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
     end)
@@ -226,22 +244,40 @@ end
 
 Tests["ui.long_text_is_preserved_and_each_new_result_starts_at_the_top"] = function()
     withUI(nil, function()
-        local text = string.rep("캐릭터 보고서\n", 3000)
+        local text = string.rep("Character report\n", 3000)
         Addon:ShowText(text, "report", true)
         local ui = Addon.ui
         ui.scroll.offset = 1000
-        Addon:ShowText(text .. "끝", "report", true)
-        assert(ui.edit.text == text .. "끝" and ui.scroll.offset == 0)
-        click(findButton("결과 선택"))
+        Addon:ShowText(text .. "end", "report", true)
+        assert(ui.edit.text == text .. "end" and ui.scroll.offset == 0)
+        click(findButton("Select Text"))
         assert(ui.edit.focused and ui.edit.highlighted)
+    end)
+end
+
+Tests["ui.user_input_restores_result_text_and_selection"] = function()
+    withUI(nil, function()
+        Addon:ShowText("Original report", "report")
+        local ui = Addon.ui
+        local edit, scroll = ui.edit, ui.scroll
+        local updates = scroll.rectUpdates
+        edit.text = "Accidental input"
+        edit.scripts.OnTextChanged(edit, true)
+        assert(edit.text == "Original report" and ui.rawText == edit.text and edit.highlighted)
+        assert(scroll.rectUpdates > updates)
+        edit:SetText("Programmatic change")
+        assert(edit.text == "Programmatic change" and ui.rawText == "Original report")
+        scroll.UpdateScrollChildRect = false
+        edit.scripts.OnTextChanged(edit, true)
+        assert(edit.text == ui.rawText)
     end)
 end
 
 Tests["ui.last_snapshot_without_a_report_says_so"] = function()
     withUI(nil, function()
         Addon:ShowWindow("settings")
-        click(findButton("직전 보고서"))
-        assert(Addon.window.edit.text:find("스냅샷이 없습니다", 1, true))
+        click(findButton("Last Report"))
+        assert(Addon.window.edit.text:find("No snapshot", 1, true))
         assert(Addon.ui.main:IsShown() and not Addon.window.edit.focused)
     end)
 end
@@ -250,14 +286,14 @@ Tests["ui.disabled_section_shows_off_in_the_report_and_status"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
         Addon:SetSectionEnabled("legacy", false)
-        click(findButton("내보내기"))
+        click(findButton("Export"))
         assert(Addon.window.edit.text:find("## legacy  [off]", 1, true))
-        assert(Addon.ui.rows.legacy.status.text == "꺼짐")
-        assert(Addon.ui.updated.text:find("켜진 구역 20/21", 1, true))
+        assert(Addon.ui.rows.legacy.status.text == "Off")
+        assert(Addon.ui.updated.text:find("Sections 20/21", 1, true))
         -- switching it off after the export marks the stale status
         Addon:SetSectionEnabled("pet", false)
         Addon:RefreshSettingsUI()
-        assert(Addon.ui.rows.pet.status.text:find("꺼짐", 1, true))
+        assert(Addon.ui.rows.pet.status.text:find("Off", 1, true))
     end)
 end
 
@@ -268,7 +304,10 @@ Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = functio
         sectionSummary = function()
             local summary = {}
             for i, level in ipairs(levels) do
-                summary[i] = { name = Addon.order[i], level = level, text = "상태 " .. level, reason = "수집 근거" }
+                summary[i] = {
+                    name = Addon.order[i], level = level, text = "Status " .. level, reportText = level,
+                    reason = "|cffffffffCollection reason|r",
+                }
             end
             return summary
         end,
@@ -281,21 +320,22 @@ Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = functio
         local colors = {}
         for i, level in ipairs(levels) do
             local row = ui.rows[Addon.order[i]]
-            assert(row.status.text:find(level == "off" and "꺼짐" or ("상태 " .. level), 1, true))
+            assert(row.status.text:find(level == "off" and "Off" or ("Status " .. level), 1, true))
             local color = table.concat(row.status.color, ",", 1, 3)
             assert(not colors[color] or level == "unknown", level)
             colors[color] = true
         end
-        assert(ui.rows[Addon.order[#levels + 1]].status.text == "상태 없음")
-        local lines = {}
-        GameTooltip.AddLine = function(_, line) lines[#lines + 1] = line end
+        assert(ui.rows[Addon.order[#levels + 1]].status.text == "No status")
         local target = ui.rows[Addon.order[8]].status.parent
         target.scripts.OnEnter(target)
-        assert(lines[2] == "상태 action" and lines[3] == "수집 근거")
-        for i = 1, 12 do notices[i] = "수집 안내 " .. i end
+        local lines = GameTooltip.lines
+        assert(lines[2] == "Status action" and lines[3] == "Collection reason")
+        for i = 1, 12 do notices[i] = "Collection action " .. i end
         Addon:RefreshSettingsUI()
-        assert(ui.notice:IsShown() and ui.actions.text:find("수집 안내 12", 1, true))
+        assert(ui.notice:IsShown() and ui.actions.text:find("Collection action 12", 1, true))
         assert(ui.noticeBody.height > ui.notice.height and ui.resultPanel.points[2][3] > ui.notice.height)
+        Addon:Run("last")
+        assert(ui.kind == "last" and ui.notice:IsShown() and ui.actions.text:find("- Collection action 12", 1, true))
         notices = {}
         Addon:RefreshSettingsUI()
         assert(not ui.notice:IsShown() and ui.resultPanel.points[2][3] == 16)
@@ -336,7 +376,7 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
         assert(Addon.db.window.width == 900 and not again.sizing)
         assert(Addon.ui.edit.width == 822 and Addon.ui.sectionList.width == 835)
         grip.scripts.OnMouseDown(grip, "LeftButton")
-        click(findButton("×"))
+        click(findButton("X"))
         assert(not again:IsShown() and not again.sizing)
     end)
 end
@@ -384,9 +424,9 @@ Tests["ui.minimap_clicks_follow_the_setting"] = function()
         assert(not Addon.window:IsShown())
         Addon:LauncherClick("RightButton") -- settings
         assert(Addon.window:IsShown() and Addon.ui.settings:IsShown() and Addon.lastReport == nil)
-        click(findButton("좌클릭 · 창 열기"))
+        click(findButton("Left-click: Toggle Window"))
         assert(Addon:LeftClickAction() == "export")
-        assert(Addon.ui.clickMode.text == "좌클릭 · 바로 내보내기")
+        assert(Addon.ui.clickMode.text == "Left-click: Export Now")
         Addon:LauncherClick("LeftButton")
         assert(Addon.lastReport ~= nil and Addon.window:IsShown() and Addon.ui.main:IsShown())
         assert(Addon.window.edit.text:find("# ForeverCharacterExport", 1, true))
@@ -398,21 +438,24 @@ Tests["ui.launcher_is_created_with_a_current_tooltip"] = function()
         Addon:CreateLauncher()
         local button = Addon.launcher
         assert(button and button.name == "ForeverCharacterExportLauncher")
+        assert(button.highlight[1] == "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+        assert(button.highlight[2] == "ADD")
         local lines = {}
         local tooltip = GameTooltip
         tooltip.AddLine = function(_, text) lines[#lines + 1] = text end
         button.scripts.OnEnter(button)
         local text = table.concat(lines, "\n")
-        assert(text:find("왼쪽 클릭: 창 열기/닫기", 1, true) and text:find("오른쪽 클릭: 설정 열기", 1, true), text)
+        assert(text:find("Left-click: Open or close the window", 1, true), text)
+        assert(text:find("Right-click: Open settings", 1, true), text)
         Addon:ToggleLeftClickAction()
         lines = {}
         button.scripts.OnEnter(button)
-        assert(table.concat(lines, "\n"):find("왼쪽 클릭: 바로 내보내기", 1, true))
+        assert(table.concat(lines, "\n"):find("Left-click: Export now", 1, true))
         button.scripts.OnClick(button, "RightButton")
         assert(Addon.window and Addon.window:IsShown())
-        click(findButton("버튼 숨기기"))
+        click(findButton("Hide Button"))
         assert(Addon.db.minimap.hide and not button:IsShown())
-        click(findButton("버튼 표시"))
+        click(findButton("Show Button"))
         assert(not Addon.db.minimap.hide and button:IsShown())
     end)
 end
@@ -445,6 +488,120 @@ Tests["ui.escape_in_the_result_box_closes_the_window"] = function()
         Addon:ShowWindow()
         Addon.window.edit.scripts.OnEscapePressed()
         assert(not Addon.window:IsShown())
+    end)
+end
+
+Tests["ui.registers_the_window_for_escape_once"] = function()
+    withUI(nil, function()
+        local specialFrames = UISpecialFrames
+        specialFrames[1] = "OtherWindow"
+        local frame = Addon:ShowWindow("settings")
+        assert(UISpecialFrames[1] == "OtherWindow" and UISpecialFrames[2] == frame.name)
+        Addon.window, Addon.ui = nil, nil
+        Addon:BuildWindow()
+        assert(#UISpecialFrames == 2)
+        WithGlobals({ UISpecialFrames = false }, function()
+            Addon.window, Addon.ui = nil, nil
+            assert(Addon:BuildWindow())
+        end)
+    end)
+end
+
+Tests["ui.slash_button_updates_open_settings_and_the_launcher"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("settings")
+        Addon:CreateLauncher()
+        local ui = Addon.ui
+        assert(ui.launcherVisibility.text == "Hide Button")
+        Addon:HandleSlash("button")
+        assert(Addon.db.minimap.hide and not Addon.launcher:IsShown())
+        assert(ui.settings:IsShown() and ui.launcherVisibility.text == "Show Button")
+        Addon:HandleSlash("button")
+        assert(not Addon.db.minimap.hide and Addon.launcher:IsShown())
+        assert(ui.settings:IsShown() and ui.launcherVisibility.text == "Hide Button")
+    end)
+end
+
+Tests["ui.settings_tooltips_explain_actions_and_clear_on_leave_or_hide"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("settings")
+        local ui = Addon.ui
+        local buttons = {
+            { findButton("Enable All"), "Include all sections" },
+            { findButton("Disable All"), "Exclude all sections" },
+            { ui.rows.bank.toggle, "Include or exclude" },
+            { ui.rows.legacy.detail, "summary and full details" },
+            { ui.rows.professions.detail, "includes reagents" },
+            { ui.rows.professions.count, "maximum recipes shown per open crafting window" },
+            { findButton("Raw Diagnostics"), "briefly freeze the client" },
+            { findButton("Last Report"), "without collecting again" },
+            { findButton("Played Time"), "/played in chat" },
+            { ui.clickMode, "opens the window or exports directly" },
+            { ui.launcherVisibility, "/fce or toggle the minimap button with /fce button" },
+        }
+        for _, entry in ipairs(buttons) do
+            local widget, expected = unpack(entry)
+            widget.scripts.OnEnter(widget)
+            assert(GameTooltip:IsShown() and GameTooltip:IsOwned(widget))
+            assert(GameTooltip.lines[1]:find(expected, 1, true), expected)
+            widget.scripts.OnLeave(widget)
+            assert(not GameTooltip:IsShown())
+            widget.scripts.OnEnter(widget)
+            widget.scripts.OnHide(widget)
+            assert(not GameTooltip:IsShown())
+        end
+    end)
+end
+
+Tests["ui.report_tools_request_played_time_and_share_the_slash_fallback"] = function()
+    withUI(nil, function()
+        local frame = Addon:ShowWindow("settings")
+        local played = findButton("Played Time")
+        assert(played.parent == Addon.ui.settings)
+        local request = Addon.playedRequest
+        local calls = 0
+        local ok, err = pcall(function()
+            WithGlobals({ RequestTimePlayed = function() calls = calls + 1 end }, function()
+                click(played)
+                assert(calls == 1 and Addon.ui.settings:IsShown() and Addon.lastReport == nil)
+            end)
+            WithGlobals({ RequestTimePlayed = false }, function()
+                click(played)
+                assert(Addon.ui.kind == "help" and Addon.ui.main:IsShown())
+                local fallback = frame.edit.text
+                assert(fallback:find("/played", 1, true))
+                Addon:HandleSlash("played")
+                assert(frame.edit.text == fallback)
+            end)
+        end)
+        Addon.playedRequest = request
+        assert(ok, err)
+    end)
+end
+
+Tests["ui.narrow_window_uses_compact_dates_and_single_line_statuses"] = function()
+    withUI(nil, function()
+        WithGlobals({ date = function(format, epoch)
+            assert(format == "%Y-%m-%d %H:%M:%S" and epoch == 123)
+            return "2026-12-02 09:00:00"
+        end }, function()
+            Addon.db.window = { width = 610 }
+            Addon.lastReport = { startedAt = { status = "ok", values = { n = 1, 123 } }, sections = {} }
+            local frame = Addon:ShowWindow()
+            local ui = Addon.ui
+            assert(frame.width == 610 and ui.updated.wordWrap == false and ui.updated.maxLines == 1)
+            assert(ui.updated.text == "2026-12-02 09:00:00 - Sections 21/21")
+            assert(Addon:Date(123) == "2026-12-02 09:00:00 (client local)")
+            assert(Addon:UIDate(nil) == "Unknown time")
+            assert(Addon:UIDate(456) == "Unknown time")
+            assert(ui.empty.points[1][1] == "TOPLEFT" and ui.empty.points[2][1] == "TOPRIGHT")
+            for _, widget in ipairs(created) do
+                if widget.text == "Planning (Trainer/CD/PvP)" then
+                    assert(widget.wordWrap == false and widget.maxLines == 1)
+                end
+            end
+            assert(ui.rows.planning.status.wordWrap == false and ui.rows.planning.status.maxLines == 1)
+        end)
     end)
 end
 

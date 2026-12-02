@@ -77,13 +77,21 @@ function Addon:LinkInfo(link)
     return name, id and tonumber(id) or nil
 end
 
-function Addon:Date(epoch)
-    if type(epoch) ~= "number" then return "unknown time" end
-    if type(date) == "function" then
+local function dateText(epoch)
+    if type(epoch) == "number" and type(date) == "function" then
         local ok, text = pcall(date, "%Y-%m-%d %H:%M:%S", epoch)
-        if ok and type(text) == "string" then return text .. " (client local)" end
+        if ok and type(text) == "string" then return text end
     end
-    return "epoch " .. epoch
+end
+
+function Addon:Date(epoch)
+    local text = dateText(epoch)
+    if text then return text .. " (client local)" end
+    return type(epoch) == "number" and ("epoch " .. epoch) or "unknown time"
+end
+
+function Addon:UIDate(epoch)
+    return dateText(epoch) or self:L("ui.unknown_time")
 end
 
 function Addon:Age(epoch)

@@ -78,7 +78,7 @@ function Addon:Report(report, cached)
             out:Section(name, "[off]")
             out:Add("<not_collected: switched off in the settings window; this is NOT proof that there is no data>")
         else
-            out:Section(name, entry.text ~= "정상" and ("[" .. entry.text .. "]") or nil)
+            out:Section(name, not entry.isNormal and ("[" .. entry.reportText .. "]") or nil)
             local formatter = self.formatters[name]
             if type(section) == "table" and self.knownStatus[section.status] and section.status ~= "ok" then
                 out:State("section", section)
@@ -87,7 +87,7 @@ function Addon:Report(report, cached)
             elseif type(formatter) ~= "function" then
                 out:Add("<not_collected: no formatter registered>")
             else
-                if entry.reason then out:Add(entry.reason) end
+                if entry.reportReason then out:Add(entry.reportReason) end
                 local ok, err = pcall(formatter, self, section, out)
                 if not ok then
                     out:Add("<error: formatter failed: " .. tostring(err) .. ">")
@@ -98,7 +98,7 @@ function Addon:Report(report, cached)
     out:Section("coverage")
     out:Add("Coverage limits:")
     for _, line in ipairs(LIMITS) do out:Add("- " .. line) end
-    local actions = self:NeedsAction(report)
+    local actions = self:NeedsAction(report, true)
     if #actions > 0 then
         out:Add("Needs a player action first:")
         for _, line in ipairs(actions) do out:Add("- " .. line) end
