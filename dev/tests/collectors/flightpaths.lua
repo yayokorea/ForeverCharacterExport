@@ -21,18 +21,19 @@ local FLIGHT_ENUMS = {
     FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 },
 }
 
--- Each test gets a private saved-variables table and a cleared "latest attempt" state; Addon.db is restored.
+-- Each test gets private character and account settings and a cleared "latest attempt" state.
 local function withDb(fn)
-    local savedDb = Addon.db
-    Addon.db = { snapshots = {}, minimap = {} }
+    local savedDb, savedAccountDb = Addon.db, Addon.accountDB
+    local db = { snapshots = {}, minimap = {} }
+    Addon:InitializeSettings(db, {}, false)
     -- one successful capture clears the collector's session-only failure note left by an earlier test
     WithGlobals({ Enum = FLIGHT_ENUMS, GetTaxiMapID = function() return 1 end, C_TaxiMap = {
         GetAllTaxiNodes = function() return { { nodeID = 1, name = "x", state = 0 } } end,
         GetTaxiNodesForMap = function() return {} end,
     } }, function() Addon.Dispatch(nil, "TAXIMAP_OPENED", 1) end)
-    Addon.db = { snapshots = {}, minimap = {} }
+    db.snapshots.flightpaths = nil
     local ok, err = pcall(fn)
-    Addon.db = savedDb
+    Addon.db, Addon.accountDB = savedDb, savedAccountDb
     if not ok then error(err, 0) end
 end
 
@@ -368,7 +369,7 @@ Tests["collector.flightpaths.failed_or_disabled_capture_keeps_snapshot"] = funct
         has(text, "[stale snapshot captured ")
         has(text, "<error: node list is not a dense array [C_TaxiMap.GetAllTaxiNodes]>")
         assert(section.snapshot == before)
-        Addon:SetSectionEnabled("flightpaths", false)
+        assert(Addon:SetSectionEnabled("flightpaths", false))
         local called = false
         capture({ GetTaxiMapID = function() called = true; return 1415 end, C_TaxiMap = eastern() })
         assert(not called and Addon:Persisted("flightpaths") == before)
