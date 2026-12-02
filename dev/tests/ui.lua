@@ -2,7 +2,7 @@
 -- prove the wiring (clicks change saved settings, text/colour calls happen, geometry is saved), never rendering.
 -- luacheck: read globals WithGlobals UIParent GameFontDisable
 -- luacheck: read globals SlashCmdList SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
--- luacheck: globals AddonUnderTest Tests UISpecialFrames GameTooltip
+-- luacheck: globals AddonUnderTest Tests UISpecialFrames GameTooltip WithMockUI
 local Addon = AddonUnderTest
 
 local created -- every stub of the current test, in creation order
@@ -114,6 +114,8 @@ local function withUI(options, fn)
     created = nil
     if not ok then error(err, 0) end
 end
+
+WithMockUI = withUI
 
 local function findButton(label)
     for index = #created, 1, -1 do -- newest first (tests may build the window twice)

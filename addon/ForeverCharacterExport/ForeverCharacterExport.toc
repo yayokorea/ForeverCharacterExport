@@ -1,8 +1,26 @@
 ## Interface: 16001
 ## Title: Forever Character Export
-## Title-koKR: 포에버 캐릭터 내보내기
+## Title-koKR: Forever 캐릭터 내보내기
+## Title-zhCN: 无限版角色导出
+## Title-zhTW: 永恆版角色匯出
+## Title-deDE: Forever Character Export
+## Title-frFR: Forever Character Export
+## Title-esES: Forever Character Export
+## Title-esMX: Forever Character Export
+## Title-ptBR: Forever Character Export
+## Title-ruRU: Forever Character Export
+## Title-itIT: Forever Character Export
 ## Notes: One-click export of your character (gear, bags, quests, talents, skills, pet, and more) as readable text. Open the window from the minimap button or /fce.
 ## Notes-koKR: 장비, 가방, 퀘스트, 특성, 기술, 소환수 등 캐릭터 정보를 한 번에 읽기 쉬운 텍스트로 내보냅니다. 미니맵 버튼 또는 /fce로 창을 엽니다.
+## Notes-zhCN: 一键将角色的装备、背包、任务、天赋、技能和宠物等信息导出为易读文本。点击小地图按钮或输入 /fce 打开窗口。
+## Notes-zhTW: 一鍵將角色的裝備、背包、任務、天賦、技能和寵物等資訊匯出為易讀文字。點擊小地圖按鈕或輸入 /fce 開啟視窗。
+## Notes-deDE: Exportiere Ausrüstung, Tascheninhalte, Quests, Talente, Fertigkeiten, Begleiter und mehr mit einem Klick als lesbaren Text. Öffne das Fenster über die Minikartenschaltfläche oder mit /fce.
+## Notes-frFR: Exportez en un clic l'équipement, les sacs, les quêtes, les talents, les compétences, le familier et d'autres données du personnage en texte lisible. Ouvrez la fenêtre avec le bouton de la minicarte ou /fce.
+## Notes-esES: Exporta con un clic el equipo, las bolsas, las misiones, los talentos, las habilidades, la mascota y más datos de tu personaje en texto legible. Abre la ventana desde el botón del minimapa o con /fce.
+## Notes-esMX: Exporta con un clic el equipo, las bolsas, las misiones, los talentos, las habilidades, la mascota y más datos de tu personaje en texto legible. Abre la ventana con el botón del minimapa o escribe /fce.
+## Notes-ptBR: Exporte com um clique os dados do seu personagem (equipamentos, bolsas, missões, talentos, habilidades, mascote e mais) em texto legível. Abra a janela pelo botão do minimapa ou com /fce.
+## Notes-ruRU: Экспортируйте данные персонажа (экипировку, сумки, задания, таланты, навыки, питомца и другое) в читаемый текст одним нажатием. Откройте окно кнопкой мини-карты или командой /fce.
+## Notes-itIT: Esporta con un clic equipaggiamento, borse, missioni, talenti, abilità, famiglio e altri dati del personaggio come testo leggibile. Apri la finestra dal pulsante della minimappa o con /fce.
 ## Author: Yayo
 ## Version: 0.4.0
 ## Category: Utility
@@ -11,6 +29,16 @@
 
 Core.lua
 Locale.lua
+Locales/koKR.lua
+Locales/zhCN.lua
+Locales/zhTW.lua
+Locales/deDE.lua
+Locales/frFR.lua
+Locales/esES.lua
+Locales/esMX.lua
+Locales/ptBR.lua
+Locales/ruRU.lua
+Locales/itIT.lua
 Compat.lua
 Format.lua
 Collectors/Character.lua
