@@ -37,6 +37,9 @@
 ## Category-itIT: Utilità
 ## Group:
 ## IconTexture: Interface\AddOns\ForeverCharacterExport\icon
+## AddonCompartmentFunc: ForeverCharacterExport_CompartmentClick
+## AddonCompartmentFuncOnEnter: ForeverCharacterExport_CompartmentEnter
+## AddonCompartmentFuncOnLeave: ForeverCharacterExport_CompartmentLeave
 ## X-Curse-Project-ID: 1787685
 ## SavedVariables: ForeverCharacterExportAccountDB
 ## SavedVariablesPerCharacter: ForeverCharacterExportDB

@@ -1,0 +1,8 @@
+<Bindings>
+    <Binding name="FCE_TOGGLE_WINDOW" category="BINDING_HEADER_FOREVERCHARACTEREXPORT">
+        ForeverCharacterExport_ToggleWindow();
+    </Binding>
+    <Binding name="FCE_EXPORT_NOW" category="BINDING_HEADER_FOREVERCHARACTEREXPORT">
+        ForeverCharacterExport_ExportNow();
+    </Binding>
+</Bindings>

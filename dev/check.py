@@ -1,6 +1,7 @@
 ﻿"""Local Lua 5.1 syntax, luacheck, and mocked contract tests. Never a WoW runtime test."""
 from pathlib import Path
 import sys
+from xml.etree import ElementTree
 
 DEV = Path(__file__).resolve().parent
 ADDON = DEV.parent / "addon" / "ForeverCharacterExport"
@@ -8,8 +9,8 @@ sys.path.insert(0, str(DEV / ".tools/pylib"))
 from lupa.lua51 import LuaRuntime  # noqa: E402
 
 lua = LuaRuntime(unpack_returned_tuples=True)
-files = [line.strip() for line in (ADDON / "ForeverCharacterExport.toc").read_text(encoding="utf-8").splitlines()
-         if line.strip().endswith(".lua")]
+toc = (ADDON / "ForeverCharacterExport.toc").read_text(encoding="utf-8").splitlines()
+files = [line.strip() for line in toc if line.strip().endswith(".lua")]
 compile_lua = lua.eval("function(src, name) local f, err = loadstring(src, name); assert(f, err); return f end")
 for filename in files:
     compile_lua((ADDON / filename).read_text(encoding="utf-8-sig"), "@" + filename)
@@ -42,6 +43,30 @@ lua.globals().AddonUnderTest = addon
 lua.execute((DEV / "tests/prelude.lua").read_text(encoding="utf-8"))
 for filename in files:
     compile_lua((ADDON / filename).read_text(encoding="utf-8-sig"), "@" + filename)("ForeverCharacterExport", addon)
+assert lua.globals().StartupFrameCount == 1, "Only Core's event frame should be allocated at file load"
+
+metadata = dict(line[3:].split(": ", 1) for line in toc if line.startswith("## ") and ": " in line)
+compartment = lua.table()
+for suffix in ("", "OnEnter", "OnLeave"):
+    callback = lua.globals()[metadata["AddonCompartmentFunc" + suffix]]
+    assert callback is not None, f"Missing compartment global for {suffix!r}"
+    compartment["Click" if not suffix else suffix] = callback
+lua.globals().CompartmentCallbacks = compartment
+
+# The client discovers Bindings.xml separately from the TOC file list.
+assert "Bindings.xml" not in [line.strip() for line in toc]
+bindings_tree = ElementTree.parse(ADDON / "Bindings.xml").getroot()
+assert bindings_tree.tag == "Bindings"
+bindings = lua.table()
+for binding in bindings_tree:
+    name = binding.attrib["name"]
+    assert binding.tag == "Binding" and len(binding) == 0
+    assert binding.attrib == {"name": name, "category": "BINDING_HEADER_FOREVERCHARACTEREXPORT"}
+    assert bindings[name] is None, f"Duplicate binding: {name}"
+    bindings[name] = compile_lua(binding.text, f"@Bindings.xml:{name}")
+assert set(bindings.keys()) == {"FCE_TOGGLE_WINDOW", "FCE_EXPORT_NOW"}
+lua.globals().BindingCallbacks = bindings
+
 test_files = [
     DEV / "tests/contracts.lua",
     DEV / "tests/settings.lua",

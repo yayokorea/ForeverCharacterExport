@@ -1,7 +1,12 @@
 local _, Addon = ...
 -- luacheck: read globals Minimap GameTooltip GetCursorPosition GameFontHighlight GameFontHighlightSmall
 -- luacheck: read globals GameFontDisable GameFontDisableSmall UISpecialFrames
+-- luacheck: read globals Settings
 -- luacheck: globals SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
+-- luacheck: globals BINDING_HEADER_FOREVERCHARACTEREXPORT BINDING_NAME_FCE_TOGGLE_WINDOW BINDING_NAME_FCE_EXPORT_NOW
+-- luacheck: globals ForeverCharacterExport_ToggleWindow ForeverCharacterExport_ExportNow
+-- luacheck: globals ForeverCharacterExport_CompartmentClick ForeverCharacterExport_CompartmentEnter
+-- luacheck: globals ForeverCharacterExport_CompartmentLeave
 
 -- Widget evidence in references/upstream/Interface/AddOns:
 --  * Blizzard_APIDocumentationGenerated/SimpleFrameAPIDocumentation.lua: movement, sizing and user placement.
@@ -733,7 +738,16 @@ local function refreshResultHeader(self, ui)
     end
 end
 
+local function refreshBindingLabels(self)
+    BINDING_HEADER_FOREVERCHARACTEREXPORT = self:L("addon.title")
+    BINDING_NAME_FCE_TOGGLE_WINDOW = self:L("binding.toggle_window")
+    BINDING_NAME_FCE_EXPORT_NOW = self:L("binding.export_now")
+end
+
 function Addon:RefreshLocaleUI()
+    refreshBindingLabels(self)
+    local panel = self.nativeSettingsPanel
+    if panel and panel.openButton then panel.openButton:SetText(self:L("btn.open_settings")) end
     local ui = self.ui
     if ui then
         for widget, translation in pairs(ui.localeStrings) do
@@ -902,7 +916,69 @@ function Addon:CreateLauncher()
     self.launcher = button
 end
 
-Addon:On("PLAYER_LOGIN", function(self) self:CreateLauncher() end)
+-- The 70790 compartment passes (addonName, buttonName) for activation and (addonName, button) for hover.
+function ForeverCharacterExport_CompartmentClick(_, buttonName)
+    if buttonName == "RightButton" then
+        Addon:ShowWindow("settings")
+    elseif buttonName == "LeftButton" or buttonName == nil then
+        Addon:ToggleWindow()
+    end
+end
+
+function ForeverCharacterExport_CompartmentEnter(_, button)
+    if not button then return end
+    GameTooltip:SetOwner(button, "ANCHOR_LEFT")
+    GameTooltip:AddLine(Addon:L("addon.title"))
+    GameTooltip:AddLine(Addon:L("minimap.left_window"), 1, 1, 1)
+    GameTooltip:AddLine(Addon:L("minimap.right_settings"), 1, 1, 1)
+    GameTooltip:Show()
+end
+
+function ForeverCharacterExport_CompartmentLeave(_, button)
+    if button then hideTooltip(button) end
+end
+
+-- Register one canvas at login. Its contents and the main add-on window are built only when opened.
+local function registerNativeSettings(self)
+    if self.nativeSettingsPanel or type(Settings) ~= "table"
+        or type(Settings.RegisterCanvasLayoutCategory) ~= "function"
+        or type(Settings.RegisterAddOnCategory) ~= "function" then return end
+
+    local panel = CreateFrame("Frame")
+    panel:Hide()
+    panel:SetScript("OnShow", function(canvas)
+        if not canvas.openButton then
+            local button = CreateFrame("Button", nil, canvas, "UIPanelButtonTemplate")
+            button:SetSize(260, 30)
+            button:SetPoint("TOPLEFT", 16, -16)
+            button:SetScript("OnClick", function() self:ShowWindow("settings") end)
+            canvas.openButton = button
+        end
+        canvas.openButton:SetText(self:L("btn.open_settings"))
+    end)
+    local category = Settings.RegisterCanvasLayoutCategory(panel, self:L("addon.title"))
+    Settings.RegisterAddOnCategory(category)
+    self.nativeSettingsPanel = panel
+end
+
+function ForeverCharacterExport_ToggleWindow()
+    Addon:ToggleWindow()
+end
+
+function ForeverCharacterExport_ExportNow()
+    Addon:Run("report")
+end
+
+-- Native Keybindings can rebuild its categories as soon as it sees ADDON_LOADED.
+refreshBindingLabels(Addon)
+Addon:On("ADDON_LOADED", function(self, _, loaded)
+    if loaded == self.name then refreshBindingLabels(self) end
+end)
+
+Addon:On("PLAYER_LOGIN", function(self)
+    registerNativeSettings(self)
+    self:CreateLauncher()
+end)
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Slash command. Keep export immediate for macros.

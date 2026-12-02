@@ -29,6 +29,9 @@ Addon:RegisterLocale("koKR", {
     ["tooltip.legacy_filter"] = "관련 유산 도전 범주만 표시하거나 모두 표시합니다.",
     ["addon.title"] = "Forever 캐릭터 내보내기",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "내보내기 설정 열기",
+    ["binding.toggle_window"] = "내보내기 창 열기/닫기",
+    ["binding.export_now"] = "즉시 내보내기",
 
     ["tab.result"] = "결과",
     ["tab.settings"] = "설정",

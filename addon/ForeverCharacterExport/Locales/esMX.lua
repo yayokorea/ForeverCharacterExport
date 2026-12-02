@@ -30,6 +30,9 @@ Addon:RegisterLocale("esMX", {
     ["tooltip.legacy_filter"] = "Elige las categorías de desafíos de legado relevantes o todas.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "Abrir configuración de exportación",
+    ["binding.toggle_window"] = "Mostrar u ocultar la ventana de exportación",
+    ["binding.export_now"] = "Exportar ahora",
 
     ["tab.result"] = "Resultados",
     ["tab.settings"] = "Opciones",

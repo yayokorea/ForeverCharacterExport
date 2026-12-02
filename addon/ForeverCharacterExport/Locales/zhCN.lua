@@ -28,6 +28,9 @@ Addon:RegisterLocale("zhCN", {
     ["tooltip.legacy_filter"] = "选择相关或全部传承挑战类别。",
     ["addon.title"] = "无限版角色导出",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "打开导出设置",
+    ["binding.toggle_window"] = "切换导出窗口",
+    ["binding.export_now"] = "立即导出",
 
     ["tab.result"] = "结果",
     ["tab.settings"] = "设置",

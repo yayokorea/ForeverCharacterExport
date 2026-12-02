@@ -11,7 +11,9 @@ Enum = {}
 date = os.date
 
 local noop = function() end
+StartupFrameCount = 0
 CreateFrame = function()
+    StartupFrameCount = StartupFrameCount + 1
     return setmetatable({}, { __index = function() return noop end })
 end
 

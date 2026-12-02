@@ -31,6 +31,9 @@ Addon:RegisterLocale("itIT", {
     ["tooltip.legacy_filter"] = "Scegli le categorie delle sfide dell’eredità pertinenti o tutte.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "Apri impostazioni di esportazione",
+    ["binding.toggle_window"] = "Mostra o nascondi la finestra di esportazione",
+    ["binding.export_now"] = "Esporta ora",
 
     ["tab.result"] = "Risultati",
     ["tab.settings"] = "Opzioni",

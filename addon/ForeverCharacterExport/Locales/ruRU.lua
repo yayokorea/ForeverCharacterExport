@@ -30,6 +30,9 @@ Addon:RegisterLocale("ruRU", {
     ["tooltip.legacy_filter"] = "Выбрать подходящие или все категории испытаний наследия.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "Открыть настройки экспорта",
+    ["binding.toggle_window"] = "Показать или скрыть окно экспорта",
+    ["binding.export_now"] = "Экспортировать сейчас",
 
     ["tab.result"] = "Результаты",
     ["tab.settings"] = "Настройки",

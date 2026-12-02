@@ -2,6 +2,8 @@
 -- prove the wiring (clicks change saved settings, text/colour calls happen, geometry is saved), never rendering.
 -- luacheck: read globals WithGlobals UIParent GameFontDisable
 -- luacheck: read globals SlashCmdList SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
+-- luacheck: read globals CompartmentCallbacks BindingCallbacks
+-- luacheck: read globals BINDING_HEADER_FOREVERCHARACTEREXPORT BINDING_NAME_FCE_TOGGLE_WINDOW BINDING_NAME_FCE_EXPORT_NOW
 -- luacheck: globals AddonUnderTest Tests UISpecialFrames GameTooltip WithMockUI
 local Addon = AddonUnderTest
 
@@ -20,7 +22,11 @@ local function stub(kind, name, parent, template)
         if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, false) end
     end
     function methods.GetText(self) return self.text end
-    function methods.Show(self) self.shown = true end
+    function methods.Show(self)
+        if self.shown then return end
+        self.shown = true
+        if self.scripts.OnShow then self.scripts.OnShow(self) end
+    end
     function methods.Hide(self)
         if not self.shown then return end
         self.shown = false
@@ -93,9 +99,10 @@ local function withUI(options, fn)
     options = options or {}
     local saved = { window = Addon.window, ui = Addon.ui, launcher = Addon.launcher, db = Addon.db,
         detail = Addon.detail, account = Addon.accountDB, lastReport = Addon.lastReport, lastMode = Addon.lastMode,
-        sectionSummary = Addon.SectionSummary, needsAction = Addon.NeedsAction }
+        sectionSummary = Addon.SectionSummary, needsAction = Addon.NeedsAction, nativeSettings = Addon.nativeSettingsPanel }
     created = {}
     Addon.window, Addon.ui, Addon.launcher, Addon.lastReport, Addon.lastMode = nil, nil, nil, nil, nil
+    Addon.nativeSettingsPanel = nil
     local db = options.db or { snapshots = {}, minimap = {}, window = {}, ui = {} }
     Addon:InitializeSettings(db, options.account or {}, options.db ~= nil)
     Addon.detail = nil
@@ -115,6 +122,7 @@ local function withUI(options, fn)
     Addon.accountDB = saved.account
     Addon.lastReport, Addon.lastMode = saved.lastReport, saved.lastMode
     Addon.SectionSummary, Addon.NeedsAction = saved.sectionSummary, saved.needsAction
+    Addon.nativeSettingsPanel = saved.nativeSettings
     created = nil
     if not ok then error(err, 0) end
 end
@@ -135,10 +143,110 @@ local function click(widget, which)
 end
 
 Tests["ui.load_time_creates_no_frames_and_registers_slash"] = function()
-    -- UI.lua ran at load with the prelude stub; only the slash command and the login handler exist then
+    -- dev/check.py counts real calls to the frame stub before any tests run.
     assert(type(SlashCmdList.FOREVERCHARACTEREXPORT) == "function")
     assert(SLASH_FOREVERCHARACTEREXPORT1 == "/fce")
     assert(Addon.handlers.PLAYER_LOGIN ~= nil)
+end
+
+Tests["ui.native_settings_registers_one_lazy_canvas_and_opens_existing_options"] = function()
+    withUI({ db = { minimap = { hide = true } } }, function()
+        local category, canvas = {}, nil
+        local registrations = 0
+        WithGlobals({ Settings = {
+            RegisterCanvasLayoutCategory = function(panel, title)
+                assert(panel.kind == "Frame" and not panel:IsShown())
+                assert(title == Addon:L("addon.title"))
+                canvas = panel
+                return category
+            end,
+            RegisterAddOnCategory = function(actual)
+                assert(actual == category)
+                registrations = registrations + 1
+            end,
+        } }, function()
+            local count = #created
+            Addon.Dispatch(nil, "PLAYER_LOGIN")
+            Addon.Dispatch(nil, "PLAYER_LOGIN")
+            assert(registrations == 1 and #created == count + 1)
+            assert(canvas == Addon.nativeSettingsPanel and canvas.openButton == nil)
+            assert(Addon.launcher == nil and Addon.window == nil and Addon.lastReport == nil)
+            canvas:Show()
+            assert(canvas.openButton.text == "Open Export Settings")
+            assert(#created == count + 2 and Addon.window == nil)
+            canvas:Hide()
+            canvas:Show()
+            assert(#created == count + 2)
+            click(canvas.openButton)
+            local window, account = Addon.window, Addon.accountDB
+            assert(window:IsShown() and Addon.ui.settings:IsShown() and Addon.lastReport == nil)
+            assert(Addon:SetLocaleOverride("koKR"))
+            assert(canvas.openButton.text == Addon:L("btn.open_settings"))
+            click(canvas.openButton)
+            assert(Addon.window == window and Addon.accountDB == account)
+        end)
+    end)
+end
+
+Tests["ui.missing_settings_registration_apis_do_not_allocate_a_panel"] = function()
+    withUI({ db = { minimap = { hide = true } } }, function()
+        local count = #created
+        WithGlobals({ Settings = { RegisterCanvasLayoutCategory = function() error("should not run") end } }, function()
+            Addon.Dispatch(nil, "PLAYER_LOGIN")
+        end)
+        assert(#created == count and Addon.nativeSettingsPanel == nil and Addon.window == nil)
+    end)
+end
+
+Tests["ui.compartment_uses_real_callback_arguments_and_works_with_hidden_minimap"] = function()
+    withUI({ db = { minimap = { hide = true }, ui = { leftClick = "export" } } }, function()
+        assert(Addon:LeftClickAction() == "export" and Addon.launcher == nil)
+        local callback = CompartmentCallbacks
+        callback.Click(Addon.name, "MiddleButton")
+        assert(Addon.window == nil)
+        callback.Click(Addon.name, "LeftButton")
+        assert(Addon.window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+        callback.Click(Addon.name, "LeftButton")
+        assert(not Addon.window:IsShown())
+        callback.Click(Addon.name, "RightButton")
+        assert(Addon.window:IsShown() and Addon.ui.settings:IsShown())
+        callback.Click(Addon.name)
+        assert(not Addon.window:IsShown() and Addon.launcher == nil)
+
+        WithGlobals({ GetLocale = function() return "koKR" end }, function()
+            local menuButton = stub("Button")
+            callback.OnEnter(Addon.name, menuButton)
+            assert(GameTooltip:IsShown() and GameTooltip:IsOwned(menuButton))
+            assert(#GameTooltip.lines == 3)
+            assert(GameTooltip.lines[1] == Addon.locales.koKR["addon.title"])
+            assert(GameTooltip.lines[2] == Addon.locales.koKR["minimap.left_window"])
+            assert(GameTooltip.lines[3] == Addon.locales.koKR["minimap.right_settings"])
+            callback.OnLeave(Addon.name, stub("Button"))
+            assert(GameTooltip:IsShown())
+            callback.OnLeave(Addon.name, menuButton)
+            assert(not GameTooltip:IsShown())
+        end)
+    end)
+end
+
+Tests["ui.bindings_share_window_and_export_handlers_and_follow_ui_locale"] = function()
+    withUI({ db = { minimap = { hide = true } } }, function()
+        assert(Addon:SetLocaleOverride("frFR"))
+        local locale = Addon.locales.frFR
+        assert(BINDING_HEADER_FOREVERCHARACTEREXPORT == locale["addon.title"])
+        assert(BINDING_NAME_FCE_TOGGLE_WINDOW == locale["binding.toggle_window"])
+        assert(BINDING_NAME_FCE_EXPORT_NOW == locale["binding.export_now"])
+        assert(Addon.window == nil and Addon.launcher == nil)
+
+        BindingCallbacks.FCE_TOGGLE_WINDOW()
+        assert(Addon.window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+        BindingCallbacks.FCE_TOGGLE_WINDOW()
+        assert(not Addon.window:IsShown())
+        BindingCallbacks.FCE_EXPORT_NOW()
+        assert(Addon.lastReport and Addon.lastMode == "report" and Addon.window:IsShown())
+        assert(Addon.window.edit.focused and Addon.window.edit.highlighted and Addon.ui.main:IsShown())
+        assert(Addon.window.edit.text:find("# ForeverCharacterExport", 1, true))
+    end)
 end
 
 Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = function()
@@ -567,6 +675,8 @@ Tests["ui.language_picker_and_slash_persist_across_character_loads"] = function(
             Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
             local slash = SlashCmdList.FOREVERCHARACTEREXPORT
             assert(Addon.window == nil and Addon:GetActiveLocale() == "koKR")
+            assert(BINDING_NAME_FCE_TOGGLE_WINDOW == Addon.locales.koKR["binding.toggle_window"])
+            assert(BINDING_NAME_FCE_EXPORT_NOW == Addon.locales.koKR["binding.export_now"])
             slash("locale")
             local frame, ui = Addon.window, Addon.ui
             assert(ui.settings:IsShown() and ui.languagePicker:IsShown())

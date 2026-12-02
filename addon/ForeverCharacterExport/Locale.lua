@@ -87,6 +87,9 @@ Addon:RegisterLocale("enUS", {
     ["tooltip.legacy_filter"] = "Choose relevant or all Legacy challenge categories.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "Open Export Settings",
+    ["binding.toggle_window"] = "Toggle Export Window",
+    ["binding.export_now"] = "Export Now",
 
     ["tab.result"] = "Results",
     ["tab.settings"] = "Settings",

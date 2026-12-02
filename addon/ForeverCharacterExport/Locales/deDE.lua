@@ -31,6 +31,9 @@ Addon:RegisterLocale("deDE", {
     ["tooltip.legacy_filter"] = "Relevante oder alle Vermächtniskategorien auswählen.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "Exporteinstellungen öffnen",
+    ["binding.toggle_window"] = "Exportfenster ein-/ausblenden",
+    ["binding.export_now"] = "Jetzt exportieren",
 
     ["tab.result"] = "Ergebnisse",
     ["tab.settings"] = "Optionen",

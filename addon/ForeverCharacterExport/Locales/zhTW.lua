@@ -28,6 +28,9 @@ Addon:RegisterLocale("zhTW", {
     ["tooltip.legacy_filter"] = "選擇相關或所有傳承挑戰類別。",
     ["addon.title"] = "永恆版角色匯出",
     ["addon.version"] = "v%s",
+    ["btn.open_settings"] = "開啟匯出設定",
+    ["binding.toggle_window"] = "切換匯出視窗",
+    ["binding.export_now"] = "立即匯出",
 
     ["tab.result"] = "結果",
     ["tab.settings"] = "設定",
