@@ -1,6 +1,19 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("frFR", {
+    ["preset.compact"] = "Compact",
+    ["preset.standard"] = "Standard",
+    ["preset.full"] = "Complet",
+    ["btn.inherit"] = "Hériter",
+    ["filter.relevant"] = "Pertinents",
+    ["filter.all"] = "Tous",
+    ["scope.summary"] = "Détail résumé",
+    ["scope.filtered"] = "Catégories d’héritage pertinentes",
+    ["scope.trimmed"] = "Limite atteinte",
+    ["scope.label"] = "Portée : %s",
+    ["tooltip.preset"] = "Appliquer ce préréglage au compte et effacer les réglages de section.",
+    ["tooltip.inherit"] = "Utiliser les réglages du préréglage pour cette section.",
+    ["tooltip.legacy_filter"] = "Choisir les catégories de défis d’héritage pertinentes ou toutes les catégories.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
 

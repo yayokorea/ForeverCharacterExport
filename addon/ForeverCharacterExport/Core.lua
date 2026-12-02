@@ -1,4 +1,5 @@
 local addonName, Addon = ...
+-- luacheck: globals ForeverCharacterExportAccountDB
 Addon.name = addonName
 Addon.version = "0.5.0"
 Addon.collectors = {}
@@ -54,27 +55,41 @@ if frame then
 end
 Addon.Dispatch = dispatch -- exposed for the mocked tests
 
--- SavedVariablesPerCharacter. Holds persisted snapshots (see Compat.lua Persist), the launcher position and the
--- settings window state (sections / detail / window / ui; logic in Settings.lua).
+-- Keep the old character variable name so existing snapshots and window/launcher state load in place.
 Addon:On("ADDON_LOADED", function(self, _, loaded)
     if loaded ~= addonName then return end
-    if type(ForeverCharacterExportDB) ~= "table" then
-        ForeverCharacterExportDB = {}
+    local character = type(ForeverCharacterExportDB) == "table" and ForeverCharacterExportDB or {}
+    local legacyCharacter = next(character) ~= nil
+    local account = type(ForeverCharacterExportAccountDB) == "table" and ForeverCharacterExportAccountDB or {}
+    ForeverCharacterExportDB, ForeverCharacterExportAccountDB = character, account
+    character.schema, account.schema = 2, 1
+    for _, key in ipairs({ "snapshots", "minimap", "window", "ui" }) do
+        if type(character[key]) ~= "table" then character[key] = {} end
     end
-    local db = ForeverCharacterExportDB
-    db.schema = 1
-    if type(db.snapshots) ~= "table" then db.snapshots = {} end
-    if type(db.minimap) ~= "table" then db.minimap = {} end
-    if type(db.sections) ~= "table" then db.sections = {} end -- sections[name] == false switches one off
-    if type(db.detail) ~= "table" then db.detail = {} end     -- detail[name] == "full" asks for the long text
-    if type(db.window) ~= "table" then db.window = {} end
-    if type(db.ui) ~= "table" then db.ui = {} end
-    self.db = db
-    -- Same table, not a copy: collectors read Addon.detail at collection time, so a toggle needs no reload.
-    self.detail = db.detail
+    self:InitializeSettings(character, account, legacyCharacter)
 end)
 
+-- Compatibility for collectors that still read the old detail and profession fields directly.
+-- Install values only around the collector call so the legacy fields never become saved settings again.
+local function collectSection(self, name, collector, options)
+    local oldDetail = self.detail
+    local character, oldProfessions = self.db, self.db and self.db.professions
+    if name == "professions" and character then
+        character.professions = { maxRecipes = options.maxRecipes, detail = options.detail }
+    elseif options.detail then
+        self.detail = { [name] = options.detail }
+    end
+    local ok, result = pcall(collector, self)
+    self.detail = oldDetail
+    if character then character.professions = oldProfessions end
+    if ok then return result end
+    return self:Failure(result)
+end
+
 function Addon:Collect()
+    local options = self:SnapshotOptions()
+    local previousOptions = self.collectionOptions
+    self.collectionOptions = options
     local report = {
         schema = 2,
         addonVersion = self.version,
@@ -84,11 +99,14 @@ function Addon:Collect()
         conditions = "manual command; player only; no UI expansion or data requests",
         sections = {},
         disabled = {},
+        options = options,
+        scope = {},
     }
     report.build = self:Probe("GetBuildInfo")
     for _, name in ipairs(self.order) do
         local collector = self.collectors[name]
-        if type(self.IsSectionEnabled) == "function" and not self:IsSectionEnabled(name) then
+        local sectionOptions = options.sections[name]
+        if not sectionOptions.enabled then
             -- Never silently skipped: a visible state, kept out of the unread counts (info = true).
             local state = self:State("not_collected", "disabled in settings (off is not evidence of no data)")
             state.info, state.disabled = true, true
@@ -97,15 +115,12 @@ function Addon:Collect()
         elseif not collector then
             report.sections[name] = self:State("not_collected", "collector not registered")
         else
-            local ok, result = pcall(collector, self)
-            if ok then
-                report.sections[name] = result
-            else
-                report.sections[name] = self:Failure(result)
-            end
+            report.sections[name] = collectSection(self, name, collector, sectionOptions)
         end
+        report.scope[name] = self:SectionScope(sectionOptions, report.sections[name])
     end
     report.finishedAt = self:Timestamp()
+    self.collectionOptions = previousOptions
     self.lastReport = report -- Session only. Never silently replace a failed read with cached data.
     return report
 end

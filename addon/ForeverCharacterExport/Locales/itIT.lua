@@ -1,6 +1,19 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("itIT", {
+    ["preset.compact"] = "Compatto",
+    ["preset.standard"] = "Standard",
+    ["preset.full"] = "Completo",
+    ["btn.inherit"] = "Eredita",
+    ["filter.relevant"] = "Pertinenti",
+    ["filter.all"] = "Tutte",
+    ["scope.summary"] = "Dettaglio riepilogativo",
+    ["scope.filtered"] = "Categorie dell’eredità pertinenti",
+    ["scope.trimmed"] = "Ridotto al limite",
+    ["scope.label"] = "Ambito: %s",
+    ["tooltip.preset"] = "Applica questa preimpostazione all’account e azzera le impostazioni delle sezioni.",
+    ["tooltip.inherit"] = "Usa la preimpostazione per questa sezione.",
+    ["tooltip.legacy_filter"] = "Scegli le categorie delle sfide dell’eredità pertinenti o tutte.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
 

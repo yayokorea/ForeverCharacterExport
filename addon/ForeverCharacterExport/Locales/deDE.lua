@@ -1,6 +1,19 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("deDE", {
+    ["preset.compact"] = "Kompakt",
+    ["preset.standard"] = "Standard",
+    ["preset.full"] = "Vollständig",
+    ["btn.inherit"] = "Übernehmen",
+    ["filter.relevant"] = "Relevant",
+    ["filter.all"] = "Alle",
+    ["scope.summary"] = "Zusammenfassung",
+    ["scope.filtered"] = "Relevante Vermächtniskategorien",
+    ["scope.trimmed"] = "Am Limit gekürzt",
+    ["scope.label"] = "Umfang: %s",
+    ["tooltip.preset"] = "Kontovorgabe anwenden und Abschnittseinstellungen zurücksetzen.",
+    ["tooltip.inherit"] = "Vorgabe für diesen Abschnitt übernehmen.",
+    ["tooltip.legacy_filter"] = "Relevante oder alle Vermächtniskategorien auswählen.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
 

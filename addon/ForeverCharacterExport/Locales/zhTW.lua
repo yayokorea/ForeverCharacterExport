@@ -1,6 +1,19 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhTW", {
+    ["preset.compact"] = "精簡",
+    ["preset.standard"] = "標準",
+    ["preset.full"] = "完整",
+    ["btn.inherit"] = "繼承",
+    ["filter.relevant"] = "相關",
+    ["filter.all"] = "全部",
+    ["scope.summary"] = "摘要詳情",
+    ["scope.filtered"] = "相關傳承類別",
+    ["scope.trimmed"] = "已依上限截斷",
+    ["scope.label"] = "範圍：%s",
+    ["tooltip.preset"] = "套用此帳號預設並清除區段覆寫設定。",
+    ["tooltip.inherit"] = "此區段使用預設設定。",
+    ["tooltip.legacy_filter"] = "選擇相關或所有傳承挑戰類別。",
     ["addon.title"] = "永恆版角色匯出",
     ["addon.version"] = "v%s",
 

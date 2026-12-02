@@ -90,12 +90,13 @@ end
 local function withUI(options, fn)
     options = options or {}
     local saved = { window = Addon.window, ui = Addon.ui, launcher = Addon.launcher, db = Addon.db,
-        detail = Addon.detail, lastReport = Addon.lastReport, lastMode = Addon.lastMode,
+        detail = Addon.detail, account = Addon.accountDB, lastReport = Addon.lastReport, lastMode = Addon.lastMode,
         sectionSummary = Addon.SectionSummary, needsAction = Addon.NeedsAction }
     created = {}
     Addon.window, Addon.ui, Addon.launcher, Addon.lastReport, Addon.lastMode = nil, nil, nil, nil, nil
-    Addon.db = options.db or { snapshots = {}, minimap = {}, sections = {}, detail = {}, window = {}, ui = {} }
-    Addon.detail = Addon.db.detail
+    local db = options.db or { snapshots = {}, minimap = {}, window = {}, ui = {} }
+    Addon:InitializeSettings(db, {}, options.db ~= nil)
+    Addon.detail = nil
     Addon.SectionSummary = options.sectionSummary or saved.sectionSummary
     Addon.NeedsAction = options.needsAction or saved.needsAction
     local screen = stub("Frame", "UIParent")
@@ -109,6 +110,7 @@ local function withUI(options, fn)
     local ok, err = pcall(function() WithGlobals(globals, fn) end)
     Addon.window, Addon.ui, Addon.launcher, Addon.db, Addon.detail = saved.window, saved.ui, saved.launcher,
         saved.db, saved.detail
+    Addon.accountDB = saved.account
     Addon.lastReport, Addon.lastMode = saved.lastReport, saved.lastMode
     Addon.SectionSummary, Addon.NeedsAction = saved.sectionSummary, saved.needsAction
     created = nil
@@ -173,14 +175,14 @@ Tests["ui.checkbox_click_saves_section_state"] = function()
         local row = Addon.ui.rows.pet
         row.toggle.checked = false
         click(row.toggle)
-        assert(Addon.db.sections.pet == false and not Addon:IsSectionEnabled("pet"))
+        assert(Addon.accountDB.overrides.pet.enabled == false and not Addon:IsSectionEnabled("pet"))
         row.toggle.checked = true
         click(row.toggle)
-        assert(Addon.db.sections.pet == nil)
+        assert(Addon.accountDB.overrides.pet.enabled == true)
         click(findButton("Disable All"))
-        for _, name in ipairs(Addon.order) do assert(Addon.db.sections[name] == false) end
+        for _, name in ipairs(Addon.order) do assert(not Addon:IsSectionEnabled(name)) end
         click(findButton("Enable All"))
-        assert(next(Addon.db.sections) == nil)
+        for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name)) end
     end)
 end
 
@@ -191,17 +193,17 @@ Tests["ui.detail_buttons_set_spelldetails_legacy_planning_and_professions"] = fu
             local button = Addon.ui.rows[name].detail
             assert(button.text == "Summary")
             click(button)
-            assert(Addon.db.detail[name] == "full" and Addon.detail[name] == "full" and button.text == "Full", name)
+            assert(Addon:IsDetailFull(name) and button.text == "Full", name)
             click(button)
-            assert(Addon.db.detail[name] == nil and button.text == "Summary")
+            assert(not Addon:IsDetailFull(name) and button.text == "Summary")
         end
         local professions = Addon.ui.rows.professions
         assert(professions.detail.text == "Reagents" and professions.count.text == "15")
         click(professions.detail)
-        assert(Addon.db.professions.detail == "summary" and professions.detail.text == "Summary")
+        assert(Addon.accountDB.overrides.professions.detail == "summary" and professions.detail.text == "Summary")
         click(professions.count)
-        assert(Addon.db.professions.maxRecipes == 50 and professions.count.text == "50")
-        local limits = Addon.collectors.professions(Addon).limits
+        assert(Addon.accountDB.overrides.professions.maxRecipes == 50 and professions.count.text == "50")
+        local limits = Addon:Collect().sections.professions.limits
         assert(limits.detail == "summary" and limits.maxRecipes == 50)
     end)
 end
@@ -225,6 +227,26 @@ Tests["ui.export_button_collects_shows_text_and_selects_it"] = function()
         click(findButton("Results"))
         click(findButton("Select Text"))
         assert(frame.edit.focused and frame.edit.highlighted and frame.edit.text == text and Addon.lastReport == report)
+    end)
+end
+
+Tests["ui.preset_buttons_apply_and_clear_custom_options_by_section"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("settings")
+        local ui = Addon.ui
+        assert(not ui.rows.legacy.inherit.enabled)
+        click(ui.presetButtons.full)
+        assert(Addon:GetPreset() == "full" and ui.rows.professions.count.text == "200")
+        assert(ui.rows.legacy.detail.text == "Full" and ui.rows.legacy.filter.text == "All")
+        click(ui.rows.legacy.filter)
+        assert(ui.rows.legacy.filter.text == "Relevant" and ui.rows.legacy.inherit.enabled)
+        click(ui.rows.legacy.inherit)
+        assert(ui.rows.legacy.filter.text == "All" and not ui.rows.legacy.inherit.enabled)
+        click(ui.presetButtons.compact)
+        assert(Addon:GetPreset() == "compact" and ui.rows.professions.detail.text == "Summary")
+        assert(ui.rows.legacy.detail.text == "Summary" and ui.rows.legacy.filter.text == "Relevant")
+        click(ui.presetButtons.standard)
+        assert(Addon:GetPreset() == "standard" and ui.rows.professions.detail.text == "Reagents")
     end)
 end
 

@@ -1,36 +1,37 @@
 -- Mocked contract tests for Settings.lua and the Core/Export parts it drives (not a WoW runtime).
 -- luacheck: read globals WithGlobals
--- luacheck: globals AddonUnderTest Tests ForeverCharacterExportDB
+-- luacheck: globals AddonUnderTest Tests ForeverCharacterExportDB ForeverCharacterExportAccountDB
 local Addon = AddonUnderTest
 
 local function withDb(db, fn)
-    local savedDb, savedDetail = Addon.db, Addon.detail
-    Addon.db = db
+    local savedDb, savedAccount, savedReport = Addon.db, Addon.accountDB, Addon.lastReport
+    Addon.db, Addon.accountDB = db, nil
+    if db then Addon:InitializeSettings(db, {}, false) end
     local ok, err = pcall(fn)
-    Addon.db, Addon.detail = savedDb, savedDetail
+    Addon.db, Addon.accountDB, Addon.lastReport = savedDb, savedAccount, savedReport
     if not ok then error(err, 0) end
 end
 
 local function freshDb()
-    return { snapshots = {}, minimap = {}, sections = {}, detail = {}, window = {}, ui = {} }
+    return { snapshots = {}, minimap = {}, window = {}, ui = {} }
 end
 
 local function has(text, needle)
     assert(string.find(text, needle, 1, true), "missing '" .. needle .. "' in:\n" .. text)
 end
 
-Tests["settings.sections_default_on_and_persist_in_db"] = function()
+Tests["settings.sections_default_on_and_persist_in_account_db"] = function()
     withDb(freshDb(), function()
         for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name), name) end
         assert(Addon:SetSectionEnabled("legacy", false))
-        assert(Addon.db.sections.legacy == false and not Addon:IsSectionEnabled("legacy"))
-        assert(Addon:IsSectionEnabled("planning"), "other sections stay on")
-        Addon:SetSectionEnabled("legacy", true)
-        assert(Addon.db.sections.legacy == nil and Addon:IsSectionEnabled("legacy"))
+        assert(Addon.accountDB.overrides.legacy.enabled == false and not Addon:IsSectionEnabled("legacy"))
+        assert(Addon:IsSectionEnabled("planning"))
+        assert(Addon:SetSectionEnabled("legacy", true) and Addon:IsSectionEnabled("legacy"))
         Addon:SetAllSections(false)
         for _, name in ipairs(Addon.order) do assert(not Addon:IsSectionEnabled(name)) end
         Addon:SetAllSections(true)
         for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name)) end
+        assert(Addon.db.sections == nil)
     end)
 end
 
@@ -43,33 +44,33 @@ Tests["settings.without_db_everything_is_on_and_setters_report_failure"] = funct
     end)
 end
 
-Tests["settings.detail_toggle_updates_the_table_collectors_read"] = function()
+Tests["settings.detail_toggle_updates_legacy_collectors_without_leaking_state"] = function()
     withDb(freshDb(), function()
-        Addon.detail = Addon.db.detail
+        local detail = Addon.detail
         assert(not Addon:IsDetailFull("spelldetails"))
         Addon:SetDetailFull("spelldetails", true)
-        assert(Addon.db.detail.spelldetails == "full" and Addon.detail == Addon.db.detail)
-        -- the collector really switches mode without a reload
-        local text = Addon:Report(Addon:Collect(), false)
-        assert(Addon.lastReport.sections.spelldetails ~= nil and text ~= nil)
+        assert(Addon.accountDB.overrides.spelldetails.detail == "full")
+        local report = Addon:Collect()
+        assert(report.sections.spelldetails.detail == "full")
+        assert(Addon.detail == detail and Addon.db.detail == nil)
         Addon:SetDetailFull("spelldetails", false)
-        assert(Addon.db.detail.spelldetails == nil and not Addon:IsDetailFull("spelldetails"))
+        assert(Addon.accountDB.overrides.spelldetails.detail == "summary" and not Addon:IsDetailFull("spelldetails"))
     end)
 end
 
 Tests["settings.professions_values_match_what_the_collector_reads"] = function()
     withDb(freshDb(), function()
         local max, detail = Addon:ProfessionSettings()
-        assert(max == 15 and detail == "reagents", "defaults equal the collector defaults")
+        assert(max == 15 and detail == "reagents")
         Addon:SetProfessionDetail("summary")
-        assert(Addon.db.professions.detail == "summary")
+        assert(Addon.accountDB.overrides.professions.detail == "summary")
         assert(Addon:CycleProfessionMax() == 50 and Addon:CycleProfessionMax() == 100
             and Addon:CycleProfessionMax() == 200 and Addon:CycleProfessionMax() == 15)
-        -- the saved table is exactly the shape Collectors/Professions.lua reads
-        local section = Addon.collectors.professions(Addon)
+        local section = Addon:Collect().sections.professions
         assert(section.limits.detail == "summary" and section.limits.maxRecipes == 15)
         Addon:CycleProfessionMax()
-        assert(Addon.collectors.professions(Addon).limits.maxRecipes == 50)
+        assert(Addon:Collect().sections.professions.limits.maxRecipes == 50)
+        assert(Addon.db.professions == nil)
     end)
 end
 
@@ -81,22 +82,80 @@ Tests["settings.left_click_action_toggles"] = function()
     end)
 end
 
-Tests["settings.addon_loaded_creates_missing_tables_and_shares_detail"] = function()
-    local savedDb, savedGlobal, savedDetail = Addon.db, ForeverCharacterExportDB, Addon.detail
-    local ok, err = pcall(function()
-        ForeverCharacterExportDB = { sections = "bad", detail = 5, snapshots = {} }
-        Addon.Dispatch(nil, "ADDON_LOADED", "ForeverCharacterExport")
-        local db = ForeverCharacterExportDB
-        assert(type(db.sections) == "table" and type(db.detail) == "table" and type(db.window) == "table"
-            and type(db.ui) == "table" and type(db.minimap) == "table")
-        assert(Addon.db == db and Addon.detail == db.detail, "Addon.detail must be the saved table itself")
-        -- existing values survive
-        ForeverCharacterExportDB = { sections = { legacy = false }, detail = { planning = "full" } }
-        Addon.Dispatch(nil, "ADDON_LOADED", "ForeverCharacterExport")
-        assert(not Addon:IsSectionEnabled("legacy") and Addon:IsDetailFull("planning"))
+Tests["settings.migrates_existing_characters_and_gives_new_characters_account_defaults"] = function()
+    withDb(nil, function()
+        local old = {
+            schema = 1, sections = { legacy = false }, detail = { planning = true, legacy = "full",
+                spelldetails = "summary" }, professions = { maxRecipes = 500, detail = "summary" },
+            snapshots = { bank = { capturedAt = 42 } }, window = { width = 640 }, minimap = { hide = true },
+            ui = { leftClick = "export" },
+        }
+        local shared = { preset = "full", locale = "koKR", overrides = { pet = { enabled = false } } }
+        WithGlobals({ ForeverCharacterExportDB = old, ForeverCharacterExportAccountDB = shared }, function()
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            assert(Addon.db == old and Addon.accountDB == shared)
+            assert(not Addon:IsSectionEnabled("legacy") and Addon:IsDetailFull("legacy"))
+            assert(Addon:GetLegacyFilter() == "all")
+            assert(Addon:IsDetailFull("planning") and not Addon:IsDetailFull("spelldetails"))
+            assert(Addon:IsSectionEnabled("pet"), "old implicit enabled choice survives a shared override")
+            assert(Addon:GetSectionOptions("professions").maxRecipes == 200)
+            assert(Addon:GetSectionOptions("professions").detail == "summary")
+            assert(old.sections == nil and old.detail == nil and old.professions == nil)
+            assert(old.snapshots.bank.capturedAt == 42 and old.window.width == 640 and old.minimap.hide)
+            assert(Addon:LeftClickAction() == "export" and Addon:GetLocalePreference() == "koKR")
+            local migrated = old.migratedOptions
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            assert(migrated == old.migratedOptions and not Addon:IsSectionEnabled("legacy"))
+
+            ForeverCharacterExportDB = { schema = 1, sections = "bad", detail = 5 }
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            assert(not Addon:IsDetailFull("planning"), "old implicit summary survives the Full preset")
+            assert(Addon:GetSectionOptions("professions").maxRecipes == 15)
+            assert(type(Addon.db.window) == "table" and type(Addon.db.snapshots) == "table")
+
+            ForeverCharacterExportDB = nil
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            assert(Addon.db ~= old and Addon.db.migratedOptions == nil)
+            assert(next(Addon.db.snapshots) == nil and not Addon.db.minimap.hide)
+            assert(Addon:GetLocalePreference() == "koKR" and Addon:LeftClickAction() == "window")
+            assert(Addon:IsSectionEnabled("legacy") and Addon:IsDetailFull("spelldetails"))
+            assert(not Addon:IsSectionEnabled("pet"))
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            assert(Addon.db.migratedOptions == nil)
+        end)
     end)
-    Addon.db, ForeverCharacterExportDB, Addon.detail = savedDb, savedGlobal, savedDetail
-    assert(ok, err)
+end
+
+Tests["settings.presets_custom_overrides_and_inherit"] = function()
+    withDb(freshDb(), function()
+        local function profession(maxRecipes, detail)
+            local options = Addon:GetSectionOptions("professions")
+            assert(options.maxRecipes == maxRecipes and options.detail == detail)
+        end
+        assert(Addon:GetPreset() == "standard")
+        profession(15, "reagents")
+        assert(Addon:SetPreset("compact"))
+        profession(15, "summary")
+        assert(Addon:GetLegacyFilter() == "relevant")
+        assert(Addon:SetSectionOption("legacy", "legacyFilter", "all"))
+        assert(Addon:GetLegacyFilter() == "all" and not Addon:IsDetailFull("legacy"))
+        assert(not Addon:SetSectionOption("professions", "maxRecipes", 201))
+        assert(not Addon:SetSectionOption("legacy", "maxRecipes", 50))
+        assert(not Addon:SetSectionOption("unknown", "enabled", false))
+        assert(Addon:SetSectionOption("legacy", "legacyFilter", nil))
+        assert(Addon:GetLegacyFilter() == "relevant" and not Addon:HasSectionOverride("legacy"))
+        assert(Addon:SetSectionEnabled("legacy", false))
+        assert(Addon:SetPreset("full"))
+        profession(200, "reagents")
+        assert(Addon:IsDetailFull("planning") and Addon:IsSectionEnabled("legacy"))
+        assert(Addon:GetLegacyFilter() == "all" and not Addon:HasSectionOverride("legacy"))
+        assert(Addon:SetDetailFull("legacy", false) and Addon:HasSectionOverride("legacy"))
+        assert(Addon:ResetSectionOptions("legacy") and Addon:IsDetailFull("legacy"))
+        assert(not Addon:HasSectionOverride("legacy"))
+        assert(Addon:SetLocalePreference("frFR") and Addon:SetPreset("standard"))
+        assert(Addon:GetLocalePreference() == "frFR")
+        assert(Addon:SetLocalePreference(nil) and Addon:GetLocalePreference() == nil)
+    end)
 end
 
 Tests["settings.disabled_section_is_never_silently_skipped"] = function()
@@ -112,6 +171,7 @@ Tests["settings.disabled_section_is_never_silently_skipped"] = function()
         local section = report.sections.legacy
         assert(section.disabled == true and section.info == true and section.status == "not_collected")
         assert(report.disabled[1] == "legacy")
+        assert(report.scope.legacy.disabled and not report.scope.legacy.summary and not report.scope.legacy.trimmed)
         local text = Addon:Report(report, false)
         has(text, "# switched off in the settings window")
         has(text, "## legacy  [off]")
@@ -120,6 +180,47 @@ Tests["settings.disabled_section_is_never_silently_skipped"] = function()
         local counts = Addon:Tally(section)
         assert(counts.not_collected == 0)
         assert(not string.find(text, "- legacy: not_collected", 1, true))
+    end)
+end
+
+Tests["settings.previous_snapshot_keeps_options_scope_and_failures"] = function()
+    withDb(freshDb(), function()
+        Addon:SetPreset("compact")
+        Addon:SetSectionEnabled("pet", false)
+        local collect = Addon.collectors.legacy
+        local format = Addon.formatters.legacy
+        Addon.collectors.legacy = function(self)
+            -- A collection-time lookup sees exactly what was recorded on the report.
+            assert(self:GetLegacyFilter() == "relevant")
+            return { scope = { trimmed = true }, result = self:State("restricted", "mock restricted reading") }
+        end
+        Addon.formatters.legacy = function(self, _, out)
+            out:Add("Filter at collection: " .. self:GetLegacyFilter())
+        end
+        local ok, err = pcall(function()
+            local report = Addon:Collect()
+            assert(report.options.preset == "compact" and report.options.sections.legacy.detail == "summary")
+            assert(report.options.sections.pet.enabled == false and report.scope.pet.disabled)
+            assert(report.scope.legacy.summary and report.scope.legacy.filtered and report.scope.legacy.trimmed)
+            assert(Addon:Tally(report.sections.legacy).restricted == 1)
+            assert(Addon:Tally(report.sections.pet).not_collected == 0)
+            Addon:SetPreset("full")
+            assert(Addon:GetLegacyFilter() == "all" and Addon:IsSectionEnabled("pet"))
+            assert(Addon.lastReport == report)
+            local last = Addon:Report(report, true)
+            has(last, "# collection preset: compact")
+            has(last, "Scope: Summary detail, Relevant Legacy categories, Trimmed at a limit")
+            has(last, "Filter at collection: relevant")
+            has(last, "[Game read restrictions]")
+            has(last, "## pet  [off]")
+            local diag = Addon:Export(report, true)
+            has(diag, '["preset"] = "compact"')
+            has(diag, '["legacyFilter"] = "relevant"')
+            has(diag, '["trimmed"] = true')
+            assert(Addon:GetLegacyFilter() == "all")
+        end)
+        Addon.collectors.legacy, Addon.formatters.legacy = collect, format
+        assert(ok, err)
     end)
 end
 
@@ -316,7 +417,7 @@ Tests["settings.saved_bank_and_flight_paths_are_report_scoped"] = function()
         local by = summary(report)
         assert(by.bank.level == "action" and by.flightpaths.level == "action")
         Addon:SetSectionEnabled("bank", false)
-        assert(#Addon:NeedsAction(report) == 1)
+        assert(#Addon:NeedsAction(report) == 2, "current settings cannot alter an earlier report")
         Addon:SetSectionEnabled("bank", true)
 
         report.sections.bank = { open = false, snapshot = { capturedAt = 98800, data = bank } }

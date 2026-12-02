@@ -9,18 +9,12 @@ local _, Addon = ...
 --   SnapshotOptions() -> { preset = "compact"|"standard"|"full", sections = { [name] = options } }.
 --   Collect stores the effective copy in report.options. Inspect report.options.sections for historical options.
 --   Collectors may return section.scope = { trimmed = true } when collection or presentation hits a cap.
+--   report.scope[name] records disabled, summary, filtered and trimmed as independent true-or-nil flags.
 --   Off sections are informational and skipped. Reduced scope is independent of API and cache statuses.
 --   Locale activation can use GetLocalePreference()/SetLocalePreference(value); nil means client language.
 
--- Settings logic (no widgets; UI.lua only calls these). Everything is stored in SavedVariablesPerCharacter
--- (ForeverCharacterExportDB, created in Core.lua):
---   db.sections[name] = false      section switched off (a missing entry means on, so new sections default on)
---   db.detail[name]   = "full"     long text for legacy / spelldetails / planning (anything else = summary)
---   db.professions    = { maxRecipes = n, detail = "summary"|"reagents" }  read by Collectors/Professions.lua
---   db.window         = { point, relPoint, x, y, width, height }
---   db.ui             = { leftClick = "window"|"export" }
---   db.minimap        = { angle, hide }
-
+-- Account settings live in ForeverCharacterExportAccountDB. The character DB keeps snapshots, window and
+-- launcher state, plus grandfathered settings until that character selects a preset or clears a row.
 Addon.sectionLabels = {}
 for _, name in ipairs(Addon.order) do
     Addon.sectionLabels[name] = Addon:LDefault("section." .. name)
@@ -30,27 +24,195 @@ function Addon:SectionLabel(name)
     return self:L("section." .. name)
 end
 
--- Sections with a summary/full switch. Each collector or formatter reads Addon.detail[name] (true or "full" = full).
+local DETAIL_SECTIONS = { legacy = true, spelldetails = true, planning = true }
 Addon.detailSections = { "legacy", "spelldetails", "planning" }
-
--- Choices cycled by the UI; same limits as Collectors/Professions.lua (DEFAULT_MAX_RECIPES 15, HARD_MAX_RECIPES 200).
 Addon.professionRecipeChoices = { 15, 50, 100, 200 }
+Addon.presetChoices = { "compact", "standard", "full" }
+
+local PRESETS = {
+    compact = { detail = "summary", professionDetail = "summary", maxRecipes = 15, legacyFilter = "relevant" },
+    standard = { detail = "summary", professionDetail = "reagents", maxRecipes = 15, legacyFilter = "relevant" },
+    full = { detail = "full", professionDetail = "reagents", maxRecipes = 200, legacyFilter = "all" },
+}
 
 local function db(self)
     return type(self.db) == "table" and self.db or nil
 end
 
+local function sectionOverrides(settings, name)
+    local section = type(settings) == "table" and settings[name]
+    return type(section) == "table" and section or nil
+end
+
+-- Old collectors only accepted positive whole recipe counts and capped them at 200.
+local function validRecipeMax(value)
+    return type(value) == "number" and value > 0 and value % 1 == 0
+end
+
+function Addon:InitializeSettings(character, account, legacyCharacter)
+    self.db, self.accountDB = character, account
+    if not PRESETS[account.preset] then account.preset = "standard" end
+    if type(account.overrides) ~= "table" then account.overrides = {} end
+    if character.settingsMigrated then return end
+
+    if legacyCharacter then
+        local enabled = type(character.sections) == "table" and character.sections or {}
+        local detail = type(character.detail) == "table" and character.detail or {}
+        local professions = type(character.professions) == "table" and character.professions or {}
+        local migrated = {}
+        for _, name in ipairs(self.order) do
+            local options = { enabled = enabled[name] ~= false }
+            if DETAIL_SECTIONS[name] then
+                options.detail = (detail[name] == "full" or detail[name] == true) and "full" or "summary"
+            end
+            migrated[name] = options
+        end
+        migrated.legacy.legacyFilter = migrated.legacy.detail == "full" and "all" or "relevant"
+        migrated.professions.detail = professions.detail == "summary" and "summary" or "reagents"
+        migrated.professions.maxRecipes = validRecipeMax(professions.maxRecipes)
+            and math.min(professions.maxRecipes, 200) or 15
+        character.migratedOptions = migrated
+    end
+    character.sections, character.detail, character.professions = nil, nil, nil
+    character.settingsMigrated = true
+end
+
+function Addon:GetPreset()
+    if self.collectionOptions then return self.collectionOptions.preset end
+    local preset = self.accountDB and self.accountDB.preset
+    return PRESETS[preset] and preset or "standard"
+end
+
+function Addon:SetPreset(preset)
+    if not self.accountDB or not PRESETS[preset] then return false end
+    self.accountDB.preset, self.accountDB.overrides = preset, {}
+    if self.db then self.db.migratedOptions = nil end
+    return true
+end
+
+function Addon:GetLocalePreference()
+    local code = self.accountDB and self.accountDB.locale
+    return type(code) == "string" and code ~= "" and code or nil
+end
+
+function Addon:SetLocalePreference(code)
+    if not self.accountDB or (code ~= nil and (type(code) ~= "string" or code == "")) then return false end
+    self.accountDB.locale = code
+    return true
+end
+
+local function validOption(name, key, value)
+    if key == "enabled" then return value == nil or type(value) == "boolean" end
+    if key == "detail" then
+        if DETAIL_SECTIONS[name] then return value == nil or value == "summary" or value == "full" end
+        if name == "professions" then return value == nil or value == "summary" or value == "reagents" end
+    end
+    if key == "legacyFilter" and name == "legacy" then
+        return value == nil or value == "relevant" or value == "all"
+    end
+    if key == "maxRecipes" and name == "professions" then
+        return value == nil or (validRecipeMax(value) and value <= 200)
+    end
+    return false
+end
+
+function Addon:GetSectionOptions(name)
+    if self.collectionOptions then
+        local options = self.collectionOptions.sections[name]
+        if options then
+            return { enabled = options.enabled, detail = options.detail, maxRecipes = options.maxRecipes,
+                legacyFilter = options.legacyFilter }
+        end
+    end
+    local preset = PRESETS[self:GetPreset()]
+    local options = { enabled = true }
+    if DETAIL_SECTIONS[name] then options.detail = preset.detail end
+    if name == "legacy" then options.legacyFilter = preset.legacyFilter end
+    if name == "professions" then
+        options.detail, options.maxRecipes = preset.professionDetail, preset.maxRecipes
+    end
+    local shared = sectionOverrides(self.accountDB and self.accountDB.overrides, name)
+    local migrated = sectionOverrides(self.db and self.db.migratedOptions, name)
+    for key in pairs(options) do
+        local accountValue = shared and shared[key]
+        local characterValue = migrated and migrated[key]
+        if accountValue ~= nil and validOption(name, key, accountValue) then options[key] = accountValue end
+        if characterValue ~= nil and validOption(name, key, characterValue) then options[key] = characterValue end
+    end
+    return options
+end
+
+function Addon:HasSectionOverride(name)
+    local shared = sectionOverrides(self.accountDB and self.accountDB.overrides, name)
+    local migrated = sectionOverrides(self.db and self.db.migratedOptions, name)
+    return (shared and next(shared) ~= nil) or (migrated and next(migrated) ~= nil) or false
+end
+
+function Addon:ResetSectionOptions(name)
+    if not self.accountDB or not self.sectionLabels[name] then return false end
+    self.accountDB.overrides[name] = nil
+    if self.db and self.db.migratedOptions then self.db.migratedOptions[name] = nil end
+    return true
+end
+
+function Addon:SetSectionOption(name, key, value)
+    if not self.accountDB or not self.sectionLabels[name] or not validOption(name, key, value) then return false end
+    local overrides = self.accountDB.overrides
+    local shared = sectionOverrides(overrides, name) or {}
+    local migrated = sectionOverrides(self.db and self.db.migratedOptions, name)
+    shared[key] = value
+    overrides[name] = next(shared) and shared or nil
+    if migrated then migrated[key] = nil end
+    return true
+end
+
+-- Compatibility for existing collectors that expose caps in their result tables.
+local TRIM_FLAGS = {
+    trimmed = true, truncated = true, categoriesTruncated = true, entriesTruncated = true,
+    itemsTruncated = true, nodesTruncated = true, reagentsTruncated = true, slotsTruncated = true,
+    spellsTruncated = true, treesTruncated = true,
+}
+
+local function isTrimmed(node, depth, seen)
+    if type(node) ~= "table" or depth > 10 or seen[node] then return false end
+    seen[node] = true
+    for key, value in pairs(node) do
+        if TRIM_FLAGS[key] and (value == true or (type(value) == "number" and value > 0)) then return true end
+        if key ~= "values" and isTrimmed(value, depth + 1, seen) then return true end
+    end
+    return false
+end
+
+function Addon:SectionScope(options, section)
+    if options.enabled == false then return { disabled = true } end
+    return {
+        summary = options.detail == "summary" or nil,
+        filtered = options.legacyFilter == "relevant" or nil,
+        trimmed = isTrimmed(section, 0, {}) or nil,
+    }
+end
+
+function Addon:ScopeText(scope, forReport)
+    local translate = forReport and self.LDefault or self.L
+    local labels = {}
+    for _, name in ipairs({ "summary", "filtered", "trimmed" }) do
+        if scope and scope[name] then labels[#labels + 1] = translate(self, "scope." .. name) end
+    end
+    if #labels > 0 then return translate(self, "scope.label", table.concat(labels, ", ")) end
+end
+
+function Addon:SnapshotOptions()
+    local snapshot = { preset = self:GetPreset(), sections = {} }
+    for _, name in ipairs(self.order) do snapshot.sections[name] = self:GetSectionOptions(name) end
+    return snapshot
+end
+
 function Addon:IsSectionEnabled(name)
-    local d = db(self)
-    return not (d and type(d.sections) == "table" and d.sections[name] == false)
+    return self:GetSectionOptions(name).enabled
 end
 
 function Addon:SetSectionEnabled(name, enabled)
-    local d = db(self)
-    if not d then return false end
-    if type(d.sections) ~= "table" then d.sections = {} end
-    if enabled then d.sections[name] = nil else d.sections[name] = false end
-    return true
+    return self:SetSectionOption(name, "enabled", enabled)
 end
 
 function Addon:SetAllSections(enabled)
@@ -58,41 +220,29 @@ function Addon:SetAllSections(enabled)
 end
 
 function Addon:IsDetailFull(name)
-    local d = db(self)
-    local value = d and type(d.detail) == "table" and d.detail[name]
-    return value == true or value == "full"
+    return self:GetSectionOptions(name).detail == "full"
 end
 
 function Addon:SetDetailFull(name, full)
-    local d = db(self)
-    if not d then return false end
-    if type(d.detail) ~= "table" then d.detail = {} end
-    d.detail[name] = full and "full" or nil
-    self.detail = d.detail
-    return true
+    local detail
+    if full ~= nil then detail = full and "full" or "summary" end
+    return self:SetSectionOption(name, "detail", detail)
 end
 
--- Professions: the effective values are the collector defaults until the player changes something.
+function Addon:GetLegacyFilter()
+    return self:GetSectionOptions("legacy").legacyFilter
+end
+
 function Addon:ProfessionSettings()
-    local d = db(self)
-    local saved = d and type(d.professions) == "table" and d.professions or {}
-    local maxRecipes = type(saved.maxRecipes) == "number" and saved.maxRecipes or 15
-    local detail = saved.detail == "summary" and "summary" or "reagents"
-    return maxRecipes, detail
+    local options = self:GetSectionOptions("professions")
+    return options.maxRecipes, options.detail
 end
 
 function Addon:SetProfessionDetail(detail)
-    local d = db(self)
-    if not d then return false end
-    if type(d.professions) ~= "table" then d.professions = {} end
-    d.professions.detail = detail == "summary" and "summary" or "reagents"
-    return true
+    return self:SetSectionOption("professions", "detail", detail)
 end
 
 function Addon:CycleProfessionMax()
-    local d = db(self)
-    if not d then return nil end
-    if type(d.professions) ~= "table" then d.professions = {} end
     local current = self:ProfessionSettings()
     local choices, nextValue = self.professionRecipeChoices, nil
     for _, value in ipairs(choices) do
@@ -101,8 +251,8 @@ function Addon:CycleProfessionMax()
             break
         end
     end
-    d.professions.maxRecipes = nextValue or choices[1]
-    return d.professions.maxRecipes
+    nextValue = nextValue or choices[1]
+    if self:SetSectionOption("professions", "maxRecipes", nextValue) then return nextValue end
 end
 
 function Addon:LeftClickAction()
@@ -386,6 +536,7 @@ function Addon:SectionSummary(report)
             reportText = render(self, self.LDefault, text),
             reportReason = render(self, self.LDefault, reason),
             isNormal = level == "ok" and text[1] == "status.ok",
+            scopeText = self:ScopeText(report and report.scope and report.scope[name]),
         }
     end
     return result
@@ -396,7 +547,8 @@ function Addon:NeedsAction(report, forReport)
     local result = {}
     local sections = report and report.sections or {}
     for _, name in ipairs(self.order) do
-        if WINDOW_STATUS[name] and self:IsSectionEnabled(name) then
+        local options = report and report.options and report.options.sections[name]
+        if WINDOW_STATUS[name] and (not options or options.enabled) then
             local _, _, _, action = sectionStatus(self, name, sections[name])
             if action then result[#result + 1] = render(self, translate, action) end
         end

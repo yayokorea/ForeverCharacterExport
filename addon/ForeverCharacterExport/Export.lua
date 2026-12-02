@@ -67,6 +67,9 @@ function Addon:Report(report, cached)
     out:Add("# tags: <empty> = the API answered with a real empty value | <not_collected: why> = could not be read, "
         .. "NOT proof of none | <unsupported>/<restricted>/<error> = see reason | "
         .. "[stale ...] = saved earlier, not live")
+    if report.options then
+        out:Add("# collection preset: " .. report.options.preset)
+    end
     if type(report.disabled) == "table" and #report.disabled > 0 then
         out:Add("# switched off in the settings window (NOT a statement that the data is absent): "
             .. table.concat(report.disabled, ", "))
@@ -79,6 +82,12 @@ function Addon:Report(report, cached)
             out:Add("<not_collected: switched off in the settings window; this is NOT proof that there is no data>")
         else
             out:Section(name, not entry.isNormal and ("[" .. entry.reportText .. "]") or nil)
+            local scope = self:ScopeText(report.scope and report.scope[name], true)
+            if scope then out:Add(scope) end
+            local options = report.options and report.options.sections[name]
+            if options and options.maxRecipes then
+                out:Add("Recipe display limit: " .. options.maxRecipes .. " (" .. options.detail .. ")")
+            end
             local formatter = self.formatters[name]
             if type(section) == "table" and self.knownStatus[section.status] and section.status ~= "ok" then
                 out:State("section", section)
@@ -88,7 +97,10 @@ function Addon:Report(report, cached)
                 out:Add("<not_collected: no formatter registered>")
             else
                 if entry.reportReason then out:Add(entry.reportReason) end
+                local previousOptions = self.collectionOptions
+                self.collectionOptions = report.options
                 local ok, err = pcall(formatter, self, section, out)
+                self.collectionOptions = previousOptions
                 if not ok then
                     out:Add("<error: formatter failed: " .. tostring(err) .. ">")
                 end

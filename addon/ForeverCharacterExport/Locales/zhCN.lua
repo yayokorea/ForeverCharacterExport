@@ -1,6 +1,19 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhCN", {
+    ["preset.compact"] = "精简",
+    ["preset.standard"] = "标准",
+    ["preset.full"] = "完整",
+    ["btn.inherit"] = "继承",
+    ["filter.relevant"] = "相关",
+    ["filter.all"] = "全部",
+    ["scope.summary"] = "摘要详情",
+    ["scope.filtered"] = "相关传承类别",
+    ["scope.trimmed"] = "已按上限截断",
+    ["scope.label"] = "范围：%s",
+    ["tooltip.preset"] = "应用此账号预设并清除分区覆盖设置。",
+    ["tooltip.inherit"] = "此分区使用预设设置。",
+    ["tooltip.legacy_filter"] = "选择相关或全部传承挑战类别。",
     ["addon.title"] = "无限版角色导出",
     ["addon.version"] = "v%s",
 

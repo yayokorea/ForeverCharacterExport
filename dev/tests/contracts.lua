@@ -146,12 +146,13 @@ Tests["core.events_are_contained"] = function()
 end
 
 Tests["core.addon_loaded_creates_db"] = function()
-    WithGlobals({ ForeverCharacterExportDB = false }, function()
-        local saved = Addon.db
+    WithGlobals({ ForeverCharacterExportDB = false, ForeverCharacterExportAccountDB = false }, function()
+        local saved, savedAccount = Addon.db, Addon.accountDB
         Addon.Dispatch(nil, "ADDON_LOADED", "SomeOtherAddon")
         assert(Addon.db == saved)
         Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
         assert(type(ForeverCharacterExportDB.snapshots) == "table" and Addon.db == ForeverCharacterExportDB)
-        Addon.db = saved
+        assert(Addon.accountDB == ForeverCharacterExportAccountDB and Addon:GetPreset() == "standard")
+        Addon.db, Addon.accountDB = saved, savedAccount
     end)
 end

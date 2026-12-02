@@ -1,6 +1,19 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("esES", {
+    ["preset.compact"] = "Compacto",
+    ["preset.standard"] = "Estándar",
+    ["preset.full"] = "Completo",
+    ["btn.inherit"] = "Heredar",
+    ["filter.relevant"] = "Relevantes",
+    ["filter.all"] = "Todas",
+    ["scope.summary"] = "Detalle resumido",
+    ["scope.filtered"] = "Categorías de legado relevantes",
+    ["scope.trimmed"] = "Recortado al límite",
+    ["scope.label"] = "Alcance: %s",
+    ["tooltip.preset"] = "Aplica este preajuste a la cuenta y borra los ajustes de sección.",
+    ["tooltip.inherit"] = "Usa el preajuste para esta sección.",
+    ["tooltip.legacy_filter"] = "Elige las categorías de desafíos de legado relevantes o todas.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
 

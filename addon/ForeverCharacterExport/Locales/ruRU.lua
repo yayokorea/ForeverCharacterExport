@@ -1,6 +1,19 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("ruRU", {
+    ["preset.compact"] = "Краткий",
+    ["preset.standard"] = "Стандарт",
+    ["preset.full"] = "Полный",
+    ["btn.inherit"] = "По умолчан.",
+    ["filter.relevant"] = "Подходящие",
+    ["filter.all"] = "Все",
+    ["scope.summary"] = "Краткие сведения",
+    ["scope.filtered"] = "Подходящие категории наследия",
+    ["scope.trimmed"] = "Обрезано по лимиту",
+    ["scope.label"] = "Охват: %s",
+    ["tooltip.preset"] = "Применить профиль к учётной записи и сбросить настройки разделов.",
+    ["tooltip.inherit"] = "Использовать настройки профиля для этого раздела.",
+    ["tooltip.legacy_filter"] = "Выбрать подходящие или все категории испытаний наследия.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
 

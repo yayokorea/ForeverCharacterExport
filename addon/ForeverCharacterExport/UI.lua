@@ -20,7 +20,7 @@ local _, Addon = ...
 
 local WINDOW = { width = 748, height = 562, minWidth = 610, minHeight = 420, maxWidth = 1700, maxHeight = 1300 }
 local PAD, ROW_HEIGHT, STATUS_X = 18, 40, 200
-local DETAIL_WIDTH, DETAIL_RIGHT = 70, 77
+local DETAIL_WIDTH, DETAIL_RIGHT, INHERIT_WIDTH = 76, 168, 82
 local WINDOW_NAME = "ForeverCharacterExportWindow"
 local COLOR = {
     window = { 0.088, 0.093, 0.102, 1 },
@@ -334,6 +334,22 @@ local function buildRows(self, settings, ui)
     allOn:SetPoint("RIGHT", allOff, "LEFT", -6, 0)
     setTooltip(allOn, "tooltip.all_on")
 
+    ui.presetButtons = {}
+    local previous
+    for _, preset in ipairs(self.presetChoices) do
+        local button = makeButton(settings, self:L("preset." .. preset), 86, 25, function()
+            self:SetPreset(preset)
+            self:RefreshSettingsUI()
+        end)
+        if previous then
+            button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
+        else
+            button:SetPoint("TOPLEFT", PAD + 104, -12)
+        end
+        setTooltip(button, "tooltip.preset")
+        ui.presetButtons[preset], previous = button, button
+    end
+
     local panel = CreateFrame("Frame", nil, settings)
     panel:SetPoint("TOPLEFT", PAD, -66)
     panel:SetPoint("BOTTOMRIGHT", -PAD, 99)
@@ -414,7 +430,21 @@ local function buildRows(self, settings, ui)
             end)
             row.count:SetPoint("LEFT", row.detail, "RIGHT", 6, 0)
             setTooltip(row.count, "tooltip.recipe_count")
+        elseif name == "legacy" then
+            row.filter = makeButton(line, "", 76, 26, function()
+                local current = self:GetLegacyFilter()
+                self:SetSectionOption(name, "legacyFilter", current == "all" and "relevant" or "all")
+                self:RefreshSettingsUI()
+            end)
+            row.filter:SetPoint("LEFT", row.detail, "RIGHT", 6, 0)
+            setTooltip(row.filter, "tooltip.legacy_filter")
         end
+        row.inherit = makeButton(line, self:L("btn.inherit"), INHERIT_WIDTH, 26, function()
+            self:ResetSectionOptions(name)
+            self:RefreshSettingsUI()
+        end)
+        row.inherit:SetPoint("RIGHT", -4, 0)
+        setTooltip(row.inherit, "tooltip.inherit")
         ui.rows[name] = row
     end
 end
@@ -534,6 +564,10 @@ function Addon:RefreshSettingsUI()
     if report then
         for _, entry in ipairs(self:SectionSummary(report)) do summary[entry.name] = entry end
     end
+    local preset = self:GetPreset()
+    for name, button in pairs(ui.presetButtons) do
+        button.fill:SetColorTexture(unpack(name == preset and COLOR.primary or COLOR.button))
+    end
     local count, detail = self:ProfessionSettings()
     for _, name in ipairs(self.order) do
         local row = ui.rows[name]
@@ -544,14 +578,18 @@ function Addon:RefreshSettingsUI()
         row.statusText = status
         row.reason = type(reason) == "string" and self:Clean(reason) or nil
         if row.reason == "" or row.reason == status then row.reason = nil end
+        local scope = summary[name] and summary[name].scopeText
+        if scope then row.reason = row.reason and (row.reason .. "\n" .. scope) or scope end
         row.status:SetText(row.reason and self:L("ui.status_more", status) or status)
         row.status:SetTextColor(unpack(LEVELS[level] or COLOR.muted))
+        setButtonEnabled(row.inherit, self:HasSectionOverride(name))
         if row.count then
             row.detail:SetText(self:L(detail == "reagents" and "btn.reagents" or "btn.summary"))
             row.count:SetText(self:L("btn.recipe_count", count))
         elseif row.detail then
             row.detail:SetText(self:L(self:IsDetailFull(name) and "btn.full" or "btn.summary"))
         end
+        if row.filter then row.filter:SetText(self:L("filter." .. self:GetLegacyFilter())) end
     end
     local clickMode = self:LeftClickAction() == "export" and "minimap.click_export" or "minimap.click_window"
     ui.clickMode:SetText(self:L(clickMode))

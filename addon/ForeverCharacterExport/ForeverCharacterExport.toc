@@ -25,6 +25,7 @@
 ## Version: 0.5.0
 ## Category: Utility
 ## IconTexture: Interface\AddOns\ForeverCharacterExport\icon
+## SavedVariables: ForeverCharacterExportAccountDB
 ## SavedVariablesPerCharacter: ForeverCharacterExportDB
 
 Core.lua

@@ -50,6 +50,19 @@ function Addon:GetLocaleKeys()
 end
 
 Addon:RegisterLocale("enUS", {
+    ["preset.compact"] = "Compact",
+    ["preset.standard"] = "Standard",
+    ["preset.full"] = "Full",
+    ["btn.inherit"] = "Inherit",
+    ["filter.relevant"] = "Relevant",
+    ["filter.all"] = "All",
+    ["scope.summary"] = "Summary detail",
+    ["scope.filtered"] = "Relevant Legacy categories",
+    ["scope.trimmed"] = "Trimmed at a limit",
+    ["scope.label"] = "Scope: %s",
+    ["tooltip.preset"] = "Apply this account preset and clear section overrides.",
+    ["tooltip.inherit"] = "Use the preset options for this section.",
+    ["tooltip.legacy_filter"] = "Choose relevant or all Legacy challenge categories.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",
 
