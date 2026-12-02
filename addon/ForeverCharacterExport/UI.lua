@@ -43,7 +43,10 @@ local LEVELS = {
     warn = { 0.91, 0.75, 0.46 }, error = { 0.94, 0.59, 0.56 }, unsupported = { 0.81, 0.69, 0.78 },
     stale = { 0.82, 0.73, 0.58 }, action = { 0.97, 0.8, 0.49 },
 }
-local TITLES = { report = "title.report", diag = "title.diag", last = "title.last", help = "title.help" }
+local TITLES = {
+    report = "title.report", diag = "title.diag", last = "title.last", last_diag = "title.last_diag",
+    help = "title.help",
+}
 local ANCHORS = {
     TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
     BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true,
@@ -85,18 +88,28 @@ local function setButtonEnabled(button, enabled)
     button.fill:SetAlpha(enabled and 1 or 0.4)
 end
 
+local hoveredTooltip
+
 local function hideTooltip(source)
+    if hoveredTooltip == source then hoveredTooltip = nil end
     if GameTooltip:IsOwned(source) then GameTooltip:Hide() end
 end
 
-local function setTooltip(widget, key)
+local function bindTooltip(widget, anchor, addLines)
     widget:SetScript("OnEnter", function(source)
-        GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(Addon:L(key), 1, 1, 1, true)
+        hoveredTooltip = source
+        GameTooltip:SetOwner(source, anchor)
+        addLines()
         GameTooltip:Show()
     end)
     widget:SetScript("OnLeave", hideTooltip)
     widget:SetScript("OnHide", hideTooltip)
+end
+
+local function setTooltip(widget, key)
+    bindTooltip(widget, "ANCHOR_RIGHT", function()
+        GameTooltip:AddLine(Addon:L(key), 1, 1, 1, true)
+    end)
 end
 
 local function makeLabel(parent, text, color, font)
@@ -105,6 +118,19 @@ local function makeLabel(parent, text, color, font)
     label:SetTextColor(unpack(color or COLOR.text))
     label:SetJustifyH("LEFT")
     return label
+end
+
+local function localized(ui, widget, key, value)
+    ui.localeStrings[widget] = { key, value }
+    return widget
+end
+
+local function localizedButton(ui, parent, key, ...)
+    return localized(ui, makeButton(parent, "", ...), key)
+end
+
+local function localizedLabel(ui, parent, key, color, font, value)
+    return localized(ui, makeLabel(parent, "", color, font), key, value)
 end
 
 local function separator(parent, y)
@@ -198,18 +224,18 @@ local function buildHeader(self, frame, ui)
     rule:SetPoint("TOPRIGHT")
     rule:SetHeight(2)
 
-    local title = makeLabel(header, self:L("addon.title"), COLOR.text, "GameFontHighlightLarge")
+    local title = localizedLabel(ui, header, "addon.title", COLOR.text, "GameFontHighlightLarge")
     title:SetPoint("LEFT", PAD, 0)
-    local version = makeLabel(header, self:L("addon.version", self.version), COLOR.muted)
+    local version = localizedLabel(ui, header, "addon.version", COLOR.muted, nil, self.version)
     version:SetPoint("LEFT", title, "RIGHT", 8, 0)
-    local close = makeButton(header, self:L("btn.close"), 28, 28, function() frame:Hide() end)
+    local close = localizedButton(ui, header, "btn.close", 28, 28, function() frame:Hide() end)
     close:SetPoint("RIGHT", -12, 0)
-    ui.settingsTab = makeButton(header, self:L("tab.settings"), 82, 28, function()
+    ui.settingsTab = localizedButton(ui, header, "tab.settings", 82, 28, function()
         showView(ui, "settings")
         self:RefreshSettingsUI()
     end)
     ui.settingsTab:SetPoint("RIGHT", close, "LEFT", -10, 0)
-    ui.resultTab = makeButton(header, self:L("tab.result"), 82, 28, function() showView(ui, "result") end)
+    ui.resultTab = localizedButton(ui, header, "tab.result", 82, 28, function() showView(ui, "result") end)
     ui.resultTab:SetPoint("RIGHT", ui.settingsTab, "LEFT", -4, 0)
 
     local gesture
@@ -255,9 +281,9 @@ local function buildMain(self, frame, ui)
     main:SetPoint("BOTTOMRIGHT")
     ui.main = main
 
-    local export = makeButton(main, self:L("btn.export"), 112, 32, function() self:Run("report") end, true)
+    local export = localizedButton(ui, main, "btn.export", 112, 32, function() self:Run("report") end, true)
     export:SetPoint("TOPLEFT", PAD, -14)
-    ui.select = makeButton(main, self:L("btn.select"), 100, 32, function() selectResult(ui.edit) end)
+    ui.select = localizedButton(ui, main, "btn.select", 114, 32, function() selectResult(ui.edit) end)
     ui.select:SetPoint("LEFT", export, "RIGHT", 8, 0)
     ui.updated = makeLabel(main, "", COLOR.muted)
     ui.updated:SetPoint("RIGHT", main, "TOPRIGHT", -PAD, -30)
@@ -270,10 +296,16 @@ local function buildMain(self, frame, ui)
     panel:SetPoint("TOPLEFT", PAD, -60)
     ui.resultPanel = panel
     surface(panel, COLOR.panel)
-    ui.title = makeLabel(panel, self:L(TITLES.report), COLOR.accent, "GameFontHighlight")
+    ui.title = makeLabel(panel, "", COLOR.accent, "GameFontHighlight")
     ui.title:SetPoint("TOPLEFT", 12, -10)
-    local copy = makeLabel(panel, self:L("ui.copy"), COLOR.muted)
+    local copy = localizedLabel(ui, panel, "ui.copy", COLOR.muted)
     copy:SetPoint("TOPRIGHT", -12, -12)
+    ui.title:SetPoint("TOPRIGHT", copy, "TOPLEFT", -12, 2)
+    ui.title:SetWordWrap(false)
+    ui.title:SetMaxLines(1)
+    ui.resultSize = makeLabel(panel, "", COLOR.muted)
+    ui.resultSize:SetPoint("TOPLEFT", 12, -30)
+    ui.resultSize:SetPoint("TOPRIGHT", -12, -30)
 
     local scroll = makeScroll("ForeverCharacterExportResultScroll", panel)
     scroll:SetPoint("TOPLEFT", 12, -36)
@@ -296,7 +328,7 @@ local function buildMain(self, frame, ui)
     ui.scroll, ui.edit = scroll, edit
     frame.edit = edit
 
-    ui.empty = makeLabel(panel, self:L("ui.empty"), COLOR.muted, "GameFontHighlight")
+    ui.empty = localizedLabel(ui, panel, "ui.empty", COLOR.muted, "GameFontHighlight")
     ui.empty:SetPoint("TOPLEFT", 14, -46)
     ui.empty:SetPoint("TOPRIGHT", -14, -46)
 
@@ -326,23 +358,21 @@ local function optionsForScope(self, ui, name)
 end
 
 local function buildRows(self, settings, ui)
-    local heading = makeLabel(settings, self:L("ui.sections"), COLOR.accent, "GameFontHighlight")
-    heading:SetPoint("TOPLEFT", PAD, -19)
     local function setAll(enabled)
         self:SetAllSections(enabled, ui.settingsScope)
         self:RefreshSettingsUI()
     end
-    local allOff = makeButton(settings, self:L("btn.all_off"), 92, 25, function() setAll(false) end)
+    local allOff = localizedButton(ui, settings, "btn.all_off", 130, 25, function() setAll(false) end)
     allOff:SetPoint("TOPRIGHT", -PAD, -12)
     setTooltip(allOff, "tooltip.all_off")
-    local allOn = makeButton(settings, self:L("btn.all_on"), 92, 25, function() setAll(true) end)
+    local allOn = localizedButton(ui, settings, "btn.all_on", 130, 25, function() setAll(true) end)
     allOn:SetPoint("RIGHT", allOff, "LEFT", -6, 0)
     setTooltip(allOn, "tooltip.all_on")
 
     ui.presetButtons = {}
     local previous
     for _, preset in ipairs(self.presetChoices) do
-        local button = makeButton(settings, self:L("preset." .. preset), 86, 25, function()
+        local button = localizedButton(ui, settings, "preset." .. preset, 92, 25, function()
             if ui.settingsScope == "character" then
                 self:SetCharacterPreset(preset)
             else
@@ -353,7 +383,7 @@ local function buildRows(self, settings, ui)
         if previous then
             button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
         else
-            button:SetPoint("TOPLEFT", PAD + 104, -12)
+            button:SetPoint("TOPLEFT", PAD, -12)
         end
         setTooltip(button, preset == "compact" and "tooltip.preset_compact" or "tooltip.preset")
         ui.presetButtons[preset], previous = button, button
@@ -362,7 +392,7 @@ local function buildRows(self, settings, ui)
     ui.settingsScope, ui.scopeButtons = "account", {}
     previous = nil
     for _, scope in ipairs({ "account", "character" }) do
-        local button = makeButton(settings, self:L("settings_scope." .. scope), 142, 25, function()
+        local button = localizedButton(ui, settings, "settings_scope." .. scope, 142, 25, function()
             ui.settingsScope = scope
             self:RefreshSettingsUI()
         end)
@@ -382,9 +412,11 @@ local function buildRows(self, settings, ui)
     local scroll = makeScroll("ForeverCharacterExportSettingsScroll", panel)
     scroll:SetPoint("TOPLEFT", 1, -1)
     scroll:SetPoint("BOTTOMRIGHT", -28, 1)
-    local statusHeading = makeLabel(settings, self:L("ui.recent_status"), COLOR.muted)
+    local heading = localizedLabel(ui, settings, "ui.sections", COLOR.accent)
+    heading:SetPoint("BOTTOMLEFT", scroll, "TOPLEFT", 7, 6)
+    local statusHeading = localizedLabel(ui, settings, "ui.recent_status", COLOR.muted)
     statusHeading:SetPoint("BOTTOMLEFT", scroll, "TOPLEFT", STATUS_X - 1, 6)
-    local detailHeading = makeLabel(settings, self:L("ui.detail_heading"), COLOR.muted)
+    local detailHeading = localizedLabel(ui, settings, "ui.detail_heading", COLOR.muted)
     detailHeading:SetPoint("BOTTOMLEFT", scroll, "TOPRIGHT", -DETAIL_RIGHT - DETAIL_WIDTH, 6)
     local list = CreateFrame("Frame", nil, scroll)
     list:SetSize(1, #self.order * ROW_HEIGHT)
@@ -394,7 +426,7 @@ local function buildRows(self, settings, ui)
     local detailSet = {}
     for _, name in ipairs(self.detailSections) do detailSet[name] = true end
     for index, name in ipairs(self.order) do
-        local row = { label = self:SectionLabel(name) }
+        local row = {}
         local line = CreateFrame("Frame", nil, list)
         line:SetPoint("TOPLEFT", 0, -(index - 1) * ROW_HEIGHT)
         line:SetPoint("TOPRIGHT", 0, -(index - 1) * ROW_HEIGHT)
@@ -409,7 +441,8 @@ local function buildRows(self, settings, ui)
             self:RefreshSettingsUI()
         end)
         setTooltip(row.toggle, "tooltip.section_toggle")
-        local label = makeLabel(line, row.label, COLOR.text, "GameFontHighlight")
+        local label = localizedLabel(ui, line, "section." .. name, COLOR.text, "GameFontHighlight")
+        row.labelWidget = label
         label:SetPoint("LEFT", row.toggle, "RIGHT", 7, 0)
         label:SetPoint("RIGHT", line, "LEFT", STATUS_X - 8, 0)
         label:SetWordWrap(false)
@@ -424,16 +457,11 @@ local function buildRows(self, settings, ui)
         row.status:SetPoint("BOTTOMRIGHT", statusArea, "BOTTOMRIGHT")
         row.status:SetWordWrap(false)
         row.status:SetMaxLines(1)
-        statusArea:SetScript("OnEnter", function(source)
-            if not row.statusText then return end
-            GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
+        bindTooltip(statusArea, "ANCHOR_RIGHT", function()
             GameTooltip:AddLine(row.label)
             GameTooltip:AddLine(row.statusText, 0.92, 0.91, 0.88, true)
             if row.reason then GameTooltip:AddLine(row.reason, 0.82, 0.81, 0.76, true) end
-            GameTooltip:Show()
         end)
-        statusArea:SetScript("OnLeave", hideTooltip)
-        statusArea:SetScript("OnHide", hideTooltip)
 
         if detailSet[name] or name == "professions" then
             row.detail = makeButton(line, "", DETAIL_WIDTH, 26, function()
@@ -461,7 +489,7 @@ local function buildRows(self, settings, ui)
             row.filter:SetPoint("LEFT", row.detail, "RIGHT", 6, 0)
             setTooltip(row.filter, "tooltip.legacy_filter")
         end
-        row.inherit = makeButton(line, self:L("btn.inherit"), INHERIT_WIDTH, 26, function()
+        row.inherit = localizedButton(ui, line, "btn.inherit", INHERIT_WIDTH, 26, function()
             self:ResetSectionOptions(name, ui.settingsScope)
             self:RefreshSettingsUI()
         end)
@@ -485,8 +513,50 @@ local function toggleLauncher(self)
     self:RefreshSettingsUI()
 end
 
+local function showMessage(self, key, kind)
+    self:ShowText(self:L(key), kind, false, key)
+end
+
 local function requestPlayedTime(self)
-    if not self:RequestPlayedTime() then self:ShowText(self:L("slash.played_unavailable"), "help") end
+    if not self:RequestPlayedTime() then showMessage(self, "slash.played_unavailable", "help") end
+end
+
+local function buildLanguagePicker(self, settings, ui)
+    local picker = CreateFrame("Frame", nil, settings)
+    ui.languagePicker = picker
+    ui.language = makeButton(settings, "", 264, 25, function()
+        if picker:IsShown() then picker:Hide() else picker:Show() end
+    end)
+    ui.language:SetPoint("TOPRIGHT", -PAD, -43)
+    setTooltip(ui.language, "tooltip.locale")
+
+    local width, height, gap = 144, 24, 6
+    local columns = 2
+    local rows = math.ceil((#self.localeChoices + 1) / columns)
+    picker:SetSize(columns * (width + gap) + gap, rows * (height + gap) + gap)
+    picker:SetPoint("TOPRIGHT", ui.language, "BOTTOMRIGHT", 0, -2)
+    picker:SetFrameLevel(settings:GetFrameLevel() + 8)
+    picker:EnableMouse(true)
+    surface(picker, COLOR.header, COLOR.border)
+
+    ui.localeNames, ui.languageButtons = {}, {}
+    local function addChoice(index, code, name)
+        local button = makeButton(picker, name, width, height, function()
+            self:SetLocaleOverride(code)
+            picker:Hide()
+        end)
+        button:SetPoint("TOPLEFT", gap + index % columns * (width + gap),
+            -gap - math.floor(index / columns) * (height + gap))
+        ui.languageButtons[code or "auto"] = button
+        if code then ui.localeNames[code] = name end
+        return button
+    end
+    localized(ui, addChoice(0, nil, ""), "locale.auto")
+    for index, choice in ipairs(self.localeChoices) do
+        addChoice(index, choice[1], choice[2])
+    end
+    picker:Hide()
+    settings:SetScript("OnHide", function() picker:Hide() end)
 end
 
 local function buildSettings(self, frame, ui)
@@ -496,33 +566,35 @@ local function buildSettings(self, frame, ui)
     ui.settings = settings
     buildRows(self, settings, ui)
 
-    local tools = makeLabel(settings, self:L("ui.report_tools"), COLOR.muted)
+    local tools = localizedLabel(ui, settings, "ui.report_tools", COLOR.muted)
     tools:SetPoint("BOTTOMLEFT", PAD, 68)
-    local raw = makeButton(settings, self:L("btn.raw"), 120, 26, function() self:Run("diag") end)
-    raw:SetPoint("BOTTOMLEFT", PAD + 96, 61)
+    local raw = localizedButton(ui, settings, "btn.raw", 155, 26, function() self:Run("diag") end)
+    raw:SetPoint("BOTTOMLEFT", PAD + 140, 61)
     setTooltip(raw, "tooltip.raw")
-    local last = makeButton(settings, self:L("btn.last"), 100, 26, function() self:Run("last") end)
+    local last = localizedButton(ui, settings, "btn.last", 130, 26, function() self:Run("last") end)
     last:SetPoint("LEFT", raw, "RIGHT", 6, 0)
     setTooltip(last, "tooltip.last")
-    local played = makeButton(settings, self:L("btn.played"), 100, 26, function() requestPlayedTime(self) end)
+    local played = localizedButton(ui, settings, "btn.played", 125, 26, function() requestPlayedTime(self) end)
     played:SetPoint("LEFT", last, "RIGHT", 6, 0)
     setTooltip(played, "tooltip.played")
 
-    local minimap = makeLabel(settings, self:L("minimap.heading"), COLOR.muted)
+    local minimap = localizedLabel(ui, settings, "minimap.heading", COLOR.muted)
     minimap:SetPoint("BOTTOMLEFT", PAD, 29)
     ui.clickMode = makeButton(settings, "", 186, 26, function()
         self:ToggleLeftClickAction()
         self:RefreshSettingsUI()
     end)
-    ui.clickMode:SetPoint("BOTTOMLEFT", PAD + 96, 22)
+    ui.clickMode:SetPoint("BOTTOMLEFT", PAD + 140, 22)
     setTooltip(ui.clickMode, "tooltip.minimap_click")
     ui.launcherVisibility = makeButton(settings, "", 104, 26, function() toggleLauncher(self) end)
     ui.launcherVisibility:SetPoint("LEFT", ui.clickMode, "RIGHT", 6, 0)
     setTooltip(ui.launcherVisibility, "tooltip.minimap_visibility")
+    buildLanguagePicker(self, settings, ui)
 end
 
 local function layoutResult(frame, ui)
     local width = frame:GetWidth()
+    ui.scroll:SetPoint("TOPLEFT", 12, ui.resultSize:IsShown() and -52 or -36)
     ui.edit:SetWidth(math.max(1, width - 2 * PAD - 42))
     ui.noticeBody:SetWidth(math.max(1, width - 2 * PAD - 42))
     ui.sectionList:SetWidth(math.max(1, width - 2 * PAD - 29))
@@ -553,7 +625,7 @@ function Addon:BuildWindow()
     frame:SetClampedToScreen(true)
     surface(frame, COLOR.window, COLOR.border)
     separator(frame, -52)
-    local ui = {}
+    local ui = { localeStrings = {} }
     self.window, self.ui = frame, ui
     applyGeometry(self, frame)
     buildMain(self, frame, ui)
@@ -562,7 +634,7 @@ function Addon:BuildWindow()
     frame:SetScript("OnSizeChanged", function() layoutResult(frame, ui) end)
     showView(ui, "result")
     setButtonEnabled(ui.select, false)
-    self:RefreshSettingsUI()
+    self:RefreshLocaleUI()
     return frame
 end
 
@@ -628,7 +700,7 @@ function Addon:RefreshSettingsUI()
     ui.updated:SetText(self:L("ui.updated", collected, enabledCount, #self.order))
 
     local notices = {}
-    if report and (ui.kind == "report" or ui.kind == "diag" or ui.kind == "last") then
+    if report and (ui.kind == "report" or ui.kind == "diag" or ui.kind == "last" or ui.kind == "last_diag") then
         for _, line in ipairs(self:NeedsAction(report)) do
             if type(line) == "string" and line ~= "" then
                 notices[#notices + 1] = self:L("notice.item", line)
@@ -648,6 +720,45 @@ function Addon:RefreshSettingsUI()
         ui.notice:Hide()
     end
     layoutResult(self.window, ui)
+end
+
+local function refreshResultHeader(self, ui)
+    ui.title:SetText(self:L(TITLES[ui.kind] or TITLES.report))
+    if ui.resultLines then
+        ui.resultSize:SetText(self:L("ui.result_size", ui.resultLines, ui.resultCharacters))
+        ui.resultSize:Show()
+    else
+        ui.resultSize:SetText("")
+        ui.resultSize:Hide()
+    end
+end
+
+function Addon:RefreshLocaleUI()
+    local ui = self.ui
+    if ui then
+        for widget, translation in pairs(ui.localeStrings) do
+            widget:SetText(self:L(unpack(translation)))
+        end
+        for _, row in pairs(ui.rows) do row.label = row.labelWidget:GetText() end
+        local preference = self:GetLocalePreference()
+        local name = ui.localeNames[preference]
+        ui.language:SetText(self:L("locale.label", name or self:L("locale.auto")))
+        local selected = name and preference or "auto"
+        for code, button in pairs(ui.languageButtons) do
+            button.fill:SetColorTexture(unpack(code == selected and COLOR.primary or COLOR.button))
+        end
+        refreshResultHeader(self, ui)
+        if ui.messageKey then
+            ui.rawText = self:L(ui.messageKey)
+            ui.edit:SetText(ui.rawText)
+        end
+        self:RefreshSettingsUI()
+    end
+    local source = hoveredTooltip
+    if source and GameTooltip:IsOwned(source) and GameTooltip:IsShown() then
+        GameTooltip:Hide()
+        source:GetScript("OnEnter")(source)
+    end
 end
 
 local function openWindow(self, view)
@@ -672,12 +783,29 @@ function Addon:ToggleWindow()
     end
 end
 
-function Addon:ShowText(text, kind, autoSelect)
+local function resultSize(text)
+    local characters, lines = 0, 0
+    -- Each valid UTF-8 code point has one byte outside the continuation-byte range.
+    for byte in text:gmatch("[^\128-\191]") do
+        characters = characters + 1
+        if byte == "\n" then lines = lines + 1 end
+    end
+    -- A newline at the end terminates the last line.
+    if text ~= "" and text:sub(-1) ~= "\n" then lines = lines + 1 end
+    return lines, characters
+end
+
+function Addon:ShowText(text, kind, autoSelect, messageKey)
     local frame = openWindow(self)
     local ui = self.ui
     ui.kind = kind or "report"
+    ui.messageKey = messageKey
     ui.rawText = text
-    ui.title:SetText(self:L(TITLES[ui.kind] or TITLES.report))
+    ui.resultLines, ui.resultCharacters = nil, nil
+    if not messageKey and ui.kind ~= "help" then
+        ui.resultLines, ui.resultCharacters = resultSize(text)
+    end
+    refreshResultHeader(self, ui)
     ui.empty:Hide()
     setButtonEnabled(ui.select, text ~= "")
     frame.edit:ClearFocus()
@@ -691,11 +819,12 @@ end
 -- Run("last") reuses the last in-session snapshot. Report and diagnostic exports collect current data.
 function Addon:Run(mode)
     if mode == "last" then
-        self.lastMode = "report"
-        if self.lastReport then
-            self:ShowText(self:Report(self.lastReport, true), "last", true)
+        if not self.lastReport then
+            showMessage(self, "ui.no_snapshot", "last")
+        elseif self.lastMode == "diag" then
+            self:ShowText(self:Export(self.lastReport, true), "last_diag", true)
         else
-            self:ShowText(self:L("ui.no_snapshot"), "last")
+            self:ShowText(self:Report(self.lastReport, true), "last", true)
         end
     else
         local report = self:Collect()
@@ -762,17 +891,13 @@ function Addon:CreateLauncher()
         end)
     end)
     button:SetScript("OnDragStop", function(source) source:SetScript("OnUpdate", nil) end)
-    button:SetScript("OnEnter", function(source)
-        GameTooltip:SetOwner(source, "ANCHOR_LEFT")
+    bindTooltip(button, "ANCHOR_LEFT", function()
         GameTooltip:AddLine(self:L("addon.title"))
         local leftClick = self:LeftClickAction() == "export" and "minimap.left_export" or "minimap.left_window"
         GameTooltip:AddLine(self:L(leftClick), 1, 1, 1)
         GameTooltip:AddLine(self:L("minimap.right_settings"), 1, 1, 1)
         GameTooltip:AddLine(self:L("minimap.drag"), 0.7, 0.7, 0.7)
-        GameTooltip:Show()
     end)
-    button:SetScript("OnLeave", hideTooltip)
-    button:SetScript("OnHide", hideTooltip)
     placeButton(button)
     self.launcher = button
 end
@@ -782,8 +907,27 @@ Addon:On("PLAYER_LOGIN", function(self) self:CreateLauncher() end)
 -- ---------------------------------------------------------------------------------------------------------------
 -- Slash command. Keep export immediate for macros.
 
+local function handleLocaleCommand(self, argument)
+    if argument == "" then
+        self:ShowWindow("settings")
+        self.ui.languagePicker:Show()
+        return
+    end
+    local requested = argument:lower()
+    if requested == "auto" then
+        self:SetLocaleOverride(nil)
+        return
+    end
+    for _, choice in ipairs(self.localeChoices) do
+        local code = choice[1]
+        if requested == code:lower() and self:SetLocaleOverride(code) then return end
+    end
+    print(self:L("slash.locale_invalid"))
+end
+
 function Addon:HandleSlash(message)
-    local command = string.lower(string.match(message or "", "^%s*(%S*)") or "")
+    local command, argument = (message or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    command = command:lower()
     if command == "" or command == "window" or command == "toggle" then
         self:ToggleWindow()
     elseif command == "hide" then
@@ -794,12 +938,14 @@ function Addon:HandleSlash(message)
         self:Run(command)
     elseif command == "export" or command == "all" then
         self:Run("report")
+    elseif command == "locale" then
+        handleLocaleCommand(self, argument)
     elseif command == "help" then
-        self:ShowText(self:L("slash.help"), "help")
+        showMessage(self, "slash.help", "help")
     elseif command == "played" then
         requestPlayedTime(self)
     else
-        self:ShowText(self:L("slash.unknown"), "help")
+        showMessage(self, "slash.unknown", "help")
     end
 end
 

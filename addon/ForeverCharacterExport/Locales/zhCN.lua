@@ -1,6 +1,13 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhCN", {
+    ["title.last_diag"] = "原始诊断（较早的快照）",
+    ["locale.label"] = "界面语言：%s",
+    ["locale.auto"] = "跟随客户端",
+    ["tooltip.locale"] = "插件界面语言会立即切换。要更改 WoW 本身的语言，请在战网中更改文本语言，然后重启游戏。"
+        .. " 报告使用英文，游戏提供的名称保持原样。",
+    ["slash.locale_invalid"] = "未知的语言代码。输入 /fce locale 查看可用语言。",
+    ["ui.result_size"] = "%d 行   %d 字符",
     ["tooltip.preset_compact"] = "在所选范围内启用核心角色分区和背包摘要。也可以启用其他分区。",
     ["settings_scope.account"] = "账号默认设置",
     ["settings_scope.character"] = "当前角色",
@@ -161,6 +168,9 @@ Addon:RegisterLocale("zhCN", {
 /fce last - 显示本次登录期间的上一次快照
 /fce button - 显示或隐藏小地图按钮
 /fce hide - 关闭窗口
+/fce locale - 打开界面语言选择器
+/fce locale auto - 跟随客户端语言
+/fce locale <code> - 设置界面语言（例如 zhCN）
 
 别名：/charexport, /fce all（导出）, /fce window, /fce toggle]],
     ["slash.played_unavailable"] = "无法查询游戏时间，请尝试输入 /played。",

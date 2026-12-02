@@ -8,16 +8,16 @@ local function translations(code)
 end
 
 local function withLocale(code, fn)
-    local saved = Addon.localeOverride
-    Addon:SetLocaleOverride(code)
+    local saved = Addon:GetLocalePreference()
+    assert(Addon:SetLocaleOverride(code))
     local ok, err = pcall(fn)
-    Addon:SetLocaleOverride(saved)
+    assert(Addon:SetLocaleOverride(saved))
     if not ok then error(err, 0) end
 end
 
 Tests["locales.registered_with_british_english_fallback"] = function()
     for _, code in ipairs(locales) do translations(code) end
-    withLocale(nil, function()
+    WithMockUI(nil, function()
         WithGlobals({ GetLocale = function() return "enGB" end }, function()
             assert(Addon:GetActiveLocale() == "enGB")
             for _, key in ipairs(Addon:GetLocaleKeys()) do
@@ -73,7 +73,7 @@ end
 
 Tests["locales.slash_help_preserves_commands"] = function()
     local commands = { "/fce", "/fce export", "/fce help", "/fce played", "/fce diag", "/fce last", "/fce button",
-        "/fce hide" }
+        "/fce hide", "/fce locale", "/fce locale auto", "/fce locale <code>" }
     for _, code in ipairs(locales) do
         local help = translations(code)["slash.help"]
         local documented = {}
@@ -124,19 +124,18 @@ Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
         end
         assert(not baseline:find("[\128-\255]"), "the default mock report should contain only ASCII")
 
+        local frame = Addon:ShowWindow("settings")
+        Addon:Run("report")
+        local report = Addon.lastReport
         for _, code in ipairs({ "koKR", "deDE", "zhCN", "ruRU" }) do
             withLocale(code, function()
-                -- Build a fresh window as each client locale would at login.
-                Addon.window, Addon.ui = nil, nil
                 local locale, english = translations(code), translations("enUS")
                 for _, key in ipairs({ "tab.settings", "section.flightpaths", "status.bank_missing", "action.bank" }) do
                     assert(locale[key] ~= english[key], code .. " fixture needs a translated " .. key)
                 end
-                local frame = Addon:ShowWindow("settings")
+                assert(Addon.window == frame and Addon.lastReport == report)
                 assert(Addon.ui.settingsTab.text == locale["tab.settings"], code .. " settings tab")
                 assert(Addon.ui.rows.flightpaths.label == locale["section.flightpaths"], code .. " flight paths label")
-                Addon:Run("report")
-                local report = Addon.lastReport
                 assert(Addon.ui.rows.bank.status.text == string.format(locale["ui.status_more"],
                     locale["status.bank_missing"]), code .. " bank status")
                 assert(Addon.ui.rows.bank.reason == string.format(locale["scope.label"], locale["scope.summary"]),

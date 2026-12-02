@@ -1,6 +1,13 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("koKR", {
+    ["title.last_diag"] = "진단 원본 (이전 기록)",
+    ["locale.label"] = "UI 언어: %s",
+    ["locale.auto"] = "게임 언어 사용",
+    ["tooltip.locale"] = "애드온 UI 언어는 즉시 바뀝니다. WoW 자체의 언어를 바꾸려면 Battle.net에서 텍스트 언어를 변경하고 게임을 다시 시작하세요."
+        .. " 보고서 문구는 영어로 표시되며 게임에서 가져온 이름은 그대로 표시됩니다.",
+    ["slash.locale_invalid"] = "알 수 없는 언어 코드입니다. /fce locale에서 선택 가능한 언어를 확인하세요.",
+    ["ui.result_size"] = "%d줄   %d자",
     ["tooltip.preset_compact"] = "선택한 범위에 핵심 캐릭터 구역과 가방 요약을 적용합니다."
         .. " 다른 구역도 켤 수 있습니다.",
     ["settings_scope.account"] = "계정 기본값",
@@ -165,6 +172,9 @@ Addon:RegisterLocale("koKR", {
 /fce last - 이번 접속에서 마지막으로 수집한 기록 보기
 /fce button - 미니맵 버튼 숨기기 또는 표시
 /fce hide - 창 닫기
+/fce locale - UI 언어 선택 열기
+/fce locale auto - 게임 언어 사용
+/fce locale <code> - UI 언어 설정 (예: koKR)
 
 별칭: /charexport, /fce all (내보내기), /fce window, /fce toggle]],
     ["slash.played_unavailable"] = "플레이 시간을 요청할 수 없습니다. /played를 사용해 보세요.",

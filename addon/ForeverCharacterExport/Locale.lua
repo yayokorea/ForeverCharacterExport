@@ -3,6 +3,16 @@ local _, Addon = ...
 
 Addon.locales = Addon.locales or {}
 local REGIONAL_FALLBACK = { enGB = "enUS", esMX = "esES" }
+Addon.localeChoices = {
+    { "enUS", "English (US)" }, { "enGB", "English (UK)" }, { "koKR", "한국어" },
+    { "zhCN", "简体中文" }, { "zhTW", "繁體中文" }, { "deDE", "Deutsch" },
+    { "frFR", "Français" }, { "esES", "Español (España)" }, { "esMX", "Español (México)" },
+    { "ptBR", "Português (Brasil)" }, { "ruRU", "Русский" }, { "itIT", "Italiano" },
+}
+
+local function supported(self, code)
+    return type(code) == "string" and (self.locales[code] or REGIONAL_FALLBACK[code])
+end
 
 function Addon:RegisterLocale(code, translations)
     local locale = self.locales[code] or {}
@@ -11,11 +21,17 @@ function Addon:RegisterLocale(code, translations)
 end
 
 function Addon:GetActiveLocale()
-    return self.localeOverride or (type(GetLocale) == "function" and GetLocale()) or "enUS"
+    local code = self:GetLocalePreference()
+    if supported(self, code) then return code end
+    local client = type(GetLocale) == "function" and GetLocale()
+    return supported(self, client) and client or "enUS"
 end
 
 function Addon:SetLocaleOverride(code)
-    self.localeOverride = code
+    if code ~= nil and not supported(self, code) then return false end
+    if not self:SetLocalePreference(code) then return false end
+    if self.RefreshLocaleUI then self:RefreshLocaleUI() end
+    return true
 end
 
 local function lookup(self, code, key)
@@ -92,7 +108,14 @@ Addon:RegisterLocale("enUS", {
     ["title.report"] = "Export Results",
     ["title.diag"] = "Raw Diagnostics",
     ["title.last"] = "Last Report (Earlier Snapshot)",
+    ["title.last_diag"] = "Raw Diagnostics (Earlier Snapshot)",
     ["title.help"] = "Help",
+
+    ["locale.label"] = "UI Language: %s",
+    ["locale.auto"] = "Client Language",
+    ["tooltip.locale"] = "The addon UI language changes immediately. To change WoW's own language, change its"
+        .. " text language in Battle.net and restart the game. Reports use English wording and names from the client.",
+    ["slash.locale_invalid"] = "Unknown language code. Use /fce locale to see the available languages.",
 
     ["section.character"] = "Character",
     ["section.equipment"] = "Equipment",
@@ -208,6 +231,9 @@ Addon:RegisterLocale("enUS", {
 /fce last - Show the last snapshot from this session
 /fce button - Toggle the minimap button
 /fce hide - Close the window
+/fce locale - Open the UI language picker
+/fce locale auto - Follow the client language
+/fce locale <code> - Set the UI language (for example, koKR)
 
 Aliases: /charexport, /fce all (export), /fce window, /fce toggle]],
     ["slash.played_unavailable"] = "Could not request played time. Try /played.",
@@ -222,6 +248,7 @@ Aliases: /charexport, /fce all (export), /fce window, /fce toggle]],
     ["minimap.drag"] = "Drag: Move the button",
 
     ["ui.copy"] = "Copy  Ctrl+C",
+    ["ui.result_size"] = "Lines: %d   Characters: %d",
     ["ui.empty"] = "Click Export to create a character report.",
     ["ui.sections"] = "Collection Sections",
     ["ui.recent_status"] = "Last Collection",

@@ -339,9 +339,10 @@ local function result(status, api, value)
 end
 
 Tests["settings.locale_lookup_merge_fallback_and_formatting"] = function()
-    local locales, override = Addon.locales, Addon.localeOverride
+    local locales = Addon.locales
+    local savedAccount = Addon.accountDB
     Addon.locales = { enUS = locales.enUS }
-    Addon:SetLocaleOverride(nil)
+    Addon.accountDB = {}
     local ok, err = pcall(function()
         WithGlobals({ GetLocale = function() return "esMX" end }, function()
             Addon:RegisterLocale("esES", { ["btn.close"] = "Cerrar", ["btn.recipe_count"] = "%d recetas" })
@@ -356,11 +357,11 @@ Tests["settings.locale_lookup_merge_fallback_and_formatting"] = function()
             assert(Addon:L("missing.key") == "missing.key")
             assert(Addon:LDefault("btn.recipe_count", 50) == "50")
             assert(Addon:LDefault("btn.export") == "Export")
-            Addon:SetLocaleOverride("enGB")
+            assert(Addon:SetLocaleOverride("enGB"))
             assert(Addon:GetActiveLocale() == "enGB" and Addon:L("btn.export") == "Export")
-            Addon:SetLocaleOverride("unknown")
+            assert(not Addon:SetLocaleOverride("unknown") and Addon:GetLocalePreference() == "enGB")
             assert(Addon:L("btn.close") == "X")
-            Addon:SetLocaleOverride(nil)
+            assert(Addon:SetLocaleOverride(nil))
             assert(Addon:GetActiveLocale() == "esMX")
         end)
         WithGlobals({ GetLocale = false }, function()
@@ -372,14 +373,13 @@ Tests["settings.locale_lookup_merge_fallback_and_formatting"] = function()
             assert(locales.enUS["section." .. name] == Addon.sectionLabels[name])
         end
     end)
-    Addon.locales = locales
-    Addon:SetLocaleOverride(override)
+    Addon.locales, Addon.accountDB = locales, savedAccount
     assert(ok, err)
 end
 
 Tests["settings.localized_summary_and_actions_keep_reports_in_english"] = function()
     withDb(freshDb(), function()
-        local locales, override = Addon.locales, Addon.localeOverride
+        local locales, override = Addon.locales, Addon:GetLocalePreference()
         Addon.locales = { enUS = locales.enUS }
         Addon:RegisterLocale("esES", {
             ["section.bank"] = "Banco",
@@ -390,7 +390,7 @@ Tests["settings.localized_summary_and_actions_keep_reports_in_english"] = functi
             ["reason.flight_snapshot"] = "Las horas pueden variar.",
             ["action.bank"] = "Abre el banco.",
         })
-        Addon:SetLocaleOverride("esMX")
+        assert(Addon:SetLocaleOverride("esMX"))
         local ok, err = pcall(function()
             local report = {
                 startedAt = result("ok", "GetServerTime", 100000),
@@ -418,7 +418,7 @@ Tests["settings.localized_summary_and_actions_keep_reports_in_english"] = functi
             assert(not text:find("Abre el banco.", 1, true))
         end)
         Addon.locales = locales
-        Addon:SetLocaleOverride(override)
+        assert(Addon:SetLocaleOverride(override))
         assert(ok, err)
     end)
 end
