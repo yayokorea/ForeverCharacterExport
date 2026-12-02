@@ -65,12 +65,11 @@ local _, Addon = ...
 --     book (Blizzard_ProfessionsBook/Camelot/Blizzard_ProfessionsBook.lua:21-26) includes First Aid and Cooking.
 
 local TS = "C_TradeSkillUI."
-local DEFAULT_MAX_RECIPES = 15 -- recipes expanded in one report
 local HARD_MAX_RECIPES = 200
 local MAX_SLOTS = 12 -- reagent slots read per recipe
 local MAX_SLOT_REAGENTS = 8 -- alternative reagents read per slot
 local MAX_REQUIREMENTS = 8
-local DETAIL_SUMMARY, DETAIL_REAGENTS = "summary", "reagents"
+local DETAIL_REAGENTS = "reagents"
 
 local function isCount(value)
     return type(value) == "number" and value >= 0 and value % 1 == 0
@@ -81,24 +80,9 @@ local function tableOf(self, result)
     if type(value) == "table" then return value end
 end
 
--- Limits are file constants. A saved-variable override is accepted but never required:
---   /run ForeverCharacterExportDB.professions = { maxRecipes = 100, detail = "summary" }
 local function readLimits(self)
-    local limits = { maxRecipes = DEFAULT_MAX_RECIPES, hardMax = HARD_MAX_RECIPES, detail = DETAIL_REAGENTS,
-        source = "default" }
-    local override = type(self.db) == "table" and self.db.professions or nil
-    if type(override) == "table" then
-        local n = override.maxRecipes
-        if type(n) == "number" and n >= 1 and n % 1 == 0 then
-            limits.maxRecipes = math.min(n, HARD_MAX_RECIPES)
-            limits.source = "ForeverCharacterExportDB.professions"
-        end
-        if override.detail == DETAIL_SUMMARY or override.detail == DETAIL_REAGENTS then
-            limits.detail = override.detail
-            limits.source = "ForeverCharacterExportDB.professions"
-        end
-    end
-    return limits
+    local maxRecipes, detail = self:ProfessionSettings()
+    return { maxRecipes = maxRecipes, hardMax = HARD_MAX_RECIPES, detail = detail, source = "collection settings" }
 end
 
 -- ---------------------------------------------------------------------------------------------------------------

@@ -1,6 +1,11 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("deDE", {
+    ["settings_scope.account"] = "Kontovorgaben",
+    ["settings_scope.character"] = "Dieser Charakter",
+    ["tooltip.settings_scope_account"] = "Gemeinsame Vorgaben für Charaktere bearbeiten, die sie übernehmen.",
+    ["tooltip.settings_scope_character"] = "Einstellungen dieses Charakters bearbeiten. "
+        .. "Übernehmen verwendet die Kontovorgaben.",
     ["preset.compact"] = "Kompakt",
     ["preset.standard"] = "Standard",
     ["preset.full"] = "Vollständig",
@@ -11,8 +16,8 @@ Addon:RegisterLocale("deDE", {
     ["scope.filtered"] = "Relevante Vermächtniskategorien",
     ["scope.trimmed"] = "Am Limit gekürzt",
     ["scope.label"] = "Umfang: %s",
-    ["tooltip.preset"] = "Kontovorgabe anwenden und Abschnittseinstellungen zurücksetzen.",
-    ["tooltip.inherit"] = "Vorgabe für diesen Abschnitt übernehmen.",
+    ["tooltip.preset"] = "Diese Vorgabe auf den gewählten Bereich anwenden.",
+    ["tooltip.inherit"] = "Abschnittseinstellungen im gewählten Bereich zurücksetzen.",
     ["tooltip.legacy_filter"] = "Relevante oder alle Vermächtniskategorien auswählen.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",

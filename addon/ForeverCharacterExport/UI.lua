@@ -320,11 +320,16 @@ local function buildMain(self, frame, ui)
     ui.noticeScroll, ui.noticeBody = noticeScroll, noticeBody
 end
 
+local function optionsForScope(self, ui, name)
+    if ui.settingsScope == "account" then return self:GetAccountSectionOptions(name) end
+    return self:GetSectionOptions(name)
+end
+
 local function buildRows(self, settings, ui)
     local heading = makeLabel(settings, self:L("ui.sections"), COLOR.accent, "GameFontHighlight")
     heading:SetPoint("TOPLEFT", PAD, -19)
     local function setAll(enabled)
-        self:SetAllSections(enabled)
+        self:SetAllSections(enabled, ui.settingsScope)
         self:RefreshSettingsUI()
     end
     local allOff = makeButton(settings, self:L("btn.all_off"), 92, 25, function() setAll(false) end)
@@ -338,7 +343,11 @@ local function buildRows(self, settings, ui)
     local previous
     for _, preset in ipairs(self.presetChoices) do
         local button = makeButton(settings, self:L("preset." .. preset), 86, 25, function()
-            self:SetPreset(preset)
+            if ui.settingsScope == "character" then
+                self:SetCharacterPreset(preset)
+            else
+                self:SetPreset(preset)
+            end
             self:RefreshSettingsUI()
         end)
         if previous then
@@ -350,8 +359,24 @@ local function buildRows(self, settings, ui)
         ui.presetButtons[preset], previous = button, button
     end
 
+    ui.settingsScope, ui.scopeButtons = "account", {}
+    previous = nil
+    for _, scope in ipairs({ "account", "character" }) do
+        local button = makeButton(settings, self:L("settings_scope." .. scope), 142, 25, function()
+            ui.settingsScope = scope
+            self:RefreshSettingsUI()
+        end)
+        if previous then
+            button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
+        else
+            button:SetPoint("TOPLEFT", PAD, -43)
+        end
+        setTooltip(button, "tooltip.settings_scope_" .. scope)
+        ui.scopeButtons[scope], previous = button, button
+    end
+
     local panel = CreateFrame("Frame", nil, settings)
-    panel:SetPoint("TOPLEFT", PAD, -66)
+    panel:SetPoint("TOPLEFT", PAD, -90)
     panel:SetPoint("BOTTOMRIGHT", -PAD, 99)
     surface(panel, COLOR.panel)
     local scroll = makeScroll("ForeverCharacterExportSettingsScroll", panel)
@@ -380,7 +405,7 @@ local function buildRows(self, settings, ui)
         row.toggle:SetSize(24, 24)
         row.toggle:SetPoint("LEFT", 8, 0)
         row.toggle:SetScript("OnClick", function(source)
-            self:SetSectionEnabled(name, source:GetChecked() and true or false)
+            self:SetSectionOption(name, "enabled", source:GetChecked() and true or false, ui.settingsScope)
             self:RefreshSettingsUI()
         end)
         setTooltip(row.toggle, "tooltip.section_toggle")
@@ -412,12 +437,9 @@ local function buildRows(self, settings, ui)
 
         if detailSet[name] or name == "professions" then
             row.detail = makeButton(line, "", DETAIL_WIDTH, 26, function()
-                if name == "professions" then
-                    local _, current = self:ProfessionSettings()
-                    self:SetProfessionDetail(current == "reagents" and "summary" or "reagents")
-                else
-                    self:SetDetailFull(name, not self:IsDetailFull(name))
-                end
+                local current = optionsForScope(self, ui, name).detail
+                local expanded = name == "professions" and "reagents" or "full"
+                self:SetSectionOption(name, "detail", current == expanded and "summary" or expanded, ui.settingsScope)
                 self:RefreshSettingsUI()
             end)
             row.detail:SetPoint("RIGHT", -DETAIL_RIGHT, 0)
@@ -425,22 +447,22 @@ local function buildRows(self, settings, ui)
         end
         if name == "professions" then
             row.count = makeButton(line, "", 61, 26, function()
-                self:CycleProfessionMax()
+                self:CycleProfessionMax(ui.settingsScope)
                 self:RefreshSettingsUI()
             end)
             row.count:SetPoint("LEFT", row.detail, "RIGHT", 6, 0)
             setTooltip(row.count, "tooltip.recipe_count")
         elseif name == "legacy" then
             row.filter = makeButton(line, "", 76, 26, function()
-                local current = self:GetLegacyFilter()
-                self:SetSectionOption(name, "legacyFilter", current == "all" and "relevant" or "all")
+                local current = optionsForScope(self, ui, name).legacyFilter
+                self:SetSectionOption(name, "legacyFilter", current == "all" and "relevant" or "all", ui.settingsScope)
                 self:RefreshSettingsUI()
             end)
             row.filter:SetPoint("LEFT", row.detail, "RIGHT", 6, 0)
             setTooltip(row.filter, "tooltip.legacy_filter")
         end
         row.inherit = makeButton(line, self:L("btn.inherit"), INHERIT_WIDTH, 26, function()
-            self:ResetSectionOptions(name)
+            self:ResetSectionOptions(name, ui.settingsScope)
             self:RefreshSettingsUI()
         end)
         row.inherit:SetPoint("RIGHT", -4, 0)
@@ -564,32 +586,36 @@ function Addon:RefreshSettingsUI()
     if report then
         for _, entry in ipairs(self:SectionSummary(report)) do summary[entry.name] = entry end
     end
-    local preset = self:GetPreset()
+    local preset, scope = self:GetPreset(), ui.settingsScope
+    if scope == "character" then preset = self:GetCharacterPreset() end
     for name, button in pairs(ui.presetButtons) do
         button.fill:SetColorTexture(unpack(name == preset and COLOR.primary or COLOR.button))
     end
-    local count, detail = self:ProfessionSettings()
+    for name, button in pairs(ui.scopeButtons) do
+        button.fill:SetColorTexture(unpack(name == scope and COLOR.primary or COLOR.button))
+    end
     for _, name in ipairs(self.order) do
         local row = ui.rows[name]
         local enabled = self:IsSectionEnabled(name)
         if enabled then enabledCount = enabledCount + 1 end
-        row.toggle:SetChecked(enabled)
+        local options = optionsForScope(self, ui, name)
+        row.toggle:SetChecked(options.enabled)
         local level, status, reason = statusText(self, summary[name], enabled, report ~= nil)
         row.statusText = status
         row.reason = type(reason) == "string" and self:Clean(reason) or nil
         if row.reason == "" or row.reason == status then row.reason = nil end
-        local scope = summary[name] and summary[name].scopeText
-        if scope then row.reason = row.reason and (row.reason .. "\n" .. scope) or scope end
+        local scopeText = summary[name] and summary[name].scopeText
+        if scopeText then row.reason = row.reason and (row.reason .. "\n" .. scopeText) or scopeText end
         row.status:SetText(row.reason and self:L("ui.status_more", status) or status)
         row.status:SetTextColor(unpack(LEVELS[level] or COLOR.muted))
-        setButtonEnabled(row.inherit, self:HasSectionOverride(name))
+        setButtonEnabled(row.inherit, self:HasSectionOverride(name, scope))
         if row.count then
-            row.detail:SetText(self:L(detail == "reagents" and "btn.reagents" or "btn.summary"))
-            row.count:SetText(self:L("btn.recipe_count", count))
+            row.detail:SetText(self:L(options.detail == "reagents" and "btn.reagents" or "btn.summary"))
+            row.count:SetText(self:L("btn.recipe_count", options.maxRecipes))
         elseif row.detail then
-            row.detail:SetText(self:L(self:IsDetailFull(name) and "btn.full" or "btn.summary"))
+            row.detail:SetText(self:L(options.detail == "full" and "btn.full" or "btn.summary"))
         end
-        if row.filter then row.filter:SetText(self:L("filter." .. self:GetLegacyFilter())) end
+        if row.filter then row.filter:SetText(self:L("filter." .. options.legacyFilter)) end
     end
     local clickMode = self:LeftClickAction() == "export" and "minimap.click_export" or "minimap.click_window"
     ui.clickMode:SetText(self:L(clickMode))

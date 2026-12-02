@@ -1,6 +1,10 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("ruRU", {
+    ["settings_scope.account"] = "Настройки аккаунта",
+    ["settings_scope.character"] = "Этот персонаж",
+    ["tooltip.settings_scope_account"] = "Изменить общие настройки, которые наследуют персонажи.",
+    ["tooltip.settings_scope_character"] = "Изменить настройки этого персонажа. Сброс возвращает настройки аккаунта.",
     ["preset.compact"] = "Краткий",
     ["preset.standard"] = "Стандарт",
     ["preset.full"] = "Полный",
@@ -11,8 +15,8 @@ Addon:RegisterLocale("ruRU", {
     ["scope.filtered"] = "Подходящие категории наследия",
     ["scope.trimmed"] = "Обрезано по лимиту",
     ["scope.label"] = "Охват: %s",
-    ["tooltip.preset"] = "Применить профиль к учётной записи и сбросить настройки разделов.",
-    ["tooltip.inherit"] = "Использовать настройки профиля для этого раздела.",
+    ["tooltip.preset"] = "Применить профиль к выбранной области.",
+    ["tooltip.inherit"] = "Сбросить настройки этого раздела в выбранной области.",
     ["tooltip.legacy_filter"] = "Выбрать подходящие или все категории испытаний наследия.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",

@@ -50,6 +50,10 @@ function Addon:GetLocaleKeys()
 end
 
 Addon:RegisterLocale("enUS", {
+    ["settings_scope.account"] = "Account defaults",
+    ["settings_scope.character"] = "This character",
+    ["tooltip.settings_scope_account"] = "Edit shared defaults for characters that inherit them.",
+    ["tooltip.settings_scope_character"] = "Edit settings for this character. Inherit uses the account defaults.",
     ["preset.compact"] = "Compact",
     ["preset.standard"] = "Standard",
     ["preset.full"] = "Full",
@@ -60,8 +64,8 @@ Addon:RegisterLocale("enUS", {
     ["scope.filtered"] = "Relevant Legacy categories",
     ["scope.trimmed"] = "Trimmed at a limit",
     ["scope.label"] = "Scope: %s",
-    ["tooltip.preset"] = "Apply this account preset and clear section overrides.",
-    ["tooltip.inherit"] = "Use the preset options for this section.",
+    ["tooltip.preset"] = "Apply this preset to the selected scope.",
+    ["tooltip.inherit"] = "Clear this section’s overrides in the selected scope.",
     ["tooltip.legacy_filter"] = "Choose relevant or all Legacy challenge categories.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",

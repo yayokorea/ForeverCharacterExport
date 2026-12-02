@@ -4,7 +4,7 @@ local Addon = AddonUnderTest
 
 local function reset()
     Addon.tradeSkillWindow = nil
-    Addon.db = nil
+    Addon.db, Addon.accountDB = nil, nil
 end
 
 local function run()
@@ -497,7 +497,7 @@ Tests["collector.professions.cap_truncates_visibly"] = function()
         openWindow()
         local text, section = run()
         assert(section.limits.maxRecipes == 15 and section.limits.detail == "reagents")
-        assert(section.limits.source == "default" and section.limits.hardMax == 200)
+        assert(section.limits.source == "collection settings" and section.limits.hardMax == 200)
         assert(section.list.shown == 15 and section.list.eligible == 60 and section.list.truncated == true)
         assert(#section.recipes == 15 and count(o.calls, "GetRecipeInfo") == 15)
         assert(count(o.calls, "GetRecipeSchematic") == 15)
@@ -516,11 +516,13 @@ Tests["collector.professions.cap_and_detail_override"] = function()
     local o = { ids = ids }
     WithGlobals({ C_TradeSkillUI = trade(o), C_Item = items() }, function()
         openWindow()
-        Addon.db = { professions = { maxRecipes = 5, detail = "summary" } }
-        local _
+        local account = { overrides = { professions = { maxRecipes = 10, detail = "reagents" } } }
+        local character = { professions = { maxRecipes = 5, detail = "summary" } }
+        Addon:InitializeSettings(character, account, true)
+        assert(character.professions == nil)
         local text, section = run()
         assert(section.limits.maxRecipes == 5 and section.limits.detail == "summary")
-        assert(section.limits.source == "ForeverCharacterExportDB.professions")
+        assert(section.limits.source == "collection settings")
         assert(#section.recipes == 5)
         -- summary detail never asks for reagents or requirements
         assert(count(o.calls, "GetRecipeSchematic") == 0 and count(o.calls, "GetRecipeRequirements") == 0)
@@ -528,14 +530,16 @@ Tests["collector.professions.cap_and_detail_override"] = function()
         has(text, "Shown: 5 / 30 (truncated")
         has(text, "bags estimate: skipped in summary")
         hasNot(text, "Reagent slot 1")
-        -- the override cannot raise the cap above the hard limit
-        Addon.db = { professions = { maxRecipes = 5000 } }
-        _, section = run()
+        assert(Addon:SetCharacterSectionOption("professions", "maxRecipes", nil))
+        assert(Addon:SetCharacterSectionOption("professions", "detail", nil))
+        section = select(2, run())
+        assert(section.limits.maxRecipes == 10 and section.limits.detail == "reagents")
+        Addon:InitializeSettings({ professions = { maxRecipes = 5000 } }, {}, true)
+        section = select(2, run())
         assert(section.limits.maxRecipes == 200 and section.limits.detail == "reagents")
-        -- nonsense values are ignored
-        Addon.db = { professions = { maxRecipes = -1, detail = "everything" } }
-        _, section = run()
-        assert(section.limits.maxRecipes == 15 and section.limits.source == "default")
+        Addon:InitializeSettings({ professions = { maxRecipes = -1, detail = "everything" } }, {}, true)
+        section = select(2, run())
+        assert(section.limits.maxRecipes == 15 and section.limits.detail == "reagents")
     end)
     reset()
 end
@@ -797,7 +801,9 @@ end
 
 local function recipeWindows(o, fn)
     reset()
-    Addon.db = { snapshots = {}, professions = { maxRecipes = 1, detail = "summary" } }
+    Addon:InitializeSettings({ snapshots = {} }, {}, false)
+    Addon:SetSectionOption("professions", "maxRecipes", 1)
+    Addon:SetProfessionDetail("summary")
     o.api = trade(o)
     local globals = {
         C_TradeSkillUI = o.api,

@@ -1,6 +1,11 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("itIT", {
+    ["settings_scope.account"] = "Predefiniti account",
+    ["settings_scope.character"] = "Questo personaggio",
+    ["tooltip.settings_scope_account"] = "Modifica le impostazioni dell’account ereditate dai personaggi.",
+    ["tooltip.settings_scope_character"] = "Modifica le impostazioni di questo personaggio. "
+        .. "Eredita usa quelle dell’account.",
     ["preset.compact"] = "Compatto",
     ["preset.standard"] = "Standard",
     ["preset.full"] = "Completo",
@@ -11,8 +16,8 @@ Addon:RegisterLocale("itIT", {
     ["scope.filtered"] = "Categorie dell’eredità pertinenti",
     ["scope.trimmed"] = "Ridotto al limite",
     ["scope.label"] = "Ambito: %s",
-    ["tooltip.preset"] = "Applica questa preimpostazione all’account e azzera le impostazioni delle sezioni.",
-    ["tooltip.inherit"] = "Usa la preimpostazione per questa sezione.",
+    ["tooltip.preset"] = "Applica questa preimpostazione all’ambito selezionato.",
+    ["tooltip.inherit"] = "Azzera le impostazioni di questa sezione nell’ambito selezionato.",
     ["tooltip.legacy_filter"] = "Scegli le categorie delle sfide dell’eredità pertinenti o tutte.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",

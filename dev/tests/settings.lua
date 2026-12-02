@@ -103,9 +103,9 @@ Tests["settings.migrates_existing_characters_and_gives_new_characters_account_de
             assert(old.sections == nil and old.detail == nil and old.professions == nil)
             assert(old.snapshots.bank.capturedAt == 42 and old.window.width == 640 and old.minimap.hide)
             assert(Addon:LeftClickAction() == "export" and Addon:GetLocalePreference() == "koKR")
-            local migrated = old.migratedOptions
+            local migrated = old.overrides
             Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
-            assert(migrated == old.migratedOptions and not Addon:IsSectionEnabled("legacy"))
+            assert(migrated == old.overrides and not Addon:IsSectionEnabled("legacy"))
 
             ForeverCharacterExportDB = { schema = 1, sections = "bad", detail = 5 }
             Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
@@ -115,13 +115,13 @@ Tests["settings.migrates_existing_characters_and_gives_new_characters_account_de
 
             ForeverCharacterExportDB = nil
             Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
-            assert(Addon.db ~= old and Addon.db.migratedOptions == nil)
+            assert(Addon.db ~= old and next(Addon.db.overrides) == nil)
             assert(next(Addon.db.snapshots) == nil and not Addon.db.minimap.hide)
             assert(Addon:GetLocalePreference() == "koKR" and Addon:LeftClickAction() == "window")
             assert(Addon:IsSectionEnabled("legacy") and Addon:IsDetailFull("spelldetails"))
             assert(not Addon:IsSectionEnabled("pet"))
             Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
-            assert(Addon.db.migratedOptions == nil)
+            assert(next(Addon.db.overrides) == nil)
         end)
     end)
 end
@@ -133,6 +133,10 @@ Tests["settings.presets_custom_overrides_and_inherit"] = function()
             assert(options.maxRecipes == maxRecipes and options.detail == detail)
         end
         assert(Addon:GetPreset() == "standard")
+        for _, name in ipairs({ "quests", "bags", "bank", "skills", "equipment" }) do
+            assert(not Addon:IsDetailFull(name))
+            assert(Addon:SetDetailFull(name, true) and Addon:IsDetailFull(name), name)
+        end
         profession(15, "reagents")
         assert(Addon:SetPreset("compact"))
         profession(15, "summary")
@@ -148,6 +152,9 @@ Tests["settings.presets_custom_overrides_and_inherit"] = function()
         assert(Addon:SetPreset("full"))
         profession(200, "reagents")
         assert(Addon:IsDetailFull("planning") and Addon:IsSectionEnabled("legacy"))
+        for _, name in ipairs({ "quests", "bags", "bank", "skills", "equipment" }) do
+            assert(Addon:IsDetailFull(name), name)
+        end
         assert(Addon:GetLegacyFilter() == "all" and not Addon:HasSectionOverride("legacy"))
         assert(Addon:SetDetailFull("legacy", false) and Addon:HasSectionOverride("legacy"))
         assert(Addon:ResetSectionOptions("legacy") and Addon:IsDetailFull("legacy"))
@@ -155,6 +162,60 @@ Tests["settings.presets_custom_overrides_and_inherit"] = function()
         assert(Addon:SetLocalePreference("frFR") and Addon:SetPreset("standard"))
         assert(Addon:GetLocalePreference() == "frFR")
         assert(Addon:SetLocalePreference(nil) and Addon:GetLocalePreference() == nil)
+    end)
+end
+
+Tests["settings.character_overrides_inherit_per_key_and_reset_only_the_selected_scope"] = function()
+    withDb(nil, function()
+        local account, first, second = {}, freshDb(), freshDb()
+        Addon:InitializeSettings(first, account, false)
+        assert(Addon:SetSectionOption("bags", "detail", "full"))
+        assert(Addon:SetSectionOption("bags", "enabled", false))
+        assert(Addon:SetCharacterSectionOption("bags", "detail", "summary"))
+        assert(Addon:SetCharacterSectionOption("bags", "enabled", true))
+        assert(not Addon:IsDetailFull("bags") and Addon:IsSectionEnabled("bags"))
+        assert(Addon:GetAccountSectionOptions("bags").detail == "full")
+
+        Addon:InitializeSettings(second, account, false)
+        assert(Addon:IsDetailFull("bags") and not Addon:IsSectionEnabled("bags"))
+        assert(not Addon:HasSectionOverride("bags", "character"))
+        assert(Addon:SetCharacterSectionOption("bags", "enabled", false))
+        assert(Addon:ResetSectionOptions("bags", "account"))
+        assert(not Addon:IsSectionEnabled("bags"), "explicit false survives account reset")
+        assert(Addon:GetAccountSectionOptions("bags").enabled)
+        assert(Addon:SetSectionOption("bags", "detail", "full"))
+
+        Addon:InitializeSettings(first, account, false)
+        assert(not Addon:IsDetailFull("bags") and Addon:IsSectionEnabled("bags"))
+        assert(Addon:SetCharacterSectionOption("bags", "detail", nil))
+        assert(Addon:IsDetailFull("bags") and Addon:HasSectionOverride("bags", "character"))
+        assert(Addon:ResetSectionOptions("bags", "character"))
+        assert(Addon:IsDetailFull("bags") and Addon:HasSectionOverride("bags", "account"))
+
+        assert(Addon:SetCharacterPreset("full"))
+        assert(Addon:GetPreset() == "standard" and Addon:GetCharacterPreset() == "full")
+        assert(Addon:SetPreset("compact"))
+        assert(Addon:IsDetailFull("bags"), "account preset preserves character options")
+        local snapshot = Addon:SnapshotOptions()
+        assert(snapshot.preset == "compact" and snapshot.characterPreset == "full" and snapshot.sections.bags.enabled)
+        Addon:InitializeSettings(second, account, false)
+        assert(Addon:GetCharacterPreset() == nil and not Addon:IsDetailFull("bags"))
+        assert(not Addon:IsSectionEnabled("bags"))
+    end)
+end
+
+Tests["settings.previous_grandfathered_options_become_editable_character_overrides"] = function()
+    withDb(nil, function()
+        local character = { settingsMigrated = true, migratedOptions = { quests = { enabled = false },
+            legacy = { detail = "summary" } }, overrides = { legacy = { enabled = false } } }
+        local account = { preset = "full" }
+        Addon:InitializeSettings(character, account, true)
+        assert(character.migratedOptions == nil)
+        assert(not Addon:IsSectionEnabled("quests") and not Addon:IsSectionEnabled("legacy"))
+        assert(not Addon:IsDetailFull("legacy"))
+        assert(Addon:SetCharacterSectionOption("legacy", "detail", nil))
+        Addon:InitializeSettings(character, account, true)
+        assert(Addon:IsDetailFull("legacy") and not Addon:IsSectionEnabled("legacy"))
     end)
 end
 

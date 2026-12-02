@@ -1,6 +1,22 @@
 -- Core framework contracts only. Per-collector tests live in tests/collectors/<name>.lua.
 local Addon = AddonUnderTest
 
+Tests["core.collector_can_reuse_an_earlier_section_from_the_current_report"] = function()
+    local originalOrder, collectors, oldReport = Addon.order, Addon.collectors, Addon.lastReport
+    Addon.order = { "equipment", "spelldetails" }
+    local gear = { id = 42 }
+    Addon.collectors = {
+        equipment = function() return gear end,
+        spelldetails = function(_, report)
+            assert(report.sections.equipment == gear and report.sections.spelldetails == nil)
+            return { itemID = report.sections.equipment.id }
+        end,
+    }
+    local ok, report = pcall(Addon.Collect, Addon)
+    Addon.order, Addon.collectors, Addon.lastReport = originalOrder, collectors, oldReport
+    assert(ok and report.sections.spelldetails.itemID == 42)
+end
+
 local function withTestCollector(collect, format, fn)
     local order, savedCollector, savedFormatter = Addon.order, Addon.collectors.zz_test, Addon.formatters.zz_test
     Addon.order = { "zz_test" }

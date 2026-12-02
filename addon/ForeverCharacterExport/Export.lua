@@ -69,6 +69,9 @@ function Addon:Report(report, cached)
         .. "[stale ...] = saved earlier, not live")
     if report.options then
         out:Add("# collection preset: " .. report.options.preset)
+        if report.options.characterPreset then
+            out:Add("# character preset: " .. report.options.characterPreset)
+        end
     end
     if type(report.disabled) == "table" and #report.disabled > 0 then
         out:Add("# switched off in the settings window (NOT a statement that the data is absent): "
