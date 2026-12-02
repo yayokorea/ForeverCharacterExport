@@ -1,6 +1,11 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("frFR", {
+    ["settings_scope.account"] = "Réglages du compte",
+    ["settings_scope.character"] = "Ce personnage",
+    ["tooltip.settings_scope_account"] = "Modifier les réglages partagés par les personnages qui les héritent.",
+    ["tooltip.settings_scope_character"] = "Modifier les réglages de ce personnage. "
+        .. "Hériter reprend les réglages du compte.",
     ["preset.compact"] = "Compact",
     ["preset.standard"] = "Standard",
     ["preset.full"] = "Complet",
@@ -11,8 +16,8 @@ Addon:RegisterLocale("frFR", {
     ["scope.filtered"] = "Catégories d’héritage pertinentes",
     ["scope.trimmed"] = "Limite atteinte",
     ["scope.label"] = "Portée : %s",
-    ["tooltip.preset"] = "Appliquer ce préréglage au compte et effacer les réglages de section.",
-    ["tooltip.inherit"] = "Utiliser les réglages du préréglage pour cette section.",
+    ["tooltip.preset"] = "Appliquer ce préréglage à la portée sélectionnée.",
+    ["tooltip.inherit"] = "Effacer les réglages de cette section dans la portée sélectionnée.",
     ["tooltip.legacy_filter"] = "Choisir les catégories de défis d’héritage pertinentes ou toutes les catégories.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",

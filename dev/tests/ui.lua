@@ -158,9 +158,10 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
                 or widget.kind == "FontString" or widget.kind == "Texture", tostring(t))
             assert(widget.text ~= "Resize" and widget.text ~= "Refresh")
         end
+        local available = { professions = true }
+        for _, name in ipairs(Addon.detailSections) do available[name] = true end
         for _, name in ipairs(Addon.order) do
-            local expected = name == "legacy" or name == "spelldetails" or name == "planning" or name == "professions"
-            assert((ui.rows[name].detail ~= nil) == expected, name)
+            assert((ui.rows[name].detail ~= nil) == (available[name] == true), name)
         end
         click(findButton("Settings"))
         assert(ui.settings:IsShown() and not ui.main:IsShown())
@@ -189,7 +190,7 @@ end
 Tests["ui.detail_buttons_set_spelldetails_legacy_planning_and_professions"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
-        for _, name in ipairs({ "legacy", "spelldetails", "planning" }) do
+        for _, name in ipairs(Addon.detailSections) do
             local button = Addon.ui.rows[name].detail
             assert(button.text == "Summary")
             click(button)
@@ -250,6 +251,28 @@ Tests["ui.preset_buttons_apply_and_clear_custom_options_by_section"] = function(
     end)
 end
 
+Tests["ui.settings_scope_switch_edits_and_resets_character_independently"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("settings")
+        local ui = Addon.ui
+        local quests = ui.rows.quests
+        assert(ui.settingsScroll.scrollChild == ui.sectionList and quests.detail.parent.parent == ui.sectionList)
+        click(ui.presetButtons.full)
+        assert(quests.detail.text == "Full")
+        click(ui.scopeButtons.character)
+        assert(quests.detail.text == "Full" and not quests.inherit.enabled)
+        click(quests.detail)
+        assert(quests.detail.text == "Summary" and quests.inherit.enabled and not Addon:IsDetailFull("quests"))
+        click(ui.scopeButtons.account)
+        assert(quests.detail.text == "Full" and not quests.inherit.enabled and not Addon:IsDetailFull("quests"))
+        click(ui.scopeButtons.character)
+        click(quests.inherit)
+        assert(quests.detail.text == "Full" and Addon:IsDetailFull("quests") and not quests.inherit.enabled)
+        click(ui.presetButtons.compact)
+        assert(quests.detail.text == "Summary" and Addon:GetCharacterPreset() == "compact")
+        assert(Addon:GetPreset() == "full")
+    end)
+end
 Tests["ui.settings_report_tools_return_to_selected_results"] = function()
     withUI(nil, function()
         local frame = Addon:ShowWindow("settings")

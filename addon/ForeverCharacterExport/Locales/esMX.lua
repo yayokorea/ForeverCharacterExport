@@ -1,6 +1,10 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("esMX", {
+    ["settings_scope.account"] = "Ajustes de cuenta",
+    ["settings_scope.character"] = "Este personaje",
+    ["tooltip.settings_scope_account"] = "Edita los ajustes de cuenta que heredan los personajes.",
+    ["tooltip.settings_scope_character"] = "Edita los ajustes de este personaje. Heredar aplica los ajustes de cuenta.",
     ["preset.compact"] = "Compacto",
     ["preset.standard"] = "Estándar",
     ["preset.full"] = "Completo",
@@ -11,8 +15,8 @@ Addon:RegisterLocale("esMX", {
     ["scope.filtered"] = "Categorías de legado relevantes",
     ["scope.trimmed"] = "Recortado al límite",
     ["scope.label"] = "Alcance: %s",
-    ["tooltip.preset"] = "Aplica este preajuste a la cuenta y borra los ajustes de sección.",
-    ["tooltip.inherit"] = "Usa el preajuste para esta sección.",
+    ["tooltip.preset"] = "Aplica este preajuste al ámbito seleccionado.",
+    ["tooltip.inherit"] = "Borra los ajustes de esta sección en el ámbito seleccionado.",
     ["tooltip.legacy_filter"] = "Elige las categorías de desafíos de legado relevantes o todas.",
     ["addon.title"] = "Forever Character Export",
     ["addon.version"] = "v%s",

@@ -137,7 +137,10 @@ Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
                 assert(Addon.ui.rows.flightpaths.label == locale["section.flightpaths"], code .. " flight paths label")
                 Addon:Run("report")
                 local report = Addon.lastReport
-                assert(Addon.ui.rows.bank.status.text == locale["status.bank_missing"], code .. " bank status")
+                assert(Addon.ui.rows.bank.status.text == string.format(locale["ui.status_more"],
+                    locale["status.bank_missing"]), code .. " bank status")
+                assert(Addon.ui.rows.bank.reason == string.format(locale["scope.label"], locale["scope.summary"]),
+                    code .. " bank scope")
                 assert(Addon.ui.rows.flightpaths.status.text == locale["status.flight_missing"],
                     code .. " flight status")
                 local actions = Addon:NeedsAction(report)

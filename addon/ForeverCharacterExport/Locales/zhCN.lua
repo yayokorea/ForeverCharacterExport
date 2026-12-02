@@ -1,6 +1,10 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhCN", {
+    ["settings_scope.account"] = "账号默认设置",
+    ["settings_scope.character"] = "当前角色",
+    ["tooltip.settings_scope_account"] = "编辑由角色继承的账号默认设置。",
+    ["tooltip.settings_scope_character"] = "编辑当前角色的设置。继承会使用账号默认设置。",
     ["preset.compact"] = "精简",
     ["preset.standard"] = "标准",
     ["preset.full"] = "完整",
@@ -11,8 +15,8 @@ Addon:RegisterLocale("zhCN", {
     ["scope.filtered"] = "相关传承类别",
     ["scope.trimmed"] = "已按上限截断",
     ["scope.label"] = "范围：%s",
-    ["tooltip.preset"] = "应用此账号预设并清除分区覆盖设置。",
-    ["tooltip.inherit"] = "此分区使用预设设置。",
+    ["tooltip.preset"] = "将此预设应用于所选范围。",
+    ["tooltip.inherit"] = "清除所选范围内此分区的覆盖设置。",
     ["tooltip.legacy_filter"] = "选择相关或全部传承挑战类别。",
     ["addon.title"] = "无限版角色导出",
     ["addon.version"] = "v%s",

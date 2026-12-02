@@ -14,7 +14,8 @@ Addon.order = {
     "legacy", "classstate", "combatdetails", "professions", "spelldetails", "planning",
 }
 
--- collector(self) -> raw section table (nested Probe results). formatter(self, section, out) writes the readable text.
+-- collector(self, report) -> raw section table. report.sections holds completed sections from this collection.
+-- formatter(self, section, out) writes the readable text.
 function Addon:RegisterCollector(name, collector, formatter)
     self.collectors[name] = collector
     self.formatters[name] = formatter
@@ -69,19 +70,17 @@ Addon:On("ADDON_LOADED", function(self, _, loaded)
     self:InitializeSettings(character, account, legacyCharacter)
 end)
 
--- Compatibility for collectors that still read the old detail and profession fields directly.
+-- Compatibility for collectors that still read the old detail field directly.
 -- Install values only around the collector call so the legacy fields never become saved settings again.
-local function collectSection(self, name, collector, options)
+local LEGACY_DETAIL = { legacy = true, planning = true, spelldetails = true }
+
+local function collectSection(self, name, collector, report)
     local oldDetail = self.detail
-    local character, oldProfessions = self.db, self.db and self.db.professions
-    if name == "professions" and character then
-        character.professions = { maxRecipes = options.maxRecipes, detail = options.detail }
-    elseif options.detail then
-        self.detail = { [name] = options.detail }
+    if LEGACY_DETAIL[name] then
+        self.detail = { [name] = report.options.sections[name].detail }
     end
-    local ok, result = pcall(collector, self)
+    local ok, result = pcall(collector, self, report)
     self.detail = oldDetail
-    if character then character.professions = oldProfessions end
     if ok then return result end
     return self:Failure(result)
 end
@@ -115,7 +114,7 @@ function Addon:Collect()
         elseif not collector then
             report.sections[name] = self:State("not_collected", "collector not registered")
         else
-            report.sections[name] = collectSection(self, name, collector, sectionOptions)
+            report.sections[name] = collectSection(self, name, collector, report)
         end
         report.scope[name] = self:SectionScope(sectionOptions, report.sections[name])
     end

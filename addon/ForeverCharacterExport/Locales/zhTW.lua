@@ -1,6 +1,10 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhTW", {
+    ["settings_scope.account"] = "帳號預設設定",
+    ["settings_scope.character"] = "目前角色",
+    ["tooltip.settings_scope_account"] = "編輯角色所繼承的帳號預設設定。",
+    ["tooltip.settings_scope_character"] = "編輯目前角色的設定。繼承會使用帳號預設設定。",
     ["preset.compact"] = "精簡",
     ["preset.standard"] = "標準",
     ["preset.full"] = "完整",
@@ -11,8 +15,8 @@ Addon:RegisterLocale("zhTW", {
     ["scope.filtered"] = "相關傳承類別",
     ["scope.trimmed"] = "已依上限截斷",
     ["scope.label"] = "範圍：%s",
-    ["tooltip.preset"] = "套用此帳號預設並清除區段覆寫設定。",
-    ["tooltip.inherit"] = "此區段使用預設設定。",
+    ["tooltip.preset"] = "將此預設套用至所選範圍。",
+    ["tooltip.inherit"] = "清除所選範圍內此區段的覆寫設定。",
     ["tooltip.legacy_filter"] = "選擇相關或所有傳承挑戰類別。",
     ["addon.title"] = "永恆版角色匯出",
     ["addon.version"] = "v%s",

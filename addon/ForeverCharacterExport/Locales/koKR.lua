@@ -1,6 +1,10 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("koKR", {
+    ["settings_scope.account"] = "계정 기본값",
+    ["settings_scope.character"] = "이 캐릭터",
+    ["tooltip.settings_scope_account"] = "계정 기본값을 따르는 캐릭터의 공통 설정을 편집합니다.",
+    ["tooltip.settings_scope_character"] = "이 캐릭터의 설정을 편집합니다. 기본값을 누르면 계정 설정을 따릅니다.",
     ["preset.compact"] = "간략",
     ["preset.standard"] = "표준",
     ["preset.full"] = "전체",
@@ -11,8 +15,8 @@ Addon:RegisterLocale("koKR", {
     ["scope.filtered"] = "관련 유산 범주",
     ["scope.trimmed"] = "한도까지 표시",
     ["scope.label"] = "범위: %s",
-    ["tooltip.preset"] = "이 계정 프리셋을 적용하고 구역별 설정을 지웁니다.",
-    ["tooltip.inherit"] = "이 구역에 프리셋 설정을 적용합니다.",
+    ["tooltip.preset"] = "선택한 범위에 이 프리셋을 적용합니다.",
+    ["tooltip.inherit"] = "선택한 범위에서 이 구역의 별도 설정을 지웁니다.",
     ["tooltip.legacy_filter"] = "관련 유산 도전 범주만 표시하거나 모두 표시합니다.",
     ["addon.title"] = "Forever 캐릭터 내보내기",
     ["addon.version"] = "v%s",
