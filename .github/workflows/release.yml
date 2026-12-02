@@ -11,67 +11,43 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      CF_PROJECT_ID: "1787685"
+      CF_GAME_VERSION_ID: "17053" # WoW Forever 1.60.1
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Verify tag matches TOC version
+      - name: Validate release and build package
         run: |
-          toc_version=$(grep -m1 '^## Version:' addon/ForeverCharacterExport/ForeverCharacterExport.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
-          tag_version="${GITHUB_REF_NAME#v}"
-          if [ "$toc_version" != "$tag_version" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match TOC version ${toc_version}"
-            exit 1
-          fi
-
-      - name: Build zip
-        run: |
-          zip_name="ForeverCharacterExport-${GITHUB_REF_NAME#v}.zip"
-          (cd addon && zip -r "../${zip_name}" ForeverCharacterExport -x '*.DS_Store')
+          zip_name=$(python3 dev/prepare_release.py --tag "$GITHUB_REF_NAME" --curse-project-id "$CF_PROJECT_ID")
           echo "ZIP_NAME=${zip_name}" >> "$GITHUB_ENV"
-
-      - name: Generate release notes from git log
-        run: |
-          prev_tag=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-          if [ -n "$prev_tag" ]; then
-            range="${prev_tag}..${GITHUB_REF_NAME}"
-          else
-            range="${GITHUB_REF_NAME}"
-          fi
-          {
-            echo "## What's Changed"
-            echo
-            git log "$range" --no-merges --pretty='format:- %s (%h)'
-            echo
-            if [ -n "$prev_tag" ]; then
-              echo
-              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${prev_tag}...${GITHUB_REF_NAME}"
-            fi
-          } > release-notes.md
-          cat release-notes.md
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags=""
-          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
+          flags=()
+          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" "$ZIP_NAME" \
+            --verify-tag \
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \
-            $flags
+            "${flags[@]}"
 
       - name: Upload to CurseForge
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
-          CF_PROJECT_ID: "1787685"
-          CF_GAME_VERSION_ID: "17053" # WoW Forever 1.60.1
         run: |
+          report() {
+            echo "$1"
+            echo "$1" >> "$GITHUB_STEP_SUMMARY"
+          }
           if [ -z "$CF_API_KEY" ]; then
-            echo "CF_API_KEY not set; skipping CurseForge upload."
+            report 'CurseForge upload skipped because the CF_API_KEY secret is missing.'
             exit 0
           fi
+          trap 'if [ "$?" -ne 0 ]; then report "CurseForge upload failed. See the step log."; fi' EXIT
+
           release_type=release
           case "$GITHUB_REF_NAME" in *-*) release_type=beta ;; esac
           metadata=$(jq -n \
@@ -80,8 +56,17 @@ jobs:
             --arg type "$release_type" \
             --argjson gv "$CF_GAME_VERSION_ID" \
             '{changelog: $changelog, changelogType: "markdown", displayName: $name, gameVersions: [$gv], releaseType: $type}')
-          curl --fail-with-body -sS \
+          if ! http_code=$(curl --fail-with-body -sS \
             -H "X-Api-Token: $CF_API_KEY" \
-            -F "metadata=$metadata" \
+            --form-string "metadata=$metadata" \
             -F "file=@${ZIP_NAME}" \
-            "https://wow.curseforge.com/api/projects/${CF_PROJECT_ID}/upload-file"
+            --output curseforge-response.json --write-out '%{http_code}' \
+            "https://wow.curseforge.com/api/projects/${CF_PROJECT_ID}/upload-file"); then
+            echo "::error::CurseForge request failed (HTTP $http_code)."
+            exit 1
+          fi
+          if [[ "$http_code" != 2?? ]] || ! file_id=$(jq -er '.id | numbers | select(. > 0 and . == floor)' curseforge-response.json); then
+            echo "::error::CurseForge response did not confirm a file upload (HTTP $http_code)."
+            exit 1
+          fi
+          report "CurseForge upload succeeded (file ID $file_id)."

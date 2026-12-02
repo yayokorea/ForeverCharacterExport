@@ -24,7 +24,20 @@
 ## Author: Yayo
 ## Version: 0.5.0
 ## Category: Utility
+## Category-enGB: Utility
+## Category-koKR: 유틸리티
+## Category-zhCN: 实用工具
+## Category-zhTW: 實用工具
+## Category-deDE: Werkzeuge
+## Category-frFR: Utilitaires
+## Category-esES: Utilidades
+## Category-esMX: Utilidades
+## Category-ptBR: Utilitários
+## Category-ruRU: Утилиты
+## Category-itIT: Utilità
+## Group:
 ## IconTexture: Interface\AddOns\ForeverCharacterExport\icon
+## X-Curse-Project-ID: 1787685
 ## SavedVariablesPerCharacter: ForeverCharacterExportDB
 
 Core.lua
