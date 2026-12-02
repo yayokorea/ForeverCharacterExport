@@ -34,18 +34,20 @@ local function hasMatchingProgress(text, fulfilled, required)
     return matched
 end
 
--- Ascending list of positive integer IDs, plus how many entries were not such IDs.
-local function sortedIDs(list)
-    local ids, invalid = {}, 0
+-- Unique positive integer IDs, plus the number of malformed entries in the raw list.
+local function uniqueIDs(list)
+    local ids, seen, invalid = {}, {}, 0
     if type(list) == "table" then
         for _, value in pairs(list) do
             if type(value) == "number" and value > 0 and value % 1 == 0 then
-                ids[#ids + 1] = value
+                if not seen[value] then
+                    seen[value] = true
+                    ids[#ids + 1] = value
+                end
             else
                 invalid = invalid + 1
             end
         end
-        table.sort(ids)
     end
     return ids, invalid
 end
@@ -129,7 +131,7 @@ local function readLog(self, section)
 end
 
 local function lookupTitles(self, section, ids)
-    local titles, known, unknown, blocked = {}, 0, 0, 0
+    local titles, failures, known, unknown, blocked = {}, {}, 0, 0, 0
     local unsupported
     for _, id in ipairs(ids) do
         local result = self:Probe(TITLE_API, id)
@@ -141,16 +143,17 @@ local function lookupTitles(self, section, ids)
             titles[id] = title
             known = known + 1
         elseif result.status == "restricted" or result.status == "error" then
+            failures[id] = result
             blocked = blocked + 1
         else
             unknown = unknown + 1
         end
     end
     section.completedTitles = titles
+    section.titleFailures = failures
     local state
     if unsupported then
         state = self:State("unsupported", unsupported.reason)
-        section.completedTitles = {}
     elseif known == #ids then
         state = self:State("ok", "titles returned for all " .. known .. " ids")
     else
@@ -179,15 +182,20 @@ local function readCompleted(self, section)
     if next(list) == nil then
         completed.status = "empty"
         completed.reason = "API returned an empty list (history completeness still unverified)"
+        section.completedCount = 0
         return
     end
-    local ids, invalid = sortedIDs(list)
+    local ids, invalid = uniqueIDs(list)
+    section.completedCount = #ids
     section.completedInvalid = invalid
-    lookupTitles(self, section, ids)
+    if #ids > 0 and section.mode == "full" then
+        table.sort(ids)
+        lookupTitles(self, section, ids)
+    end
 end
 
 Addon:RegisterCollector("quests", function(self)
-    local section = {}
+    local section = { mode = self:IsDetailFull("quests") and "full" or "summary" }
     readLog(self, section)
     readCompleted(self, section)
     return section
@@ -281,11 +289,7 @@ end, function(self, section, out)
                 if tag then
                     out:Add("    objectives: " .. tag)
                 else
-                    for index, objective in ipairs(row.objectives.values[1]) do
-                        if index > 20 then
-                            out:Add("    ... more objectives not printed")
-                            break
-                        end
+                    for _, objective in ipairs(row.objectives.values[1]) do
                         if type(objective) ~= "table" then
                             out:Add("    - <error: unexpected objective shape>")
                         else
@@ -308,36 +312,34 @@ end, function(self, section, out)
 
     out:Add("### Completed quests")
     local tag = self:Describe(section.completedIDs)
+    local ids
     if tag then
         out:Add("completed quests: " .. tag)
     else
-        local ids, invalid = sortedIDs(section.completedIDs.values[1])
+        local count, invalid = section.completedCount, section.completedInvalid
+        if section.mode ~= "summary" or count == nil then
+            ids, invalid = uniqueIDs(section.completedIDs.values[1])
+            count = #ids
+        end
         local note = invalid > 0 and (" (+" .. invalid .. " non-id entries ignored)") or ""
-        out:Add("completed quests: " .. #ids .. " ids" .. note)
-        out:Add("completed coverage: " .. stateText(section.completedCoverage))
-        out:Add("completed ids (ascending):")
-        for first = 1, #ids, 25 do
-            out:Add("  " .. table.concat(ids, ",", first, math.min(first + 24, #ids)))
-        end
-        local titles, shown = section.completedTitles or {}, {}
-        for _, id in ipairs(ids) do
-            if titles[id] then shown[#shown + 1] = id end
-        end
-        out:Add("title lookup (" .. TITLE_API .. "): " .. stateText(section.titleLookup))
-        out:Add("completed (with titles known) " .. #shown .. " of " .. #ids .. ":")
-        for _, id in ipairs(shown) do
-            out:Add("  " .. id .. " " .. self:Clean(titles[id]))
-        end
-        if #shown < #ids then
-            local missing = {}
-            for _, id in ipairs(ids) do
-                if not titles[id] then missing[#missing + 1] = id end
-            end
-            out:Add("ids without a title (" .. #missing .. "): "
-                .. table.concat(missing, ",", 1, math.min(#missing, 50)))
-        end
+        out:Add("completed quests: " .. count .. " ids" .. note)
     end
-    if tag then
-        out:Add("completed coverage: " .. stateText(section.completedCoverage))
+    out:Add("completed coverage: " .. stateText(section.completedCoverage))
+    if section.mode ~= "summary" and ids then
+        table.sort(ids)
+        if section.titleLookup then
+            out:Add("title lookup (" .. TITLE_API .. "): " .. stateText(section.titleLookup))
+        end
+        if #ids > 0 then out:Add("completed ids (ascending):") end
+        local titles, failures = section.completedTitles or {}, section.titleFailures or {}
+        for _, id in ipairs(ids) do
+            local title = "<not_collected: title unavailable>"
+            if titles[id] then
+                title = self:Clean(titles[id])
+            elseif failures[id] then
+                title = self:Describe(failures[id])
+            end
+            out:Add("  " .. id .. " " .. title)
+        end
     end
 end)

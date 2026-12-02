@@ -44,9 +44,13 @@ local function logApi(rows, overrides)
     return api
 end
 
-local function collect(api, fn)
+local function collect(api, fn, summary)
     WithGlobals({ C_QuestLog = api }, function()
-        local section = Addon.collectors.quests(Addon)
+        local detail = Addon.IsDetailFull
+        Addon.IsDetailFull = function(_, name) return name == "quests" and not summary end
+        local ok, section = pcall(Addon.collectors.quests, Addon)
+        Addon.IsDetailFull = detail
+        assert(ok, section)
         local out = Addon:NewWriter()
         Addon.formatters.quests(Addon, section, out)
         fn(section, out:Output())
@@ -142,19 +146,59 @@ Tests["collector.quests.empty_log"] = function()
 end
 
 Tests["collector.quests.completed_ids_sorted_titles_only_when_returned"] = function()
-    collect(logApi({}), function(section, text)
+    local lookups = {}
+    local api = logApi({}, {
+        GetAllCompletedQuestIDs = function() return { 99582, 456, 456, 457, 3117, "invalid", -1 } end,
+        GetTitleForQuestID = function(id)
+            lookups[#lookups + 1] = id
+            if id == 456 then return "|cff00ff00Old Quest|r" end
+            if id == 457 then return FCE_SECRET end
+            if id == 3117 then error("title failed") end
+        end,
+    })
+    collect(api, function(section, text)
         assert(section.completedCoverage.status == "unverified")
-        assert(text:find("completed quests: 4 ids", 1, true))
-        assert(text:find("  456,457,3117,99582", 1, true), text)
-        assert(text:find("completed (with titles known) 1 of 4:", 1, true))
-        assert(text:find("  456 Old Quest", 1, true))
-        assert(not text:find("457 ", 1, true) and not text:find("3117 ", 1, true))
+        assert(section.mode == "full" and section.completedCount == 4)
+        assert(text:find("completed quests: 4 ids (+2 non-id entries ignored)", 1, true))
+        local titled = assert(text:find("  456 Old Quest\n", 1, true))
+        local restricted = assert(text:find("  457 <restricted:", 1, true))
+        local failed = assert(text:find("  3117 <error:", 1, true))
+        local untitled = assert(text:find("  99582 <not_collected: title unavailable>", 1, true))
+        assert(titled < restricted and restricted < failed and failed < untitled)
+        assert(not text:find("  456 ", titled + 1, true))
         assert(section.titleLookup.status == "partial" and section.titleLookup.info
             and section.titleLookup.reason:find("1 of 4", 1, true))
-        assert(text:find("ids without a title (3): 457,3117,99582", 1, true), text)
-        local _, problems = Addon:Tally(section)
-        for _, p in ipairs(problems) do assert(p.api ~= "C_QuestLog.GetTitleForQuestID", "informational state counted") end
+        assert(table.concat(lookups, ",") == "456,457,3117,99582")
+        local counts = Addon:Tally(section)
+        assert(counts.restricted == 1 and counts.error == 1)
     end)
+end
+
+Tests["collector.quests.summary_keeps_raw_history_and_active_objectives"] = function()
+    local calls = 0
+    local api = logApi(sampleRows(), { GetTitleForQuestID = function() calls = calls + 1 end })
+    local objectives = api.GetQuestObjectives
+    api.GetQuestObjectives = function(id)
+        local list = objectives(id)
+        if id == 2001 then
+            for index = 2, 21 do list[index] = { text = "Target " .. index } end
+        end
+        return list
+    end
+    collect(api, function(section, text)
+        assert(calls == 0 and section.titleLookup == nil and section.completedTitles == nil)
+        assert(section.mode == "summary" and section.completedCount == 4)
+        assert(text:find("completed quests: 4 ids", 1, true))
+        assert(text:find("completed coverage: unverified", 1, true))
+        assert(text:find("Kill 3 boars: 1/3", 1, true))
+        assert(text:find("Target 21", 1, true))
+        assert(not text:find("99582", 1, true))
+        local report = { sections = { quests = section } }
+        local raw = Addon:Export(report)
+        assert(raw:find('["mode"] = "summary"', 1, true) and raw:find("99582", 1, true))
+        assert(not raw:find("GetTitleForQuestID", 1, true))
+        assert(not Addon:Report(report, true):find("99582", 1, true))
+    end, true)
 end
 
 Tests["collector.quests.unsupported_apis"] = function()
@@ -166,8 +210,8 @@ Tests["collector.quests.unsupported_apis"] = function()
     end)
     collect(logApi({}, { GetTitleForQuestID = false }), function(section, text)
         assert(section.titleLookup.status == "unsupported")
-        assert(text:find("completed (with titles known) 0 of 4:", 1, true))
-        assert(text:find("456,457,3117,99582", 1, true))
+        assert(text:find("GetTitleForQuestID): unsupported", 1, true))
+        assert(text:find("  99582 <not_collected: title unavailable>", 1, true))
     end)
 end
 
