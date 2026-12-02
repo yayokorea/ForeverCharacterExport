@@ -504,10 +504,21 @@ end
 Addon:On("PLAYER_LOGIN", function(self) self:CreateLauncher() end)
 
 -- ---------------------------------------------------------------------------------------------------------------
--- Slash command (kept as a helper; the window is the main way): /fce toggles the window.
+-- Slash command. Keep export immediate for macros.
 
-local HELP = "/fce - 창 열기/닫기\n/fce export - 바로 내보내기 (창에 결과 표시)\n/fce diag - 원본(Raw) 진단\n"
-    .. "/fce last - 이번 접속의 직전 스냅샷 (최신 아님)\n/fce button - 미니맵 버튼 표시/숨김\n/fce hide - 창 닫기"
+local HELP = [[
+/fce - 창 열기/닫기
+/fce export - 바로 내보내기 (Ctrl+C로 복사)
+/fce help - 명령어 도움말
+
+추가 명령어
+/fce played - 플레이 시간 요청 (채팅에 표시, 다음 내보내기에 반영)
+/fce diag - 원본(Raw) 진단
+/fce last - 이번 접속에서 마지막으로 수집한 스냅샷
+/fce button - 미니맵 버튼 표시/숨김
+/fce hide - 창 닫기
+
+별칭: /charexport, /fce all (export), /fce window, /fce toggle]]
 
 function Addon:HandleSlash(message)
     local command = string.lower(string.match(message or "", "^%s*(%S*)") or "")
@@ -531,8 +542,14 @@ function Addon:HandleSlash(message)
         self:Run(command)
     elseif command == "export" or command == "all" then
         self:Run("report")
-    else
+    elseif command == "help" then
         self:ShowText(HELP, "help")
+    elseif command == "played" then
+        if not self:RequestPlayedTime() then
+            self:ShowText("플레이 시간을 요청할 수 없습니다. /played를 사용해 보세요.", "help")
+        end
+    else
+        self:ShowText("알 수 없는 명령어입니다. /fce help로 명령어를 확인하세요.", "help")
     end
 end
 

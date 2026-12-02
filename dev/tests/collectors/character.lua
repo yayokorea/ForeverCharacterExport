@@ -269,6 +269,7 @@ Tests["collector.character.played_live_and_stale"] = function()
         local text = render(apis)
         has(text, "played time: <not_collected: no snapshot stored yet>")
         has(text, "played: <not_collected: no TIME_PLAYED_MSG received this session")
+        has(text, "played refresh: use /fce played or /played, then export again")
         -- A stored snapshot from an earlier session is printed as stale, never as live.
         Addon:Persist("played", { total = 90061, level = 3600 })
         text = render(apis)
@@ -313,20 +314,33 @@ Tests["collector.character.played_persist_without_saved_variables"] = function()
     end)
 end
 
--- The once flag is module state and cannot be reset, so first login and second login are checked in one test.
-Tests["collector.character.login_requests_time_played_once"] = function()
+Tests["collector.character.login_and_collection_do_not_request_played_time"] = function()
     isolated(function()
-        local errorsBefore = #Addon.handlerErrors
         local calls = 0
         WithGlobals({ RequestTimePlayed = function() calls = calls + 1 end }, function()
             Addon.Dispatch(nil, "PLAYER_LOGIN")
-            assert(calls == 1, "RequestTimePlayed must be called at the first login, calls=" .. calls)
-            Addon.Dispatch(nil, "PLAYER_LOGIN")
-            assert(calls == 1, "RequestTimePlayed must be called only once, calls=" .. calls)
+            render(fullApis())
+            assert(calls == 0, "played time should only be requested on demand")
         end)
-        assert(Addon.playedRequest == "requested at login", tostring(Addon.playedRequest))
-        has(render(fullApis()), "played request: requested at login")
-        for index = #Addon.handlerErrors, errorsBefore + 1, -1 do Addon.handlerErrors[index] = nil end
+        assert(Addon.playedRequest == nil)
+    end)
+end
+
+Tests["collector.character.played_request_failure_preserves_saved_snapshot"] = function()
+    isolated(function()
+        assert(Addon:Persist("played", { total = 3600, level = 300 }))
+        WithGlobals({ RequestTimePlayed = false }, function()
+            assert(not Addon:RequestPlayedTime())
+            has(render(fullApis()), "played request: unavailable: RequestTimePlayed missing")
+        end)
+        WithGlobals({ RequestTimePlayed = function() error("request rejected") end }, function()
+            assert(not Addon:RequestPlayedTime())
+            local text = render(fullApis())
+            has(text, "played request: failed:")
+            has(text, "request rejected")
+            has(text, "played time: [stale snapshot captured")
+            has(text, "played total: 0d 1h 0m 0s (3600 seconds)")
+        end)
     end)
 end
 
