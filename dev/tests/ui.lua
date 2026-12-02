@@ -34,6 +34,8 @@ local function stub(kind, name, parent, template)
     function methods.SetHeight(self, h) self.height = h end
     function methods.GetWidth(self) return self.width end
     function methods.GetHeight(self) return self.height end
+    function methods.GetFrameLevel(self) return self.frameLevel or 1 end
+    function methods.SetFrameLevel(self, level) self.frameLevel = level end
     function methods.SetPoint(self, point, ...)
         for index, anchor in ipairs(self.points) do
             if anchor[1] == point then
@@ -95,7 +97,7 @@ local function withUI(options, fn)
     created = {}
     Addon.window, Addon.ui, Addon.launcher, Addon.lastReport, Addon.lastMode = nil, nil, nil, nil, nil
     local db = options.db or { snapshots = {}, minimap = {}, window = {}, ui = {} }
-    Addon:InitializeSettings(db, {}, options.db ~= nil)
+    Addon:InitializeSettings(db, options.account or {}, options.db ~= nil)
     Addon.detail = nil
     Addon.SectionSummary = options.sectionSummary or saved.sectionSummary
     Addon.NeedsAction = options.needsAction or saved.needsAction
@@ -284,7 +286,8 @@ Tests["ui.settings_report_tools_return_to_selected_results"] = function()
         local report = Addon.lastReport
         click(findButton("Settings"))
         click(findButton("Last Report"))
-        assert(frame.edit.text:find("STALE", 1, true) and Addon.lastReport == report)
+        assert(frame.edit.text:find("diagnostic", 1, true) and frame.edit.text:find('"stale"', 1, true))
+        assert(Addon.lastReport == report and Addon.lastMode == "diag" and Addon.ui.kind == "last_diag")
         assert(Addon.ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
     end)
 end
@@ -548,6 +551,151 @@ Tests["ui.slash_commands"] = function()
         assert(not Addon.window.edit.text:find("\n", 1, true), "unknown commands should get a short hint")
         slash("button")
         assert(Addon.db.minimap.hide == true)
+    end)
+end
+
+Tests["ui.language_picker_and_slash_persist_across_character_loads"] = function()
+    local account = { locale = "koKR" }
+    withUI({ account = account }, function()
+        local messages = {}
+        WithGlobals({
+            GetLocale = function() return "deDE" end,
+            ForeverCharacterExportAccountDB = account,
+            ForeverCharacterExportDB = { settingsMigrated = true },
+            print = function(message) messages[#messages + 1] = message end,
+        }, function()
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            local slash = SlashCmdList.FOREVERCHARACTEREXPORT
+            assert(Addon.window == nil and Addon:GetActiveLocale() == "koKR")
+            slash("locale")
+            local frame, ui = Addon.window, Addon.ui
+            assert(ui.settings:IsShown() and ui.languagePicker:IsShown())
+            assert(ui.language.text == Addon:L("locale.label", "한국어"))
+
+            for _, choice in ipairs(Addon.localeChoices) do
+                local code, name = choice[1], choice[2]
+                click(ui.languageButtons[code])
+                assert(account.locale == code and Addon:GetActiveLocale() == code)
+                assert(ui.language.text == Addon:L("locale.label", name) and not ui.languagePicker:IsShown())
+                assert(Addon.window == frame and ui.settings:IsShown())
+                click(ui.language)
+            end
+            slash("  LoCaLe   ENgb  ")
+            assert(account.locale == "enGB" and ui.settingsTab.text == "Settings")
+            slash("locale xxXX")
+            slash("locale koKR extra")
+            assert(#messages == 2 and messages[1] == Addon:L("slash.locale_invalid") and account.locale == "enGB")
+            slash("locale auto")
+            assert(account.locale == nil and Addon:GetActiveLocale() == "deDE")
+            click(ui.languageButtons.koKR)
+            assert(Addon:GetActiveLocale() == "koKR")
+            WithGlobals({ ForeverCharacterExportDB = { settingsMigrated = true } }, function()
+                Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+                assert(Addon:GetActiveLocale() == "koKR")
+                click(ui.languageButtons.auto)
+                assert(account.locale == nil and Addon:GetActiveLocale() == "deDE")
+            end)
+            account.locale = "obsolete"
+            assert(Addon:GetActiveLocale() == "deDE")
+            WithGlobals({ GetLocale = function() return "xxXX" end }, function()
+                assert(Addon:GetActiveLocale() == "enUS")
+            end)
+        end)
+    end)
+end
+
+Tests["ui.locale_refreshes_owned_hover_tooltips_without_resetting_window_state"] = function()
+    withUI(nil, function()
+        Addon:CreateLauncher()
+        local frame = Addon:ShowWindow("settings")
+        local ui = Addon.ui
+        local statusArea = ui.rows.pet.status.parent
+        click(ui.scopeButtons.character)
+        ui.settingsScroll:SetVerticalScroll(180)
+        statusArea.scripts.OnEnter(statusArea)
+        assert(GameTooltip.lines[1] == "Pet" and GameTooltip.lines[2] == "Not yet collected")
+        assert(Addon:SetLocaleOverride("koKR"))
+        assert(Addon.window == frame and ui.settings:IsShown() and ui.settingsScope == "character")
+        assert(ui.settingsScroll:GetVerticalScroll() == 180)
+        assert(GameTooltip:IsOwned(statusArea) and #GameTooltip.lines == 2)
+        assert(GameTooltip.lines[1] == Addon:L("section.pet") and GameTooltip.lines[2] == Addon:L("status.pending"))
+
+        ui.language.scripts.OnEnter(ui.language)
+        assert(GameTooltip.lines[1] == Addon:L("tooltip.locale"))
+        assert(Addon:SetLocaleOverride("enUS"))
+        assert(GameTooltip:IsOwned(ui.language) and GameTooltip.lines[1]:find("restart the game", 1, true))
+
+        local launcher = Addon.launcher
+        launcher.scripts.OnEnter(launcher)
+        assert(Addon:SetLocaleOverride("koKR"))
+        assert(GameTooltip:IsOwned(launcher) and #GameTooltip.lines == 4)
+        assert(GameTooltip.lines[2] == Addon:L("minimap.left_window"))
+        launcher.scripts.OnLeave(launcher)
+        assert(Addon:SetLocaleOverride("enUS") and not GameTooltip:IsShown())
+
+        local other = frame.edit
+        launcher.scripts.OnEnter(launcher)
+        GameTooltip:SetOwner(other, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Another tooltip")
+        GameTooltip:Show()
+        assert(Addon:SetLocaleOverride("koKR"))
+        assert(GameTooltip:IsOwned(other) and GameTooltip.lines[1] == "Another tooltip")
+    end)
+end
+
+Tests["ui.last_preserves_source_mode_and_collection_settings"] = function()
+    withUI(nil, function()
+        local slash = SlashCmdList.FOREVERCHARACTEREXPORT
+        slash("export")
+        local frame, ui, report = Addon.window, Addon.ui, Addon.lastReport
+        local lines, characters = ui.resultLines, ui.resultCharacters
+        assert(lines > 0 and characters > lines and ui.resultSize:IsShown())
+        assert(Addon:SetSectionEnabled("pet", false))
+        slash("last")
+        assert(Addon.lastReport == report and Addon.lastMode == "report")
+        assert(ui.kind == "last" and ui.title.text == Addon:L("title.last"))
+        assert(frame.edit.text:find("STALE", 1, true) and report.options.sections.pet.enabled)
+
+        slash("diag")
+        report = Addon.lastReport
+        assert(not report.options.sections.pet.enabled)
+        assert(Addon:SetSectionEnabled("pet", true))
+        slash("last")
+        assert(Addon.lastReport == report and Addon.lastMode == "diag" and ui.kind == "last_diag")
+        assert(ui.title.text == Addon:L("title.last_diag"))
+        assert(frame.edit.text:find("diagnostic", 1, true) and frame.edit.text:find('"stale"', 1, true))
+        assert(not report.options.sections.pet.enabled)
+
+        local text = frame.edit.text
+        ui.scroll:SetVerticalScroll(31)
+        assert(Addon:SetLocaleOverride("koKR"))
+        assert(ui.title.text == Addon:L("title.last_diag") and frame.edit.text == text)
+        assert(frame.edit.highlighted and frame.edit.focused and ui.scroll:GetVerticalScroll() == 31)
+        assert(ui.resultSize.text == Addon:L("ui.result_size", ui.resultLines, ui.resultCharacters))
+    end)
+end
+
+Tests["ui.result_size_counts_code_points_and_reserves_a_row_at_narrow_width"] = function()
+    withUI({ screenWidth = 610 }, function()
+        local frame = Addon:ShowWindow()
+        local ui = Addon.ui
+        assert(frame:GetWidth() == 610 and not ui.resultSize:IsShown())
+        Addon:ShowText("first\nsecond", "report")
+        assert(ui.resultSize.text == "Lines: 2   Characters: 12")
+        assert(ui.resultSize.points[1][1] == "TOPLEFT" and ui.resultSize.points[2][1] == "TOPRIGHT")
+        assert(ui.scroll.points[1][3] < ui.resultSize.points[1][3])
+        assert(Addon:SetLocaleOverride("koKR"))
+        assert(ui.resultSize.text == "2줄   12자")
+        Addon:ShowText("A한😀\né\n끝", "last")
+        assert(ui.resultSize.text == "3줄   8자")
+        Addon:ShowText("한😀\n", "diag")
+        assert(ui.resultSize.text == "1줄   3자")
+        Addon:ShowText("A\n\n", "last_diag")
+        assert(ui.resultSize.text == "2줄   3자")
+        Addon:ShowText("", "report")
+        assert(ui.resultSize.text == "0줄   0자")
+        Addon:HandleSlash("last")
+        assert(not ui.resultSize:IsShown())
     end)
 end
 

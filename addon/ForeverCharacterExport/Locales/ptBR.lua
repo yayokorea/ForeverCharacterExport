@@ -1,6 +1,14 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("ptBR", {
+    ["title.last_diag"] = "Diagnóstico bruto (captura anterior)",
+    ["locale.label"] = "Idioma da interface: %s",
+    ["locale.auto"] = "Idioma do jogo",
+    ["tooltip.locale"] = "O idioma da interface do addon muda imediatamente."
+        .. " Para alterar o idioma do WoW, mude o idioma do texto no Battle.net e reinicie o jogo."
+        .. " Os relatórios usam texto em inglês e preservam os nomes fornecidos pelo jogo.",
+    ["slash.locale_invalid"] = "Código de idioma desconhecido. Use /fce locale para ver os idiomas disponíveis.",
+    ["ui.result_size"] = "Linhas: %d   Caracteres: %d",
     ["tooltip.preset_compact"] = "Ativa as seções essenciais e um resumo das bolsas."
         .. " Você pode ativar outras seções.",
     ["settings_scope.account"] = "Padrões da conta",
@@ -162,6 +170,9 @@ Addon:RegisterLocale("ptBR", {
         .. "/fce last - Exibe o último registro desta sessão\n"
         .. "/fce button - Mostra ou oculta o botão do minimapa\n"
         .. "/fce hide - Fecha a janela\n"
+        .. "/fce locale - Abre o seletor de idioma da interface\n"
+        .. "/fce locale auto - Usa o idioma do jogo\n"
+        .. "/fce locale <code> - Define o idioma da interface (por exemplo, ptBR)\n"
         .. "\n"
         .. "Atalhos: /charexport, /fce all (exportar), /fce window, /fce toggle",
     ["slash.played_unavailable"] = "Não foi possível consultar o tempo de jogo. Tente /played.",

@@ -1,6 +1,13 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhTW", {
+    ["title.last_diag"] = "原始診斷（先前的快照）",
+    ["locale.label"] = "介面語言：%s",
+    ["locale.auto"] = "跟隨客戶端",
+    ["tooltip.locale"] = "插件介面語言會立即切換。若要變更 WoW 本身的語言，請在 Battle.net 變更文字語言後重新啟動遊戲。"
+        .. " 報告使用英文，遊戲提供的名稱會維持原樣。",
+    ["slash.locale_invalid"] = "未知的語言代碼。輸入 /fce locale 查看可用語言。",
+    ["ui.result_size"] = "%d 行   %d 字元",
     ["tooltip.preset_compact"] = "在所選範圍內啟用核心角色區段和背包摘要。也可以啟用其他區段。",
     ["settings_scope.account"] = "帳號預設設定",
     ["settings_scope.character"] = "目前角色",
@@ -161,6 +168,9 @@ Addon:RegisterLocale("zhTW", {
 /fce last - 顯示本次登入期間的上一次快照
 /fce button - 顯示或隱藏小地圖按鈕
 /fce hide - 關閉視窗
+/fce locale - 開啟介面語言選擇器
+/fce locale auto - 跟隨客戶端語言
+/fce locale <code> - 設定介面語言（例如 zhTW）
 
 別名：/charexport, /fce all（匯出）, /fce window, /fce toggle]],
     ["slash.played_unavailable"] = "無法查詢遊玩時間，請試著輸入 /played。",

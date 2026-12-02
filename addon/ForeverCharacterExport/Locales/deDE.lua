@@ -1,6 +1,14 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("deDE", {
+    ["title.last_diag"] = "Rohdiagnose (früherer Stand)",
+    ["locale.label"] = "Oberflächensprache: %s",
+    ["locale.auto"] = "Sprache des Spiels",
+    ["tooltip.locale"] = "Die Addon-Oberfläche wechselt die Sprache sofort."
+        .. " Um die Sprache von WoW zu ändern, wähle die Textsprache in Battle.net und starte das Spiel neu."
+        .. " Berichte verwenden englische Texte und Namen aus dem Spiel.",
+    ["slash.locale_invalid"] = "Unbekannter Sprachcode. /fce locale zeigt die verfügbaren Sprachen.",
+    ["ui.result_size"] = "Zeilen: %d   Zeichen: %d",
     ["tooltip.preset_compact"] = "Aktiviert wichtige Charakterabschnitte und eine Taschenübersicht."
         .. " Weitere Abschnitte sind wählbar.",
     ["settings_scope.account"] = "Kontovorgaben",
@@ -163,6 +171,9 @@ Addon:RegisterLocale("deDE", {
 /fce last - Letzten gespeicherten Stand dieser Sitzung anzeigen
 /fce button - Minikartenschaltfläche ein- oder ausblenden
 /fce hide - Fenster schließen
+/fce locale - Sprachauswahl für die Oberfläche öffnen
+/fce locale auto - Sprache des Spiels verwenden
+/fce locale <code> - Oberflächensprache festlegen (z. B. deDE)
 
 Kurzbefehle: /charexport, /fce all (Export), /fce window, /fce toggle]],
     ["slash.played_unavailable"] = "Die Spielzeit konnte nicht abgefragt werden. Versuche es mit /played.",
