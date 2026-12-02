@@ -1,0 +1,55 @@
+# Architecture and Contracts
+
+## Target and UI Reference Policy
+
+- **Target:** WoW Forever 1.60.1 (`## Interface: 16001`).
+- **Local reference:** `references/upstream-71139/` (`1.60.1.71139`), tracked in `references/sources.json`.
+- **No guessed APIs:** Only call WoW APIs verified against `Blizzard_APIDocumentationGenerated/` or actual Camelot/Shared UI call sites under `references/upstream-71139/Interface/AddOns/`.
+- **Graceful degradation:** Retail-derived API declarations can still be absent at runtime in Forever; every collector reads through guarded probes so missing functions report `unsupported` rather than throwing Lua errors.
+
+## Module Layout
+
+`addon/ForeverCharacterExport/ForeverCharacterExport.toc` loads modules in order:
+
+1. `Core.lua` — Registers collectors (`RegisterCollector`), guarded event dispatch (`On` under `pcall`), `ADDON_LOADED` version/DB initialization, `Addon.order` (21 sections), and `Collect()`.
+2. `Locale.lua` + `Locales/*.lua` — Runtime UI localization (10 non-English locales + English fallback). Reports always use English headings and status labels while preserving game-supplied names as returned by the client.
+3. `Compat.lua` — Guarded API invocation and deep-copy helpers (`Probe`, `ProbeFields`, `ProbeListField`, `Read`, `Val`, `Persist`, `Persisted`).
+4. `Format.lua` — Plain-text report formatting, status tags (`Describe`), and API result tallies (`Tally`).
+5. `Collectors/*.lua` — 21 independent section collectors and formatters (`character`, `equipment`, `bags`, `bank`, `quests`, `talents`, `spells`, `pet`, `actionbars`, `skills`, `reputation`, `currency`, `auras`, `flightpaths`, `addons`, `legacy`, `classstate`, `combatdetails`, `professions`, `spelldetails`, `planning`).
+6. `Settings.lua` — Pure settings logic (account defaults, per-character overrides, presets, migration, section summaries, required user actions). Contains no UI widgets so it is directly unit-testable.
+7. `Export.lua` — Builds readable plain-text reports (`Report`) and raw Lua diagnostic dumps (`Export` / `/fce diag`), plus session-only `lastReport`.
+8. `UI.lua` — Main Results/Settings window, shared custom scrollbar, minimap button, AddOn Compartment callbacks, Blizzard Settings canvas launcher, and `/fce` (`/charexport`) slash commands.
+
+`Bindings.xml` sits at the add-on root and is discovered by the client separately from the TOC file list.
+
+## API Safety and Probe Rules
+
+- **Access guards:** Values are checked with `issecretvalue` / `canaccessvalue` before inspection. Restricted values are never leaked into output or saved variables.
+- **Projected reads:** `Compat.lua` refuses to copy function or userdata members (depth limit `16`, total value budget `100,000`). Use `ProbeFields` for structs containing mixin methods (e.g., color mixins) and `ProbeListField` for list fields whose rows carry mixin/function fields (e.g., `C_TooltipInfo` lines).
+- **Isolated failures:** Errors in one API call or event handler never abort the rest of the report; handler errors are recorded in raw diagnostics (capped at 20).
+
+## Report Status Tags and Scope Flags
+
+Every reported value is either concrete data or an explicit status tag:
+
+- `<empty: ...>` — Confirmed empty by API contract (explicit zero, empty table, or valid empty slot).
+- `<not_collected: ...>` — Unread or unavailable (e.g., closed bank/crafting UI, collapsed header, nil return). Never implies confirmed absence.
+- `<unsupported: ...>` — Function, namespace, or enum missing at runtime.
+- `<restricted: ...>` — Secret or inaccessible value; raw content withheld.
+- `<error: ...>` — Exception, unexpected shape, or copy limit exceeded.
+- `[stale snapshot captured ...]` — Persisted snapshot from an earlier capture rather than a live read.
+
+Scope flags (`disabled`, `summary`, `filtered`, `trimmed`) are tracked independently in `report.scope` so reduced detail or caps are never conflated with read failures.
+
+## SavedVariables and Snapshot Rules
+
+- `ForeverCharacterExportAccountDB` (`schema = 1`): account preset (`compact`, `standard`, `full`), account-level section overrides, and UI locale preference (`nil` follows client locale).
+- `ForeverCharacterExportDB` (`schema = 2`): per-character overrides, migration state, window/minimap/UI preferences, and character snapshots.
+
+Snapshot persistence rules:
+
+1. Persist only UI-gated or event-only data (bank, flight paths, professions, played time). Never persist live-readable data.
+2. Always label restored snapshots as stale with capture timestamp and age.
+3. Never silently substitute a saved snapshot when a live read fails; when a UI (such as the bank) is open, report the live read explicitly.
+4. Sanitize snapshots through the access guard before writing; if sanitization fails, preserve the previous snapshot.
+5. `/fce last` (`Addon.lastReport`) lives in session memory only and clears on `/reload` or relog.

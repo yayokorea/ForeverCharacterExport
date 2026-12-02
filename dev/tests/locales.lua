@@ -23,7 +23,7 @@ Tests["locales.registered_with_british_english_fallback"] = function()
             for _, key in ipairs(Addon:GetLocaleKeys()) do
                 assert(Addon:L(key) == translations("enUS")[key], "enGB fallback differs for " .. key)
             end
-            assert(Addon:L("ui.updated", "now", 1, 2) == "now - Sections 1/2")
+            assert(Addon:L("ui.meta_pill", "Full", 1, 2) == "Preset: Full - 1/2")
         end)
     end)
 end
@@ -130,16 +130,16 @@ Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
         for _, code in ipairs({ "koKR", "deDE", "zhCN", "ruRU" }) do
             withLocale(code, function()
                 local locale, english = translations(code), translations("enUS")
-                for _, key in ipairs({ "tab.settings", "section.flightpaths", "status.bank_missing", "action.bank" }) do
+                for _, key in ipairs({ "tab.sections", "section.flightpaths", "status.bank_missing", "action.bank" }) do
                     assert(locale[key] ~= english[key], code .. " fixture needs a translated " .. key)
                 end
                 assert(Addon.window == frame and Addon.lastReport == report)
-                assert(Addon.ui.settingsTab.text == locale["tab.settings"], code .. " settings tab")
+                assert(Addon.ui.sectionsTab.text == locale["tab.sections"], code .. " sections tab")
                 assert(Addon.ui.rows.flightpaths.label == locale["section.flightpaths"], code .. " flight paths label")
-                assert(Addon.ui.rows.bank.status.text == string.format(locale["ui.status_more"],
-                    locale["status.bank_missing"]), code .. " bank status")
-                assert(Addon.ui.rows.bank.reason == string.format(locale["scope.label"], locale["scope.summary"]),
-                    code .. " bank scope")
+                assert(Addon.ui.rows.bank.status.text == locale["status.bank_missing"], code .. " bank status")
+                assert(Addon.ui.rows.bank.reason:find(string.format(locale["scope.label"], locale["scope.summary"]),
+                    1, true), code .. " bank scope")
+                assert(Addon.ui.rows.bank.infoHint:IsShown(), code .. " bank info hint")
                 assert(Addon.ui.rows.flightpaths.status.text == locale["status.flight_missing"],
                     code .. " flight status")
                 local actions = Addon:NeedsAction(report)

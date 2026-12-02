@@ -353,7 +353,7 @@ Tests["settings.locale_lookup_merge_fallback_and_formatting"] = function()
             assert(Addon:L("btn.recipe_count", 50) == "50 recetas")
             assert(Addon:L("btn.recipe_count") == "%d recetas")
             assert(Addon:L("btn.recipe_count", {}) == "%d recetas")
-            assert(Addon:L("tab.result") == "Results")
+            assert(Addon:L("tab.result") == "Result")
             assert(Addon:L("missing.key") == "missing.key")
             assert(Addon:LDefault("btn.recipe_count", 50) == "50")
             assert(Addon:LDefault("btn.export") == "Export")
@@ -406,13 +406,13 @@ Tests["settings.localized_summary_and_actions_keep_reports_in_english"] = functi
             assert(by.bank.text == "Falta el banco" and by.bank.reportText == "Bank not collected")
             assert(by.flightpaths.text == "Mapa guardado (hace 20 minutos)")
             assert(by.flightpaths.reason == "Las horas pueden variar.")
-            assert(by.flightpaths.reportReason == "Capture times may differ by map.")
+            assert(by.flightpaths.reportReason == "Using saved flight path snapshots. Capture times may differ by map.")
             assert(Addon:NeedsAction(report)[1] == "Abre el banco.")
             assert(Addon:NeedsAction(report, true)[1] == "Open the bank and export again.")
             local text = Addon:Report(report, false)
             has(text, "## character\n")
             has(text, "## bank  [Bank not collected]")
-            has(text, "## flightpaths  [Flight path snapshot (20m ago)]")
+            has(text, "## flightpaths  [Saved (20m)]")
             has(text, by.flightpaths.reportReason)
             has(text, "Open the bank and export again.")
             assert(not text:find("Abre el banco.", 1, true))
@@ -469,13 +469,16 @@ Tests["settings.expected_client_limits_and_optional_data_have_no_main_action"] =
         spelldetails = { spells = { { description = blank } } },
     } }
     local by = summary(report)
-    assert(by.character.level == "info" and by.character.text == "Current health and power restricted")
+    assert(by.character.level == "ok" and by.character.text == "OK")
+    has(by.character.reason, "Current health and power restricted")
     has(by.character.reason, "/fce played or /played")
-    assert(by.pet.level == "info" and by.pet.text == by.character.text)
-    assert(by.classstate.level == "info")
+    assert(by.pet.level == "ok" and by.pet.text == "OK")
+    has(by.pet.reason, "Current health and power restricted")
+    assert(by.classstate.level == "ok" and by.classstate.text == "OK")
     has(by.classstate.reason, "primary power shown in the character section")
-    assert(by.planning.level == "info" and by.planning.text == "Trainer list not collected (optional)")
-    assert(by.spelldetails.level == "info" and by.spelldetails.text == "Some spell descriptions unavailable")
+    assert(by.planning.level == "ok" and by.planning.text == "OK")
+    has(by.planning.reason, "Trainer list not collected (optional)")
+    assert(by.spelldetails.level == "ok" and by.spelldetails.text == "OK")
     has(by.spelldetails.reason, "may stay blank")
     assert(#Addon:NeedsAction(report) == 0)
 
@@ -484,7 +487,8 @@ Tests["settings.expected_client_limits_and_optional_data_have_no_main_action"] =
     report.sections.spelldetails.items = { { spellDescription = result("error", blank.api) } }
     by = summary(report)
     assert(by.character.level == "error" and by.spelldetails.level == "error")
-    assert(by.classstate.text == "Current mana restricted", "secondary mana is a separate pool")
+    assert(by.classstate.level == "ok")
+    has(by.classstate.reason, "Current mana restricted")
     has(by.spelldetails.reason, "Some spell descriptions unavailable")
     assert(Addon:Tally(report.sections.spelldetails).not_collected == 1, "raw status stays intact")
 end
@@ -521,14 +525,15 @@ Tests["settings.saved_bank_and_flight_paths_are_report_scoped"] = function()
         report.sections.bank = { open = false, snapshot = { capturedAt = 98800, data = bank } }
         report.sections.flightpaths = { snapshot = { capturedAt = 96400, data = taxi } }
         by = summary(report)
-        assert(by.bank.level == "stale" and by.bank.text == "Bank snapshot (20m ago)")
-        assert(by.flightpaths.level == "stale" and by.flightpaths.text == "Flight path snapshot (1h ago)")
+        assert(by.bank.level == "stale" and by.bank.text == "Saved (20m)")
+        assert(by.bank.reason and by.bank.reason:find("Bank window is closed", 1, true))
+        assert(by.flightpaths.level == "stale" and by.flightpaths.text == "Saved (1h)")
         Addon.db.snapshots = {}
         assert(#Addon:NeedsAction(report) == 0, "the saved data is in the report")
         text = Addon:Report(report, true)
         has(text, "STALE: earlier snapshot of this session")
-        has(text, "## bank  [Bank snapshot (20m ago)]")
-        has(text, "## flightpaths  [Flight path snapshot (1h ago)]")
+        has(text, "## bank  [Saved (20m)]")
+        has(text, "## flightpaths  [Saved (1h)]")
         assert(not text:find("Needs a player action first:", 1, true))
 
         report.sections.bank.open, report.sections.bank.live = true, bank
@@ -578,7 +583,8 @@ Tests["settings.learned_recipe_status_respects_structured_snapshots_and_legacy_r
                 recipes = { { id = 2, name = "Pattern" } } },
         }
         local saved = summary(report).professions
-        assert(saved.level == "stale" and saved.text == "Recipe snapshot (10m ago)")
+        assert(saved.level == "stale" and saved.text == "Saved (10m)")
+        assert(saved.reason and saved.reason:find("Crafting window is closed", 1, true))
         assert(#Addon:NeedsAction(report) == 0, "a closed window does not invalidate captured entries")
 
         section.learnedRecipes.expected[2] = firstAid
@@ -607,10 +613,63 @@ end
 Tests["settings.played_time_distinguishes_uncollected_saved_and_live"] = function()
     local section = { played = result("not_collected", "event TIME_PLAYED_MSG") }
     local report = { sections = { character = section } }
-    assert(summary(report).character.text == "Played time not collected (optional)")
+    assert(summary(report).character.level == "ok" and summary(report).character.text == "OK")
+    has(summary(report).character.reason, "Played time not collected (optional)")
     section.playedStale = { capturedAt = 90000, data = { total = 1000, level = 100 } }
-    assert(summary(report).character.text == "Played time snapshot")
+    assert(summary(report).character.level == "ok" and summary(report).character.text == "OK")
+    has(summary(report).character.reason, "Played time snapshot")
     section.played = result("ok", "event TIME_PLAYED_MSG", 1100)
-    assert(summary(report).character.level == "ok")
+    assert(summary(report).character.level == "ok" and summary(report).character.reason == nil)
     assert(#Addon:NeedsAction(report) == 0)
+end
+
+Tests["settings.reset_all_and_count_overrides_work_per_scope"] = function()
+    withDb(freshDb(), function()
+        assert(Addon:CountSectionOverrides("account") == 0 and Addon:CountSectionOverrides("character") == 0)
+        assert(Addon:SetSectionOption("bags", "detail", "full", "account"))
+        assert(Addon:SetSectionOption("quests", "detail", "full", "account"))
+        assert(Addon:CountSectionOverrides("account") == 2 and Addon:CountSectionOverrides("character") == 0)
+
+        assert(Addon:SetCharacterPreset("full"))
+        assert(Addon:CountSectionOverrides("character") == #Addon.order and Addon:GetCharacterPreset() == "full")
+        assert(Addon:ResetAllSectionOptions("character"))
+        assert(Addon:CountSectionOverrides("character") == 0 and Addon:GetCharacterPreset() == nil)
+        assert(Addon:CountSectionOverrides("account") == 2, "account overrides preserved")
+
+        assert(Addon:ResetAllSectionOptions("account"))
+        assert(Addon:CountSectionOverrides("account") == 0 and not Addon:IsDetailFull("bags"))
+    end)
+end
+
+Tests["settings.suppresses_benign_equipment_and_spell_nils_and_flags_closed_legacy"] = function()
+    local noSpell = { status = "not_collected", api = "C_Item.GetItemSpell",
+        reason = "item spell unavailable", values = { n = 0 } }
+    local ammoStats = { status = "not_collected", reason = "item link unavailable" }
+    local noCost = { status = "not_collected", api = "C_Spell.GetSpellPowerCost",
+        reason = "API returned no value; readiness/availability unresolved", values = { n = 0 } }
+    local blankDesc = { status = "not_collected", api = "C_Spell.GetSpellDescription",
+        reason = "description not loaded (API returned an empty string)", values = { n = 1, "" } }
+    local legacyVis = { status = "not_collected", reason = "Blizzard challenge search has no results" }
+    local report = { sections = {
+        equipment = {
+            slots = { { occupied = true, spell = noSpell, tooltip = result("ok", "C_TooltipInfo.GetInventoryItem", {}) } },
+            ammo = { occupied = true, isAmmo = true, stats = ammoStats, spell = noSpell },
+        },
+        spelldetails = {
+            spells = { { info = result("ok", "C_Spell.GetSpellInfo", {}), cost = noCost, description = blankDesc } },
+        },
+        legacy = {
+            challenges = { visibility = { state = legacyVis } },
+        },
+    } }
+    local by = summary(report)
+    assert(by.equipment.level == "ok" and by.equipment.text == "OK")
+    assert(by.spelldetails.level == "ok" and by.spelldetails.text == "OK")
+    has(by.spelldetails.reason, "may stay blank")
+    assert(by.legacy.level == "action" and by.legacy.text == "Open Window")
+    has(by.legacy.reason, "Open Legacy Challenges")
+    local actions = Addon:NeedsAction(report)
+    assert(#actions == 1 and actions[1]:find("Open Legacy Challenges", 1, true), actions[1])
+    assert(Addon:Tally(report.sections.equipment).not_collected == 2, "raw equipment counts stay intact")
+    assert(Addon:Tally(report.sections.spelldetails).not_collected == 2, "raw spelldetails counts stay intact")
 end

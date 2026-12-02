@@ -1,28 +1,30 @@
-# Release metadata
+# Release Metadata
 
-The supported target is WoW Forever 1.60.1, build 70790, with `## Interface: 16001`. The workflow uses CurseForge game version ID `17053` and checks its project ID against `## X-Curse-Project-ID: 1787685` in the addon TOC.
+The supported target is WoW Forever 1.60.1 (`## Interface: 16001`). The release workflow uses CurseForge game version ID `17053` and validates its project ID against `## X-Curse-Project-ID: 1787685` in `addon/ForeverCharacterExport/ForeverCharacterExport.toc`.
 
-## AddOn List and icon
+## AddOn List and Icon
 
-- `## Category: Utility` provides the English default. `Category-<locale>` provides the category string for each supported client locale, including English for `enGB`.
-- The main addon declares an empty `## Group:`. If a separately installed addon module is added, its TOC should declare `## Group: ForeverCharacterExport`. Use the exact parent addon folder name and casing as the group value. The 70790 AddOn List uses that name for its parent comparison. [70790 AddOn List source](https://github.com/Gethe/wow-ui-source/blob/eac30af597e5aaa43a60f6675ef5fdcea100375f/Interface/AddOns/Blizzard_AddOnList/AddonList.lua#L450-L510)
-- The AddOn List, minimap button, and compartment use the texture path `Interface\AddOns\ForeverCharacterExport\icon`. The ZIP contains a 128 × 128, 32-bit uncompressed `icon.tga`. The refreshed icon uses the transparent CurseForge artwork with a lightly sharpened center and an eight-pixel transparent margin (two pixels at 32 × 32).
+- `## Category: Utility` defines the English default; `Category-<locale>` provides localized category labels for each supported locale (including `enGB`).
+- The main add-on declares an empty `## Group:`. If a separately installed module is added later, its TOC should declare `## Group: ForeverCharacterExport` using the exact parent folder name and casing.
+- The AddOn List, minimap button, and AddOn Compartment share `Interface\AddOns\ForeverCharacterExport\icon`. The packaged ZIP ships a 128 × 128, 32-bit uncompressed `icon.tga` derived from `assets/curseforge/logo_transparent.png` with an 8 px transparent margin.
+- Metadata and compartment behavior are cross-checked against the local Blizzard UI reference in `references/upstream-71139/` (see `references/sources.json`).
 
-The primary reference is the Blizzard UI mirror pinned to `eac30af597e5aaa43a60f6675ef5fdcea100375f` in `references/sources.json`. The 70790 AddOn List Lua is in `references/upstream/`. The pinned AddOn List and Minimap TOCs were checked in the mirror because the local reference tree and research cache omit them. The Camelot compartment wrapper in `dev/.tools/forever-research/` comes from that same pin. Build 71139's local TOCs were used for comparison only. [70790 version](https://github.com/Gethe/wow-ui-source/blob/eac30af597e5aaa43a60f6675ef5fdcea100375f/version.txt) · [AddOn List TOC](https://github.com/Gethe/wow-ui-source/blob/eac30af597e5aaa43a60f6675ef5fdcea100375f/Interface/AddOns/Blizzard_AddOnList/Blizzard_AddOnList.toc) · [Minimap TOC](https://github.com/Gethe/wow-ui-source/blob/eac30af597e5aaa43a60f6675ef5fdcea100375f/Interface/AddOns/Blizzard_Minimap/Blizzard_Minimap.toc) · [Camelot compartment wrapper](https://github.com/Gethe/wow-ui-source/blob/eac30af597e5aaa43a60f6675ef5fdcea100375f/Interface/AddOns/Blizzard_Minimap/Camelot/AddonCompartment.lua)
+## Changelog and Packaging
 
-The game still needs to confirm locale-specific category selection, how the loader interprets the empty Group value, module grouping, and rendering of the icon on all three surfaces.
+For a release tag such as `v0.6.0`:
 
-## Changelog and packaging
+1. `## Version:` in the TOC must be `0.6.0`.
+2. `CHANGELOG.md` must contain exactly one top-level ATX heading `## 0.6.0` (including any prerelease suffix) with a non-blank body. Subsections inside the notes must use level-three (`###`) or deeper headings.
 
-For a release tag such as `v0.5.0`, the TOC version must be `0.5.0` and `CHANGELOG.md` must contain exactly one `## 0.5.0` heading. Use a level-two ATX heading with the literal version, including any prerelease suffix. Write release notes beneath it and use level-three or deeper headings for subsections. The body ends at the next ATX heading of level one or two outside fenced code, or at the end of the file.
+`.github/workflows/release.yml` runs `dev/prepare_release.py` on pushed `v*` tags and rejects missing, duplicate, or blank changelog sections or mismatched metadata before publishing. GitHub Releases and CurseForge receive the same Markdown body. A hyphenated prerelease tag (e.g., `v0.6.0-beta.1`) publishes as a GitHub prerelease and a CurseForge `beta`.
 
-The workflow rejects missing, duplicate, or blank sections and mismatched metadata before publishing. GitHub and CurseForge receive the same Markdown body. A hyphenated prerelease tag such as `v0.5.0-beta.1` creates a GitHub prerelease and a CurseForge beta. The CurseForge workflow summary reports an accepted upload with the returned file ID, a skip when the secret is missing, or a failure that fails the upload step. [CurseForge Upload API](https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api)
+## Local Release Verification
 
-For local verification, run the tests and prepare artifacts with the checked-out TOC version:
+Run the release unit tests and build local artifacts without making network requests:
 
 ```powershell
 python -m unittest discover -s dev/tests -p test_release.py
-python dev/prepare_release.py --tag v0.5.0 --curse-project-id 1787685 --output-dir dist
+python dev/prepare_release.py --tag v0.6.0 --curse-project-id 1787685 --output-dir dist
 ```
 
-The preparation command writes the ZIP and `release-notes.md` locally and makes no network requests. The ZIP installs under a single `ForeverCharacterExport/` directory.
+This writes `ForeverCharacterExport-<version>.zip` (installing under a single `ForeverCharacterExport/` root folder) and `release-notes.md` into `dist/`.

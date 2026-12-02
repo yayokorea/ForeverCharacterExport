@@ -204,11 +204,27 @@ function Addon:HasSectionOverride(name, scope)
     return overrides ~= nil and next(overrides) ~= nil
 end
 
+function Addon:CountSectionOverrides(scope)
+    local count = 0
+    for _, name in ipairs(self.order) do
+        if self:HasSectionOverride(name, scope) then count = count + 1 end
+    end
+    return count
+end
+
 function Addon:ResetSectionOptions(name, scope)
     local owner = scopeDB(self, scope)
     if not owner or not self.sectionLabels[name] then return false end
     if owner.overrides then owner.overrides[name] = nil end
     if scope == "character" and (not owner.overrides or next(owner.overrides) == nil) then owner.preset = nil end
+    return true
+end
+
+function Addon:ResetAllSectionOptions(scope)
+    local owner = scopeDB(self, scope)
+    if not owner then return false end
+    owner.overrides = {}
+    if scope == "character" then owner.preset = nil end
     return true
 end
 
@@ -381,6 +397,14 @@ local function snapshotData(snapshot)
     return type(snapshot) == "table" and type(snapshot.data) == "table" and snapshot.data
 end
 
+local function returnedNothing(result)
+    if type(result) ~= "table" or type(result.values) ~= "table" then return false end
+    for key in pairs(result.values) do
+        if key ~= "n" then return false end
+    end
+    return true
+end
+
 -- Exclude a recognized state only from the summary counts. The collector result remains in the diagnostics.
 local function explainState(counts, seen, result, status)
     if type(result) ~= "table" or result.status ~= status or seen[result] then return false end
@@ -404,7 +428,7 @@ local function bankStatus(self, section, reportTime)
         local _, issue = unreadStatus(self:Tally(section))
         local text = message("status.bank_snapshot", age(snapshot.capturedAt, reportTime))
         if issue then text = message("status.with_issue", text, issue) end
-        return "stale", text, live and message("reason.bank_snapshot") or nil
+        return "stale", text, message(live and "reason.bank_snapshot_unread" or "reason.bank_snapshot")
     end
     if type(live) == "table" then
         local level, text = unreadStatus(self:Tally(live))
@@ -414,7 +438,7 @@ local function bankStatus(self, section, reportTime)
     end
     if section.snapshotNote then return "warn", message("status.bank_save_incomplete"), section.snapshotNote end
     if section.open == false and section.snapshotState and section.snapshotState.status == "not_collected" then
-        return "action", message("status.bank_missing"), nil, message("action.bank")
+        return "action", message("status.bank_missing"), message("action.bank"), message("action.bank")
     end
 end
 
@@ -432,7 +456,25 @@ local function flightStatus(self, section, reportTime)
         local level, text = unreadStatus(self:Tally(section.lastAttempt))
         if level then return level, text, section.lastAttempt.reason end
     elseif type(snapshot) == "table" and snapshot.status == "not_collected" then
-        return "action", message("status.flight_missing"), nil, message("action.flight")
+        return "action", message("status.flight_missing"), message("action.flight"), message("action.flight")
+    end
+end
+
+local function legacyStatus(self, section)
+    local challenges = type(section.challenges) == "table" and section.challenges
+    local visibility = challenges and type(challenges.visibility) == "table" and challenges.visibility
+    local visState = visibility and type(visibility.state) == "table" and visibility.state
+    if visState and visState.status == "not_collected"
+        and type(visState.reason) == "string"
+        and visState.reason:find("Blizzard challenge search has no results", 1, true) then
+        local counts = self:Tally(section)
+        explainState(counts, {}, visState, "not_collected")
+        local level, issue = unreadStatus(counts)
+        if level then
+            return level, issue, message("reason.legacy_open_window"), message("action.legacy")
+        end
+        return "action", message("status.open_window"), message("reason.legacy_open_window"),
+            message("action.legacy")
     end
 end
 
@@ -487,11 +529,12 @@ local function professionStatus(self, section, reportTime)
     end
     if next(captured) then
         local text = message("status.recipe_snapshot", age(latest, reportTime))
-        return "stale", issue and message("status.with_issue", text, issue) or text, nil, action
+        local reason = closed and message("reason.recipe_snapshot") or nil
+        return "stale", issue and message("status.with_issue", text, issue) or text, reason, action
     end
     if closed then
         if level then return level, issue, nil, action end
-        if action then return "action", message("status.recipe_missing"), nil, action end
+        if action then return "action", message("status.recipe_missing"), action, action end
         if type(entries) == "table" then
             if learned.expectedCoverage == "confirmed" and type(learned.expected) == "table"
                 and #learned.expected == 0 then
@@ -507,6 +550,20 @@ local function professionStatus(self, section, reportTime)
     if level then return level, issue end
     if hasLiveList and list.shown == 0 then
         return "info", message("status.recipe_none_shown"), message("reason.recipe_filtered")
+    end
+end
+
+local function explainEquipmentSlot(counts, seen, slot)
+    if type(slot) ~= "table" then return end
+    local spell = slot.spell
+    if type(spell) == "table" and spell.api == "C_Item.GetItemSpell"
+        and (returnedNothing(spell) or spell.reason == "item spell unavailable") then
+        explainState(counts, seen, spell, "not_collected")
+    end
+    local stats = slot.stats
+    if slot.isAmmo and type(stats) == "table" and stats.status == "not_collected"
+        and stats.reason == "item link unavailable" then
+        explainState(counts, seen, stats, "not_collected")
     end
 end
 
@@ -528,6 +585,9 @@ local function knownGaps(self, name, section, counts)
         local playedStatus = message(stale and "status.played_snapshot" or "status.played_missing")
         local playedReason = message(stale and "reason.played_snapshot" or "reason.played_request")
         return note or playedStatus, detail and message("reason.combined", detail, playedReason) or playedReason
+    elseif name == "equipment" then
+        for _, slot in ipairs(section.slots or {}) do explainEquipmentSlot(counts, seen, slot) end
+        explainEquipmentSlot(counts, seen, section.ammo)
     elseif name == "classstate" and type(section.power) == "table" then
         local power = section.power
         if explainState(counts, seen, power.mana, "restricted") then
@@ -550,8 +610,19 @@ local function knownGaps(self, name, section, counts)
                 missing, blank = true, blank or wasBlank
             end
         end
-        for _, spell in ipairs(section.spells or {}) do check(spell.description) end
-        for _, item in ipairs(section.items or {}) do check(item.spellDescription) end
+        for _, spell in ipairs(section.spells or {}) do
+            if type(spell) == "table" then
+                if type(spell.cost) == "table" and spell.cost.api == "C_Spell.GetSpellPowerCost"
+                    and returnedNothing(spell.cost) then
+                    explainState(counts, seen, spell.cost, "not_collected")
+                end
+                check(spell.description)
+            end
+        end
+        for _, item in ipairs(section.items or {}) do
+            explainEquipmentSlot(counts, seen, item)
+            if type(item) == "table" then check(item.spellDescription) end
+        end
         if missing then
             return message("status.spell_description_missing"), blank and message("reason.spell_description_blank")
                 or message("reason.spell_description_missing")
@@ -560,7 +631,12 @@ local function knownGaps(self, name, section, counts)
     return note, detail
 end
 
-local WINDOW_STATUS = { bank = bankStatus, flightpaths = flightStatus, professions = professionStatus }
+local WINDOW_STATUS = {
+    bank = bankStatus,
+    flightpaths = flightStatus,
+    legacy = legacyStatus,
+    professions = professionStatus,
+}
 
 local function sectionStatus(self, name, section, reportTime)
     if type(section) ~= "table" then return "warn", message("status.pending") end
@@ -574,14 +650,14 @@ local function sectionStatus(self, name, section, reportTime)
     end
     local counts = self:Tally(section)
     local note, reason = knownGaps(self, name, section, counts)
+    local gapReason = note and (reason and message("reason.status_and_reason", note, reason) or note) or reason
     local level, text = unreadStatus(counts)
     if level then
         -- Keep a real failure visible even when the same section has an expected gap.
-        return level, text, note and message("reason.status_and_reason", note, reason) or nil
+        return level, text, gapReason
     end
-    if note then return "info", note, reason end
-    if counts.ok == 0 and counts.empty > 0 then return "ok", message("status.empty") end
-    return "ok", message("status.ok")
+    if counts.ok == 0 and counts.empty > 0 then return "ok", message("status.empty"), gapReason end
+    return "ok", message("status.ok"), gapReason
 end
 
 -- One entry per section in Addon.order, with an optional explanation for the report.

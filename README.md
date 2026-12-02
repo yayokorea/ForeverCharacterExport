@@ -1,6 +1,6 @@
 # Forever Character Export
 
-Export your character as readable plain text in **WoW Forever 1.60.1**. The supported target is build **70790**, Interface **16001**.
+Export your character as readable plain text in **WoW Forever 1.60.1** (Interface **16001**).
 
 Open the window with `/fce` or the minimap button, then click **Export** to capture a snapshot of your character.
 
@@ -16,7 +16,7 @@ The header shows the add-on version and the **Results** and **Settings** tabs. D
 - In **Settings**, hover over a section's status for details. **Report Tools** includes **Raw Diagnostics** for a fresh Lua dump, **Last Report** for the latest in-session capture, and **Played Time** to request updated play time. Last Report reuses the captured options and shows a stale readable report after Export or stale raw diagnostics after Raw Diagnostics. Reloading the UI or restarting the client clears Last Report.
 - The **minimap button** opens or closes the window on left-click by default. Change **Left-click** to **Export Now** for immediate collection. Right-click opens **Settings**, and left-drag moves the button. Use **Hide Button** or **Show Button** to change visibility.
 - The **AddOn Compartment** toggles the window with left-click or primary activation and opens **Settings** on right-click. It works when the minimap button is hidden and uses its own click behavior.
-- In WoW, open **Esc → Options → AddOns → Forever Character Export → Open Export Settings** for the same Settings tab. Under **Esc → Options → Keybindings**, you can assign the two initially unassigned actions for toggling the window and exporting immediately. See the [WoW entry point validation](docs/wow-entrypoints-validation.md).
+- In WoW, open **Esc → Options → AddOns → Forever Character Export → Open Export Settings** for the same Settings tab. Under **Esc → Options → Keybindings**, you can assign the two initially unassigned actions for toggling the window and exporting immediately.
 
 `/charexport` is an alias for `/fce`.
 
@@ -58,7 +58,7 @@ Quit WoW completely, copy the `addon/ForeverCharacterExport` folder to the Forev
 
 ## Development
 
-`python dev/check.py` runs Lua 5.1 syntax checks, luacheck and mocked tests. `python dev/measure_reports.py` compares readable report sizes against the same synthetic inputs. Live client validation remains pending for 0.6.0. See the [benchmark and game checklist](docs/game-validation.md) and [release metadata](docs/release-metadata.md).
+`python dev/check.py` runs Lua 5.1 syntax checks, luacheck and mocked tests. `python dev/measure_reports.py` compares readable report sizes against the same synthetic inputs. Live client validation remains pending for 0.6.0. See [architecture](docs/architecture.md), the [benchmark and game checklist](docs/game-validation.md), and [release metadata](docs/release-metadata.md).
 
 ## License
 

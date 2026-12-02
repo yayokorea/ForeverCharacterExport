@@ -70,6 +70,7 @@ local function stub(kind, name, parent, template)
     function methods.SetMaxLines(self, lines) self.maxLines = lines end
     function methods.SetHighlightTexture(self, asset, blend) self.highlight = { asset, blend } end
     function methods.SetTexture(self, asset) self.texture = asset end
+    function methods.SetColorTexture(self, ...) self.colorTexture = { ... } end
     function methods.SetOwner(self, owner) self.owner, self.lines = owner, {} end
     function methods.IsOwned(self, owner) return self.owner == owner end
     function methods.AddLine(self, line) self.lines[#self.lines + 1] = line end
@@ -199,17 +200,22 @@ Tests["ui.native_settings_registers_one_lazy_canvas_and_opens_existing_options"]
             assert(canvas == Addon.nativeSettingsPanel and canvas.openButton == nil)
             assert(Addon.launcher == nil and Addon.window == nil and Addon.lastReport == nil)
             canvas:Show()
-            assert(canvas.openButton.text == "Open Export Settings")
-            assert(#created == count + 2 and Addon.window == nil)
+            assert(canvas.openButton.text == "Open Window")
+            assert(canvas.sectionsButton.text == "Open Sections")
+            assert(canvas.desc.text == Addon:L("native.desc"))
+            assert(#created == count + 5 and Addon.window == nil)
             canvas:Hide()
             canvas:Show()
-            assert(#created == count + 2)
+            assert(#created == count + 5)
             click(canvas.openButton)
             local window, account = Addon.window, Addon.accountDB
-            assert(window:IsShown() and Addon.ui.settings:IsShown() and Addon.lastReport == nil)
+            assert(window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+            click(canvas.sectionsButton)
+            assert(window:IsShown() and Addon.ui.sections:IsShown() and Addon.lastReport == nil)
             assert(Addon:SetLocaleOverride("koKR"))
-            assert(canvas.openButton.text == Addon:L("btn.open_settings"))
-            click(canvas.openButton)
+            assert(canvas.openButton.text == Addon:L("btn.open_window"))
+            assert(canvas.sectionsButton.text == Addon:L("btn.open_sections"))
+            click(canvas.sectionsButton)
             assert(Addon.window == window and Addon.accountDB == account)
         end)
     end)
@@ -231,14 +237,18 @@ Tests["ui.compartment_uses_real_callback_arguments_and_works_with_hidden_minimap
         local callback = CompartmentCallbacks
         callback.Click(Addon.name, "MiddleButton")
         assert(Addon.window == nil)
+        -- Left-click follows LeftClickAction() == "export"
         callback.Click(Addon.name, "LeftButton")
-        assert(Addon.window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+        assert(Addon.window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport ~= nil)
+        callback.Click(Addon.name, "RightButton")
+        assert(Addon.window:IsShown() and Addon.ui.sections:IsShown())
+        -- Switch leftClick back to "window" and verify toggle behavior
+        Addon:ToggleLeftClickAction()
+        assert(Addon:LeftClickAction() == "window")
         callback.Click(Addon.name, "LeftButton")
         assert(not Addon.window:IsShown())
-        callback.Click(Addon.name, "RightButton")
-        assert(Addon.window:IsShown() and Addon.ui.settings:IsShown())
         callback.Click(Addon.name)
-        assert(not Addon.window:IsShown() and Addon.launcher == nil)
+        assert(Addon.window:IsShown() and Addon.ui.main:IsShown() and Addon.launcher == nil)
 
         WithGlobals({ GetLocale = function() return "koKR" end }, function()
             local menuButton = stub("Button")
@@ -248,6 +258,9 @@ Tests["ui.compartment_uses_real_callback_arguments_and_works_with_hidden_minimap
             assert(GameTooltip.lines[1] == Addon.locales.koKR["addon.title"])
             assert(GameTooltip.lines[2] == Addon.locales.koKR["minimap.left_window"])
             assert(GameTooltip.lines[3] == Addon.locales.koKR["minimap.right_settings"])
+            Addon:ToggleLeftClickAction()
+            callback.OnEnter(Addon.name, menuButton)
+            assert(GameTooltip.lines[2] == Addon.locales.koKR["minimap.left_export"])
             callback.OnLeave(Addon.name, stub("Button"))
             assert(GameTooltip:IsShown())
             callback.OnLeave(Addon.name, menuButton)
@@ -281,13 +294,17 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
         local frame = Addon:ShowWindow()
         local ui = Addon.ui
         assert(frame.name == "ForeverCharacterExportWindow" and frame.kind == "Frame")
-        assert(ui.main:IsShown() and not ui.settings:IsShown())
+        assert(ui.main:IsShown() and not ui.sections:IsShown() and not ui.prefs:IsShown())
+        assert(ui.resultTab.underline:IsShown() and not ui.sectionsTab.underline:IsShown())
         assert(ui.settingsScroll.scrollChild == ui.sectionList)
         assert(ui.scroll.scrollChild == frame.edit)
         assert(ui.sectionList.height > frame.height)
         assert(ui.edit.width > frame.width * 0.85)
         for _, name in ipairs(Addon.order) do
             assert(ui.rows[name].toggle.parent.parent == ui.sectionList, name)
+        end
+        for _, grp in ipairs(Addon.sectionGroups) do
+            assert(ui.groupHeaders[grp.id], grp.id)
         end
         for _, widget in ipairs(created) do
             local t = widget.template
@@ -298,29 +315,40 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
         local available = { professions = true }
         for _, name in ipairs(Addon.detailSections) do available[name] = true end
         for _, name in ipairs(Addon.order) do
-            assert((ui.rows[name].detail ~= nil) == (available[name] == true), name)
+            assert((ui.rows[name].detailSeg ~= nil) == (available[name] == true), name)
         end
-        click(findButton("Settings"))
-        assert(ui.settings:IsShown() and not ui.main:IsShown())
-        click(findButton("Results"))
-        assert(ui.main:IsShown() and not ui.settings:IsShown() and not frame.edit.focused)
+        click(findButton("Sections"))
+        assert(ui.sections:IsShown() and not ui.main:IsShown() and not ui.prefs:IsShown())
+        assert(ui.sectionsTab.underline:IsShown() and not ui.resultTab.underline:IsShown())
+        click(findButton("Preferences"))
+        assert(ui.prefs:IsShown() and not ui.sections:IsShown() and not ui.main:IsShown())
+        assert(ui.prefsTab.underline:IsShown())
+        click(findButton("Result"))
+        assert(ui.main:IsShown() and not ui.sections:IsShown() and not frame.edit.focused)
     end)
 end
 
 Tests["ui.checkbox_click_saves_section_state"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
-        local row = Addon.ui.rows.pet
+        local ui = Addon.ui
+        local row = ui.rows.pet
         row.toggle.checked = false
         click(row.toggle)
         assert(Addon.accountDB.overrides.pet.enabled == false and not Addon:IsSectionEnabled("pet"))
-        row.toggle.checked = true
-        click(row.toggle)
-        assert(Addon.accountDB.overrides.pet.enabled == true)
-        click(findButton("Disable All"))
+        assert(ui.masterPartial:IsShown() and not ui.masterCheck.checked)
+        -- Clicking the section name button also toggles enabled
+        click(row.nameButton)
+        assert(Addon.accountDB.overrides.pet.enabled == true and Addon:IsSectionEnabled("pet"))
+        assert(not ui.masterPartial:IsShown() and ui.masterCheck.checked)
+        -- Master checkbox toggles all off, then all on
+        click(ui.masterToggle)
         for _, name in ipairs(Addon.order) do assert(not Addon:IsSectionEnabled(name)) end
-        click(findButton("Enable All"))
+        assert(not ui.masterCheck.checked and not ui.masterPartial:IsShown())
+        assert(ui.masterLabel.text == "Sections (0/21)")
+        click(ui.masterCheck)
         for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name)) end
+        assert(ui.masterCheck.checked and ui.masterLabel.text == "Sections (21/21)")
     end)
 end
 
@@ -328,17 +356,19 @@ Tests["ui.detail_buttons_set_spelldetails_legacy_planning_and_professions"] = fu
     withUI(nil, function()
         Addon:BuildWindow()
         for _, name in ipairs(Addon.detailSections) do
-            local button = Addon.ui.rows[name].detail
-            assert(button.text == "Summary")
-            click(button)
-            assert(Addon:IsDetailFull(name) and button.text == "Full", name)
-            click(button)
-            assert(not Addon:IsDetailFull(name) and button.text == "Summary")
+            local row = Addon.ui.rows[name]
+            assert(row.detailSummaryBtn.text == "Summary" and row.detailFullBtn.text == "Full")
+            assert(not Addon:IsDetailFull(name))
+            click(row.detailFullBtn)
+            assert(Addon:IsDetailFull(name), name)
+            click(row.detailSummaryBtn)
+            assert(not Addon:IsDetailFull(name), name)
         end
         local professions = Addon.ui.rows.professions
-        assert(professions.detail.text == "Reagents" and professions.count.text == "15")
-        click(professions.detail)
-        assert(Addon.accountDB.overrides.professions.detail == "summary" and professions.detail.text == "Summary")
+        assert(professions.detailSummaryBtn.text == "Summary" and professions.detailFullBtn.text == "+Reagents")
+        assert(professions.count.text == "15")
+        click(professions.detailSummaryBtn)
+        assert(Addon.accountDB.overrides.professions.detail == "summary")
         click(professions.count)
         assert(Addon.accountDB.overrides.professions.maxRecipes == 50 and professions.count.text == "50")
         local limits = Addon:Collect().sections.professions.limits
@@ -351,85 +381,109 @@ Tests["ui.export_button_collects_shows_text_and_selects_it"] = function()
         local frame = Addon:ShowWindow()
         local ui = Addon.ui
         assert(not frame.edit.focused and not ui.select.enabled)
-        assert(ui.select.disabledFont == GameFontDisable and ui.select.fill.alpha < 1)
-        click(findButton("Export"))
-        assert(Addon.lastReport ~= nil)
+        assert(ui.select.disabledFont and ui.select.fill.alpha < 1)
+        -- Switch to Preferences tab first; header Export CTA works from any tab
+        click(ui.prefsTab)
+        assert(ui.prefs:IsShown())
+        click(ui.exportBtn)
+        assert(Addon.lastReport ~= nil and ui.main:IsShown())
         local text = frame.edit.text
         assert(text:find("# ForeverCharacterExport " .. Addon.version, 1, true), text:sub(1, 120))
         assert(frame.edit.focused and frame.edit.highlighted and ui.select.enabled)
         assert(ui.select.fill.alpha == 1)
-        assert(ui.updated.text:find("Sections 21/21", 1, true), ui.updated.text)
+        assert(ui.updated.text == "Preset: Standard - 21/21", ui.updated.text)
         local report = Addon.lastReport
-        click(findButton("Settings"))
+        click(ui.sectionsTab)
         assert(not frame.edit.focused and not frame.edit.highlighted)
-        click(findButton("Results"))
-        click(findButton("Select Text"))
+        click(ui.resultTab)
+        click(findButton("Select & Copy"))
         assert(frame.edit.focused and frame.edit.highlighted and frame.edit.text == text and Addon.lastReport == report)
+        assert(ui.copyHint.text == Addon:L("ui.copied_hint"))
     end)
 end
 
 Tests["ui.preset_buttons_apply_and_clear_custom_options_by_section"] = function()
     withUI(nil, function()
-        Addon:ShowWindow("settings")
+        Addon:ShowWindow("sections")
         local ui = Addon.ui
-        assert(not ui.rows.legacy.inherit.enabled)
+        assert(not ui.rows.legacy.inherit:IsShown() and not ui.syncBtn.enabled)
+        assert(ui.syncBtn.text == "Using Preset Defaults")
         click(ui.presetButtons.full)
         assert(Addon:GetPreset() == "full" and ui.rows.professions.count.text == "200")
-        assert(ui.rows.legacy.detail.text == "Full" and ui.rows.legacy.filter.text == "All")
-        click(ui.rows.legacy.filter)
-        assert(ui.rows.legacy.filter.text == "Relevant" and ui.rows.legacy.inherit.enabled)
+        assert(Addon:IsDetailFull("legacy") and Addon:GetLegacyFilter() == "all")
+        click(ui.rows.legacy.filterRelevantBtn)
+        assert(Addon:GetLegacyFilter() == "relevant" and ui.rows.legacy.inherit:IsShown())
+        assert(ui.rows.legacy.overrideBar:IsShown())
+        assert(ui.syncBtn.enabled and ui.syncBtn.text == "Reset to Preset (1)")
         click(ui.rows.legacy.inherit)
-        assert(ui.rows.legacy.filter.text == "All" and not ui.rows.legacy.inherit.enabled)
+        assert(Addon:GetLegacyFilter() == "all" and not ui.rows.legacy.inherit:IsShown())
+        assert(not ui.syncBtn.enabled and ui.syncBtn.text == "Using Preset Defaults")
         click(ui.presetButtons.compact)
-        assert(Addon:GetPreset() == "compact" and ui.rows.professions.detail.text == "Summary")
-        assert(ui.rows.legacy.detail.text == "Summary" and ui.rows.legacy.filter.text == "Relevant")
+        assert(Addon:GetPreset() == "compact" and Addon:GetSectionOptions("professions").detail == "summary")
+        assert(not Addon:IsDetailFull("legacy") and Addon:GetLegacyFilter() == "relevant")
         click(ui.presetButtons.standard)
-        assert(Addon:GetPreset() == "standard" and ui.rows.professions.detail.text == "Reagents")
+        assert(Addon:GetPreset() == "standard" and Addon:GetSectionOptions("professions").detail == "reagents")
     end)
 end
 
 Tests["ui.settings_scope_switch_edits_and_resets_character_independently"] = function()
     withUI(nil, function()
-        Addon:ShowWindow("settings")
+        Addon:ShowWindow("sections")
         local ui = Addon.ui
         local quests = ui.rows.quests
-        assert(ui.settingsScroll.scrollChild == ui.sectionList and quests.detail.parent.parent == ui.sectionList)
+        assert(ui.settingsScroll.scrollChild == ui.sectionList and quests.detailSeg.parent.parent == ui.sectionList)
         click(ui.presetButtons.full)
-        assert(quests.detail.text == "Full")
+        assert(Addon:IsDetailFull("quests"))
         click(ui.scopeButtons.character)
-        assert(quests.detail.text == "Full" and not quests.inherit.enabled)
-        click(quests.detail)
-        assert(quests.detail.text == "Summary" and quests.inherit.enabled and not Addon:IsDetailFull("quests"))
+        assert(Addon:IsDetailFull("quests") and not quests.inherit:IsShown())
+        assert(not ui.syncBtn.enabled and ui.syncBtn.text == "Synced with Account")
+        click(quests.detailSummaryBtn)
+        assert(quests.inherit:IsShown() and quests.overrideBar:IsShown() and not Addon:IsDetailFull("quests"))
+        assert(ui.scopeButtons.character.text == "This Character (1)")
+        assert(ui.syncBtn.enabled and ui.syncBtn.text == "Sync to Account (1)")
         click(ui.scopeButtons.account)
-        assert(quests.detail.text == "Full" and not quests.inherit.enabled and not Addon:IsDetailFull("quests"))
+        assert(not quests.inherit:IsShown() and not Addon:IsDetailFull("quests"))
         click(ui.scopeButtons.character)
         click(quests.inherit)
-        assert(quests.detail.text == "Full" and Addon:IsDetailFull("quests") and not quests.inherit.enabled)
+        assert(Addon:IsDetailFull("quests") and not quests.inherit:IsShown())
         click(ui.presetButtons.compact)
-        assert(quests.detail.text == "Summary" and Addon:GetCharacterPreset() == "compact")
+        assert(not Addon:IsDetailFull("quests") and Addon:GetCharacterPreset() == "compact")
         assert(Addon:GetPreset() == "full")
+        assert(ui.syncBtn.enabled and ui.syncBtn.text == "Sync to Account (21)")
+        -- One-click Sync to Account clears all 21 character overrides
+        click(ui.syncBtn)
+        assert(Addon:CountSectionOverrides("character") == 0 and Addon:GetCharacterPreset() == nil)
+        assert(Addon:IsDetailFull("quests") and not ui.syncBtn.enabled)
+        assert(ui.syncBtn.text == "Synced with Account")
     end)
 end
+
 Tests["ui.settings_report_tools_return_to_selected_results"] = function()
     withUI(nil, function()
-        local frame = Addon:ShowWindow("settings")
-        assert(findButton("Raw Diagnostics").parent == Addon.ui.settings)
-        assert(findButton("Last Report").parent == Addon.ui.settings)
-        click(findButton("Raw Diagnostics"))
+        local frame = Addon:ShowWindow("result")
+        local ui = Addon.ui
+        assert(ui.kindButtons.diag.parent.parent == ui.main)
+        assert(ui.lastBtn.parent == ui.main)
+        click(ui.kindButtons.diag)
         assert(frame.edit.text:find("diagnostic", 1, true) and Addon.lastMode == "diag")
-        assert(Addon.ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
+        assert(ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
         local report = Addon.lastReport
-        click(findButton("Settings"))
-        click(findButton("Last Report"))
+        -- Switching segment to Report renders same snapshot without re-collecting
+        click(ui.kindButtons.report)
+        assert(Addon.lastReport == report and Addon.lastMode == "report")
+        assert(frame.edit.text:find("# ForeverCharacterExport", 1, true))
+        click(ui.kindButtons.diag)
+        assert(Addon.lastReport == report and Addon.lastMode == "diag")
+        click(ui.lastBtn)
         assert(frame.edit.text:find("diagnostic", 1, true) and frame.edit.text:find('"stale"', 1, true))
-        assert(Addon.lastReport == report and Addon.lastMode == "diag" and Addon.ui.kind == "last_diag")
-        assert(Addon.ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
+        assert(Addon.lastReport == report and Addon.lastMode == "diag" and ui.kind == "last_diag")
+        assert(ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
     end)
 end
 
 Tests["ui.compact_reenable_and_equipment_only_export"] = function()
     withUI(nil, function()
-        Addon:ShowWindow("settings")
+        Addon:ShowWindow("sections")
         local ui = Addon.ui
         click(ui.scopeButtons.character)
         click(ui.presetButtons.compact)
@@ -437,10 +491,12 @@ Tests["ui.compact_reenable_and_equipment_only_export"] = function()
         ui.rows.bank.toggle.checked = true
         click(ui.rows.bank.toggle)
         assert(Addon:IsSectionEnabled("bank"))
-        click(findButton("Disable All"))
+        -- Master toggle turns all on first (since partially on), then turns all off
+        click(ui.masterToggle)
+        click(ui.masterToggle)
         ui.rows.equipment.toggle.checked = true
         click(ui.rows.equipment.toggle)
-        click(findButton("Export"))
+        click(ui.exportBtn)
         local report = Addon.lastReport
         assert(#report.disabled == #Addon.order - 1)
         assert(report.options.sections.equipment.enabled and not report.sections.equipment.disabled)
@@ -463,7 +519,7 @@ Tests["ui.long_text_is_preserved_and_each_new_result_starts_at_the_top"] = funct
             assert(ui.edit.text == text .. kind and ui.scroll:GetVerticalScroll() == 0)
             assert(thumb.points[1][5] == 0 and ui.edit.focused and ui.edit.highlighted)
         end
-        click(findButton("Select Text"))
+        click(findButton("Select & Copy"))
         assert(ui.edit.focused and ui.edit.highlighted)
     end)
 end
@@ -488,8 +544,8 @@ end
 
 Tests["ui.last_snapshot_without_a_report_says_so"] = function()
     withUI(nil, function()
-        Addon:ShowWindow("settings")
-        click(findButton("Last Report"))
+        Addon:ShowWindow("result")
+        click(findButton("Last Snapshot"))
         assert(Addon.window.edit.text:find("No snapshot", 1, true))
         assert(Addon.ui.main:IsShown() and not Addon.window.edit.focused)
     end)
@@ -502,7 +558,7 @@ Tests["ui.disabled_section_shows_off_in_the_report_and_status"] = function()
         click(findButton("Export"))
         assert(Addon.window.edit.text:find("## legacy  [off]", 1, true))
         assert(Addon.ui.rows.legacy.status.text == "Off")
-        assert(Addon.ui.updated.text:find("Sections 20/21", 1, true))
+        assert(Addon.ui.updated.text:find("20/21", 1, true), Addon.ui.updated.text)
         -- switching it off after the export marks the stale status
         Addon:SetSectionEnabled("pet", false)
         Addon:RefreshSettingsUI()
@@ -529,17 +585,27 @@ Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = functio
         Addon:SetSectionEnabled(Addon.order[2], false)
         Addon:Run("report")
         local ui = Addon.ui
-        assert(not ui.notice:IsShown() and ui.actions.text == "" and ui.resultPanel.points[2][3] == 16)
+        assert(not ui.notice:IsShown() and ui.actions.text == "" and ui.resultPanel.points[2][3] == 14)
+        -- Sections tab dot is visible and red because there is an error
+        assert(ui.sectionsDot:IsShown() and ui.sectionsDot.colorTexture[1] > 0.9)
+        -- Summary strip is clickable and switches to Sections tab
+        assert(ui.summaryItems.error:IsShown() and ui.summaryItems.action:IsShown())
+        click(ui.summaryStrip)
+        assert(ui.sections:IsShown())
+        click(ui.resultTab)
         local colors = {}
         for i, level in ipairs(levels) do
             local row = ui.rows[Addon.order[i]]
-            assert(row.status.text:find(level == "off" and "Off" or ("Status " .. level), 1, true))
+            assert(row.status.text == (level == "off" and "Off" or ("Status " .. level)))
+            assert(not row.status.text:find("...", 1, true), "no ellipsis appended to status")
+            assert(row.infoHint:IsShown(), "info hint shown when reason exists")
             local color = table.concat(row.status.color, ",", 1, 3)
             assert(not colors[color] or level == "unknown", level)
             colors[color] = true
         end
         assert(ui.rows[Addon.order[#levels + 1]].status.text == "No status")
-        local target = ui.rows[Addon.order[8]].status.parent
+        assert(not ui.rows[Addon.order[#levels + 1]].infoHint:IsShown())
+        local target = ui.rows[Addon.order[8]].statusArea
         target.scripts.OnEnter(target)
         local lines = GameTooltip.lines
         assert(lines[2] == "Status action" and lines[3] == "Collection reason")
@@ -557,7 +623,7 @@ Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = functio
         assert(ui.noticeScroll:GetVerticalScroll() == 40)
         notices = {}
         Addon:RefreshSettingsUI()
-        assert(not ui.notice:IsShown() and ui.resultPanel.points[2][3] == 16)
+        assert(not ui.notice:IsShown() and ui.resultPanel.points[2][3] == 14)
         assert(ui.noticeScroll:GetVerticalScroll() == 0)
     end)
 end
@@ -566,7 +632,8 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
     withUI(nil, function()
         local frame = Addon:ShowWindow()
         assert(frame.points[1][1] == "CENTER", "default position")
-        local header = Addon.ui.resultTab.parent
+        assert(frame.width == 780 and frame.height == 600)
+        local header = Addon.ui.header
         header.scripts.OnDragStart(header)
         assert(frame.moving)
         frame.points = { { "TOPLEFT", UIParent, "TOPLEFT", 120, -80 } }
@@ -576,7 +643,11 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
         assert(not frame.moving)
         assert(saved.point == "TOPLEFT" and saved.x == 120 and saved.y == -80 and saved.width == 1000
             and saved.height == 700, "saved geometry")
-        -- a new window built from that DB uses it
+        -- Double-clicking header resets position and size to defaults
+        header.scripts.OnDoubleClick(header, "LeftButton")
+        assert(frame.width == 780 and frame.height == 600 and frame.points[1][1] == "CENTER")
+        -- Restore custom size and rebuild from DB
+        Addon.db.window = { point = "TOPLEFT", relPoint = "TOPLEFT", x = 120, y = -80, width = 1000, height = 700 }
         Addon.window, Addon.ui = nil, nil
         local again = Addon:ShowWindow()
         assert(again.width == 1000 and again.height == 700)
@@ -594,7 +665,10 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
         again.scripts.OnSizeChanged(again)
         grip.scripts.OnMouseUp(grip, "LeftButton")
         assert(Addon.db.window.width == 900 and not again.sizing)
-        assert(Addon.ui.edit.width == 822 and Addon.ui.sectionList.width == 835)
+        assert(Addon.ui.edit.width == 828 and Addon.ui.sectionList.width == 842)
+        -- Preferences Reset Window Position & Size button also resets defaults
+        click(Addon.ui.resetWindowBtn)
+        assert(again.width == 780 and again.height == 600 and again.points[1][1] == "CENTER")
         grip.scripts.OnMouseDown(grip, "LeftButton")
         click(findButton("X"))
         assert(not again:IsShown() and not again.sizing)
@@ -606,7 +680,7 @@ Tests["ui.bad_saved_geometry_falls_back_to_defaults"] = function()
         window = { point = "INVALID", x = 20, y = 10, width = 5, height = math.huge } } }, function()
         local frame = Addon:BuildWindow()
         assert(frame.points[1][1] == "CENTER")
-        assert(frame.width == 610 and frame.height == 562, "width clamped to the minimum, bad height ignored")
+        assert(frame.width == 610 and frame.height == 600, "width clamped to the minimum, bad height ignored")
     end)
 end
 
@@ -688,6 +762,18 @@ Tests["ui.custom_scrollbar_pages_and_drags_at_the_effective_scale"] = function()
             thumb.scripts.OnMouseDown(thumb, "LeftButton")
             thumb.scripts.OnMouseUp(thumb, "LeftButton")
             assert(not thumb.scripts.OnUpdate)
+            -- Thumb hover highlight & travel <= 0 division-by-zero guard
+            assert(thumb.scripts.OnEnter and thumb.scripts.OnLeave)
+            thumb.scripts.OnEnter(thumb)
+            thumb.scripts.OnLeave(thumb)
+            scroll:SetHeight(10)
+            changeRange(scroll, 1)
+            thumb.scripts.OnMouseDown(thumb, "LeftButton")
+            thumb.scripts.OnUpdate(thumb)
+            assert(scroll:GetVerticalScroll() == scroll:GetVerticalScroll(), "no NaN on zero travel")
+            thumb.scripts.OnMouseUp(thumb, "LeftButton")
+            scroll:SetHeight(100)
+            changeRange(scroll, 300)
             thumb.scripts.OnMouseDown(thumb, "LeftButton")
             changeRange(scroll, 0)
             assert(not thumb.scripts.OnUpdate and not track:IsShown())
@@ -732,16 +818,16 @@ Tests["ui.launcher_is_created_with_a_current_tooltip"] = function()
         button.scripts.OnEnter(button)
         local text = table.concat(lines, "\n")
         assert(text:find("Left-click: Open or close the window", 1, true), text)
-        assert(text:find("Right-click: Open settings", 1, true), text)
+        assert(text:find("Right-click: Open sections", 1, true), text)
         Addon:ToggleLeftClickAction()
         lines = {}
         button.scripts.OnEnter(button)
         assert(table.concat(lines, "\n"):find("Left-click: Export now", 1, true))
         button.scripts.OnClick(button, "RightButton")
         assert(Addon.window and Addon.window:IsShown())
-        click(findButton("Hide Button"))
+        click(findButton("Hide Minimap Button"))
         assert(Addon.db.minimap.hide and not button:IsShown())
-        click(findButton("Show Button"))
+        click(findButton("Show Minimap Button"))
         assert(not Addon.db.minimap.hide and button:IsShown())
     end)
 end
@@ -786,19 +872,17 @@ Tests["ui.language_picker_and_slash_persist_across_character_loads"] = function(
             assert(BINDING_NAME_FCE_EXPORT_NOW == Addon.locales.koKR["binding.export_now"])
             slash("locale")
             local frame, ui = Addon.window, Addon.ui
-            assert(ui.settings:IsShown() and ui.languagePicker:IsShown())
-            assert(ui.language.text == Addon:L("locale.label", "한국어"))
+            assert(ui.prefs:IsShown() and #ui.languageOrder == 13)
+            assert(ui.languageButtons.auto and ui.languageButtons.koKR)
 
             for _, choice in ipairs(Addon.localeChoices) do
-                local code, name = choice[1], choice[2]
+                local code = choice[1]
                 click(ui.languageButtons[code])
                 assert(account.locale == code and Addon:GetActiveLocale() == code)
-                assert(ui.language.text == Addon:L("locale.label", name) and not ui.languagePicker:IsShown())
-                assert(Addon.window == frame and ui.settings:IsShown())
-                click(ui.language)
+                assert(Addon.window == frame and ui.prefs:IsShown())
             end
             slash("  LoCaLe   ENgb  ")
-            assert(account.locale == "enGB" and ui.settingsTab.text == "Settings")
+            assert(account.locale == "enGB" and ui.sectionsTab.text == "Sections")
             slash("locale xxXX")
             slash("locale koKR extra")
             assert(#messages == 2 and messages[1] == Addon:L("slash.locale_invalid") and account.locale == "enGB")
@@ -837,10 +921,11 @@ Tests["ui.locale_refreshes_owned_hover_tooltips_without_resetting_window_state"]
         assert(GameTooltip:IsOwned(statusArea) and #GameTooltip.lines == 2)
         assert(GameTooltip.lines[1] == Addon:L("section.pet") and GameTooltip.lines[2] == Addon:L("status.pending"))
 
-        ui.language.scripts.OnEnter(ui.language)
+        local langBtn = ui.languageButtons.koKR
+        langBtn.scripts.OnEnter(langBtn)
         assert(GameTooltip.lines[1] == Addon:L("tooltip.locale"))
         assert(Addon:SetLocaleOverride("enUS"))
-        assert(GameTooltip:IsOwned(ui.language) and GameTooltip.lines[1]:find("restart the game", 1, true))
+        assert(GameTooltip:IsOwned(langBtn) and GameTooltip.lines[1]:find("restart the game", 1, true))
 
         local launcher = Addon.launcher
         launcher.scripts.OnEnter(launcher)
@@ -926,7 +1011,8 @@ Tests["ui.migrated_character_export_through_minimap_slash_and_bindings"] = funct
             CompartmentCallbacks.Click(Addon.name, "RightButton")
             local frame, ui = Addon.window, Addon.ui
             click(ui.scopeButtons.character)
-            click(findButton("Disable All"))
+            click(ui.masterToggle)
+            click(ui.masterToggle)
             ui.rows.equipment.toggle:SetChecked(true)
             click(ui.rows.equipment.toggle)
             slash("button")
@@ -940,7 +1026,7 @@ Tests["ui.migrated_character_export_through_minimap_slash_and_bindings"] = funct
             assert(idReads == 2)
 
             slash("locale kOkR")
-            assert(account.locale == "koKR" and ui.settingsTab.text ~= "Settings" and frame.edit.text == text)
+            assert(account.locale == "koKR" and ui.sectionsTab.text ~= "Sections" and frame.edit.text == text)
             assert(BINDING_NAME_FCE_EXPORT_NOW == Addon:L("binding.export_now"))
             Addon:SetCharacterSectionOption("equipment", "detail", "full")
             slash("last")
@@ -978,9 +1064,7 @@ Tests["ui.result_size_counts_code_points_and_reserves_a_row_at_narrow_width"] = 
         local ui = Addon.ui
         assert(frame:GetWidth() == 610 and not ui.resultSize:IsShown())
         Addon:ShowText("first\nsecond", "report")
-        assert(ui.resultSize.text == "Lines: 2   Characters: 12")
-        assert(ui.resultSize.points[1][1] == "TOPLEFT" and ui.resultSize.points[2][1] == "TOPRIGHT")
-        assert(ui.scroll.points[1][3] < ui.resultSize.points[1][3])
+        assert(ui.resultSize.text == "2 lines   12 chars", ui.resultSize.text)
         assert(Addon:SetLocaleOverride("koKR"))
         assert(ui.resultSize.text == "2줄   12자")
         Addon:ShowText("A한😀\né\n끝", "last")
@@ -1022,41 +1106,46 @@ end
 
 Tests["ui.slash_button_updates_open_settings_and_the_launcher"] = function()
     withUI(nil, function()
-        Addon:ShowWindow("settings")
+        Addon:ShowWindow("prefs")
         Addon:CreateLauncher()
         local ui = Addon.ui
-        assert(ui.launcherVisibility.text == "Hide Button")
+        assert(ui.launcherVisibility.text == "Hide Minimap Button")
         Addon:HandleSlash("button")
         assert(Addon.db.minimap.hide and not Addon.launcher:IsShown())
-        assert(ui.settings:IsShown() and ui.launcherVisibility.text == "Show Button")
+        assert(ui.prefs:IsShown() and ui.launcherVisibility.text == "Show Minimap Button")
         Addon:HandleSlash("button")
         assert(not Addon.db.minimap.hide and Addon.launcher:IsShown())
-        assert(ui.settings:IsShown() and ui.launcherVisibility.text == "Hide Button")
+        assert(ui.prefs:IsShown() and ui.launcherVisibility.text == "Hide Minimap Button")
     end)
 end
 
 Tests["ui.settings_tooltips_explain_actions_and_clear_on_leave_or_hide"] = function()
     withUI(nil, function()
-        Addon:ShowWindow("settings")
+        Addon:ShowWindow("sections")
         local ui = Addon.ui
         local buttons = {
-            { findButton("Enable All"), "Include all sections" },
-            { findButton("Disable All"), "Exclude all sections" },
+            { ui.masterToggle, "Enable or disable all sections" },
             { ui.rows.bank.toggle, "Include or exclude" },
-            { ui.rows.legacy.detail, "summary and full details" },
-            { ui.rows.professions.detail, "includes reagents" },
-            { ui.rows.professions.count, "maximum recipes shown per open crafting window" },
-            { findButton("Raw Diagnostics"), "briefly freeze the client" },
-            { findButton("Last Report"), "without collecting again" },
-            { findButton("Played Time"), "/played in chat" },
+            { ui.rows.legacy.detailFullBtn, "Legacy - Summary / Full" },
+            { ui.rows.legacy.filterAllBtn, "Legacy Challenge Filter" },
+            { ui.rows.professions.detailFullBtn, "Professions - Summary / +Reagents" },
+            { ui.rows.professions.count, "Open Crafting Window Limit" },
+            { ui.presetButtons.standard, "Preset: Standard" },
+            { ui.kindButtons.diag, "briefly freeze the client" },
+            { ui.lastBtn, "without collecting again" },
+            { ui.playedBtn, "/played in chat" },
             { ui.clickMode, "opens the window or exports directly" },
             { ui.launcherVisibility, "/fce or toggle the minimap button with /fce button" },
+            { ui.resetWindowBtn, "Restore the window position" },
         }
         for _, entry in ipairs(buttons) do
             local widget, expected = unpack(entry)
             widget.scripts.OnEnter(widget)
             assert(GameTooltip:IsShown() and GameTooltip:IsOwned(widget))
-            assert(GameTooltip.lines[1]:find(expected, 1, true), expected)
+            assert(GameTooltip.lines[1]:find(expected, 1, true), expected .. " (got: " .. tostring(GameTooltip.lines[1]) .. ")")
+            for _, line in ipairs(GameTooltip.lines) do
+                assert(not line:find("~%d+"), "tooltips must not include estimated line counts: " .. line)
+            end
             widget.scripts.OnLeave(widget)
             assert(not GameTooltip:IsShown())
             widget.scripts.OnEnter(widget)
@@ -1068,15 +1157,23 @@ end
 
 Tests["ui.report_tools_request_played_time_and_share_the_slash_fallback"] = function()
     withUI(nil, function()
-        local frame = Addon:ShowWindow("settings")
-        local played = findButton("Played Time")
-        assert(played.parent == Addon.ui.settings)
-        local request = Addon.playedRequest
+        local frame = Addon:ShowWindow("result")
+        local played = Addon.ui.playedBtn
+        assert(played.parent == Addon.ui.main)
+        local request, savedPlayed = Addon.playedRequest, Addon.playedInfo
+        Addon.playedInfo = nil
         local calls = 0
         local ok, err = pcall(function()
             WithGlobals({ RequestTimePlayed = function() calls = calls + 1 end }, function()
                 click(played)
-                assert(calls == 1 and Addon.ui.settings:IsShown() and Addon.lastReport == nil)
+                assert(calls == 1 and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+                played.scripts.OnEnter(played)
+                assert(#GameTooltip.lines == 1)
+                -- Receiving TIME_PLAYED_MSG refreshes UI & active tooltip immediately
+                Addon.Dispatch(nil, "TIME_PLAYED_MSG", 5000, 1200)
+                assert(Addon.playedInfo and Addon.playedInfo.total == 5000)
+                assert(#GameTooltip.lines == 2 and GameTooltip.lines[2]:find("/played", 1, true))
+                played.scripts.OnLeave(played)
             end)
             WithGlobals({ RequestTimePlayed = false }, function()
                 click(played)
@@ -1087,7 +1184,7 @@ Tests["ui.report_tools_request_played_time_and_share_the_slash_fallback"] = func
                 assert(frame.edit.text == fallback)
             end)
         end)
-        Addon.playedRequest = request
+        Addon.playedRequest, Addon.playedInfo = request, savedPlayed
         assert(ok, err)
     end)
 end
@@ -1103,16 +1200,13 @@ Tests["ui.narrow_window_uses_compact_dates_and_single_line_statuses"] = function
             local frame = Addon:ShowWindow()
             local ui = Addon.ui
             assert(frame.width == 610 and ui.updated.wordWrap == false and ui.updated.maxLines == 1)
-            assert(ui.updated.text == "2026-12-02 09:00:00 - Sections 21/21")
+            assert(ui.updated.text == "Preset: Standard - 21/21", ui.updated.text)
+            assert(ui.resultTime.text == "(2026-12-02 09:00:00)", ui.resultTime.text)
             assert(Addon:Date(123) == "2026-12-02 09:00:00 (client local)")
             assert(Addon:UIDate(nil) == "Unknown time")
             assert(Addon:UIDate(456) == "Unknown time")
             assert(ui.empty.points[1][1] == "TOPLEFT" and ui.empty.points[2][1] == "TOPRIGHT")
-            for _, widget in ipairs(created) do
-                if widget.text == "Planning (Trainer/CD/PvP)" then
-                    assert(widget.wordWrap == false and widget.maxLines == 1)
-                end
-            end
+            assert(ui.rows.planning.labelWidget.wordWrap == false and ui.rows.planning.labelWidget.maxLines == 1)
             assert(ui.rows.planning.status.wordWrap == false and ui.rows.planning.status.maxLines == 1)
         end)
     end)

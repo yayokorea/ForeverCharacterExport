@@ -2,11 +2,12 @@
 
 ## 0.6.0
 
-- Choose Compact, Standard, or Full, then customize sections in account defaults or for the current character. Existing character settings and saved snapshots carry forward.
-- Summary keeps the most useful details visible across gear, storage, quests, skills, and Legacy. Full provides expanded detail. Raw Diagnostics keeps observed data, effective settings, and diagnostic counts.
-- Flight paths distinguish discovered routes from trainer reachability. Spell, gear, pet, and character reports clarify what the client returned and where reads were limited.
-- Switch the add-on UI language immediately, see report line and character counts, and reopen the latest readable or raw capture from this session.
-- Open the add-on through WoW Settings, the AddOn Compartment, or two optional keybindings. The window has shared scroll controls and the add-on has a refreshed icon.
+- Reorganized the window into **Result**, **Sections**, and **Preferences** tabs with shared scroll controls, a clickable collection status summary strip, an inline **Report / Raw Diagnostics** switcher, report line and character counts, and window position/size reset (button or header double-click).
+- Added **Compact**, **Standard**, and **Full** presets with separate **Account Defaults** and **This Character** overrides, grouped section controls with bulk and per-section reset, and automatic migration of existing character settings and saved snapshots.
+- Made **Summary** reports more compact across gear, storage, quests, skills, spells, and Legacy, while keeping expanded detail in **Full**, full collector diagnostics in **Raw Diagnostics**, and in-session replay via **Last Snapshot** (`/fce last`).
+- Improved collector accuracy and status reporting: flight paths separate discovered routes from trainer reachability, Legacy supports **Relevant / All** filtering and prompts when challenge data needs the Legacy window open, tooltip reads filter non-value fields cleanly, and expected unavailable fields no longer raise false warnings.
+- Added immediate UI language switching (saved account-wide in **Preferences** or via `/fce locale`) across all supported locales.
+- Added WoW **Options → AddOns** buttons (**Open Window** / **Open Sections**), **AddOn Compartment** integration, two optional **Keybindings** (Toggle Export Window, Export Now), and a refreshed add-on icon.
 
 ## 0.5.0
 
