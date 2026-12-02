@@ -1,5 +1,17 @@
 local _, Addon = ...
 
+-- Shared collector settings contract:
+--   GetSectionOptions(name) -> { enabled, detail, maxRecipes?, legacyFilter? }
+--   SetSectionOption(name, key, value) stores an account-wide override. nil inherits the preset.
+--   detail = "summary"|"full" (Legacy, Spell Details, Planning), or "summary"|"reagents" (Professions).
+--   maxRecipes is 1..200 for Professions. legacyFilter = "relevant"|"all" for Legacy.
+--   IsSectionEnabled, IsDetailFull, ProfessionSettings (maxRecipes, detail), and GetLegacyFilter are shortcuts.
+--   SnapshotOptions() -> { preset = "compact"|"standard"|"full", sections = { [name] = options } }.
+--   Collect stores the effective copy in report.options. Inspect report.options.sections for historical options.
+--   Collectors may return section.scope = { trimmed = true } when collection or presentation hits a cap.
+--   Off sections are informational and skipped. Reduced scope is independent of API and cache statuses.
+--   Locale activation can use GetLocalePreference()/SetLocalePreference(value); nil means client language.
+
 -- Settings logic (no widgets; UI.lua only calls these). Everything is stored in SavedVariablesPerCharacter
 -- (ForeverCharacterExportDB, created in Core.lua):
 --   db.sections[name] = false      section switched off (a missing entry means on, so new sections default on)
