@@ -7,8 +7,7 @@ local _, Addon = ...
 --     Blizzard_UIPanels_Game.toc loads Camelot/SkillsFrame.lua for Forever. Its list uses
 --     parentSkillLineID == 0 (:175-186) and displays that row's own rank and modifier (:429-449).
 --   GetSkillLineInfoByID(skillID) in the paper doll: Camelot/PaperDollFrame.lua:730.
---   UnitDefenseSkill(unit) -> base, modifier: UnitDocumentation.lua:1069; the skills UI replaces the defense row
---     modifier with it: Camelot/SkillsFrame.lua:181-183.
+--   The Skills pane uses UnitDefenseSkill's modifier: Camelot/SkillsFrame.lua:181-183.
 --   Weapon skill line IDs: Camelot/SkillsFrame.lua:11-28.
 -- The list is flat and a header row carries isCollapsed (SkillsFrame.lua:303-321). A collapsed header hides its
 -- children, and ExpandSkillHeader/CollapseSkillHeader would change UI state, so they are never called here.
@@ -38,7 +37,7 @@ end
 -- A category header has a category ID, which can collide with a skill ID. Only skill rows
 -- and child headers can be parents. Resolve explicit links after reading all rows.
 local function scan(self, section)
-    local model = { groups = {}, collapsed = {}, unknownCollapse = {}, unreadable = {}, ids = {} }
+    local model = { groups = {}, collapsed = {}, unknownCollapse = {}, unreadable = {}, ids = {}, nestedCount = 0 }
     local current
     local candidates = {}
     for index = 1, type(section.read) == "number" and section.read or 0 do
@@ -80,6 +79,7 @@ local function scan(self, section)
             if parent and not ancestor then
                 entry.parent = parent
                 parent.children[#parent.children + 1] = entry
+                model.nestedCount = model.nestedCount + 1
             end
         end
     end
@@ -111,7 +111,7 @@ Addon:RegisterCollector("skills", function(self)
     if model.ids[DEFENSE_SKILL_ID] then
         section.defense = self:Probe("UnitDefenseSkill", "player")
     end
-    -- A collapsed header (or an unreadable row) can hide weapon skills. Ask for them by ID as a read-only extra check.
+    -- Check missing weapon IDs when row coverage is incomplete.
     if #model.collapsed > 0 or #model.unknownCollapse > 0 or #model.unreadable > 0 then
         section.byId = {}
         for _, id in ipairs(WEAPON_IDS) do
@@ -136,6 +136,7 @@ end, function(self, section, out)
     end
 
     local model = scan(self, section)
+    local full = self:IsDetailFull("skills")
     local function signed(value)
         if type(value) == "number" and value > 0 then return "+" .. value end
         return self:Fmt(value)
@@ -167,14 +168,14 @@ end, function(self, section, out)
         out:Add(indent .. "- " .. (detail or "") .. describe(info))
         if info.skillID == DEFENSE_SKILL_ID and section.defense then
             local modifier = self:Val(section.defense, 2)
-            if modifier ~= nil then
-                out:Add(indent .. "  defense modifier shown by the UI (UnitDefenseSkill): " .. signed(modifier))
-            else
-                out:Result(indent .. "  defense modifier (UnitDefenseSkill)", section.defense)
-            end
+            local value = modifier ~= nil and signed(modifier) or self:Describe(section.defense)
+                or "<not_collected: modifier unavailable>"
+            out:Add(indent .. "  defense modifier (Skills pane): " .. value)
         end
-        for _, child in ipairs(entry.children) do
-            renderEntry(child, indent .. "  ", "child skill: ")
+        if full then
+            for _, child in ipairs(entry.children) do
+                renderEntry(child, indent .. "  ", "child skill: ")
+            end
         end
     end
 
@@ -197,6 +198,9 @@ end, function(self, section, out)
         if #model.collapsed > 0 then
             out:Add("- note: this export never expands headers; expand them in the Skills window and run again")
         end
+    end
+    if not full and model.nestedCount > 0 then
+        out:Add("child skill rows omitted in Summary: " .. model.nestedCount .. " (see Full or Diagnostics)")
     end
 
     for _, group in ipairs(model.groups) do
@@ -224,12 +228,12 @@ end, function(self, section, out)
     end
 
     if section.byId then
-        out:Add("### Weapon skills looked up by ID (extra check because the list above is incomplete)")
-        out:Add("- GetSkillLineInfoByID may also describe skills the character has not learned; rank 0 is not proof")
+        out:Add("### Weapon skill lookups by ID")
+        out:Add("- Lookups can include unlearned skills.")
         for _, item in ipairs(section.byId) do
             local info, tag = infoOf(self, item.info)
             if info then
-                out:Add("- " .. describe(info) .. " (by ID " .. item.id .. ", not in the list above)")
+                out:Add("- " .. describe(info) .. " (lookup ID " .. item.id .. ")")
             else
                 out:Add("- id " .. item.id .. ": " .. tag)
             end

@@ -1,6 +1,7 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("zhCN", {
+    ["tooltip.preset_compact"] = "在所选范围内启用核心角色分区和背包摘要。也可以启用其他分区。",
     ["settings_scope.account"] = "账号默认设置",
     ["settings_scope.character"] = "当前角色",
     ["tooltip.settings_scope_account"] = "编辑由角色继承的账号默认设置。",

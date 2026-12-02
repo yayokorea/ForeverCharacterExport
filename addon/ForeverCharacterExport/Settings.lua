@@ -33,8 +33,16 @@ for _, name in ipairs(Addon.detailSections) do DETAIL_SECTIONS[name] = true end
 Addon.professionRecipeChoices = { 15, 50, 100, 200 }
 Addon.presetChoices = { "compact", "standard", "full" }
 
+-- Compact keeps the core character context for AI use. Bags are enabled at summary detail.
+-- An omitted section stays off in Compact until explicitly enabled. Standard and Full enable every section.
+local COMPACT_SECTIONS = {
+    character = true, equipment = true, bags = true, quests = true,
+    talents = true, spells = true, pet = true, skills = true,
+}
+
 local PRESETS = {
-    compact = { detail = "summary", professionDetail = "summary", maxRecipes = 15, legacyFilter = "relevant" },
+    compact = { enabledSections = COMPACT_SECTIONS, detail = "summary", professionDetail = "summary",
+        maxRecipes = 15, legacyFilter = "relevant" },
     standard = { detail = "summary", professionDetail = "reagents", maxRecipes = 15, legacyFilter = "relevant" },
     full = { detail = "full", professionDetail = "reagents", maxRecipes = 200, legacyFilter = "all" },
 }
@@ -133,7 +141,7 @@ local function validOption(name, key, value)
 end
 
 local function presetOptions(preset, name)
-    local options = { enabled = true }
+    local options = { enabled = preset.enabledSections == nil or preset.enabledSections[name] == true }
     if DETAIL_SECTIONS[name] then options.detail = preset.detail end
     if name == "legacy" then options.legacyFilter = preset.legacyFilter end
     if name == "professions" then

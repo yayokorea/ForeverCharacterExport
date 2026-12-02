@@ -204,6 +204,42 @@ Tests["settings.character_overrides_inherit_per_key_and_reset_only_the_selected_
     end)
 end
 
+Tests["settings.compact_enables_core_sections_with_manual_overrides"] = function()
+    withDb(freshDb(), function()
+        local compact = {
+            character = true, equipment = true, bags = true, quests = true,
+            talents = true, spells = true, pet = true, skills = true,
+        }
+        assert(Addon:SetPreset("compact"))
+        for _, name in ipairs(Addon.order) do
+            assert(Addon:IsSectionEnabled(name) == (compact[name] == true), name)
+        end
+        assert(not Addon:IsDetailFull("bags"))
+        assert(Addon:SetSectionEnabled("bank", true) and Addon:IsSectionEnabled("bank"))
+        assert(Addon:SetCharacterSectionOption("quests", "enabled", false))
+        assert(not Addon:IsSectionEnabled("quests"))
+        local account = Addon.accountDB
+        Addon:InitializeSettings(freshDb(), account, false)
+        assert(Addon:IsSectionEnabled("bank") and Addon:IsSectionEnabled("quests"))
+        assert(not Addon:IsSectionEnabled("legacy"))
+        assert(Addon:SetSectionOption("bank", "enabled", nil) and not Addon:IsSectionEnabled("bank"))
+        assert(Addon:SetCharacterSectionOption("bank", "enabled", true) and Addon:IsSectionEnabled("bank"))
+        assert(Addon:ResetSectionOptions("bank", "character") and not Addon:IsSectionEnabled("bank"))
+
+        local old = { sections = { spells = false }, detail = { legacy = "full" } }
+        Addon:InitializeSettings(old, account, true)
+        assert(not Addon:IsSectionEnabled("spells"))
+        assert(Addon:IsSectionEnabled("legacy") and Addon:IsDetailFull("legacy"))
+        assert(Addon:ResetSectionOptions("legacy", "character") and not Addon:IsSectionEnabled("legacy"))
+
+        Addon:InitializeSettings(freshDb(), account, false)
+        assert(Addon:SetPreset("standard") and not Addon:IsDetailFull("bags"))
+        for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name), name) end
+        assert(Addon:SetPreset("full") and Addon:IsDetailFull("bags"))
+        for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name), name) end
+    end)
+end
+
 Tests["settings.previous_grandfathered_options_become_editable_character_overrides"] = function()
     withDb(nil, function()
         local character = { settingsMigrated = true, migratedOptions = { quests = { enabled = false },
@@ -247,6 +283,7 @@ end
 Tests["settings.previous_snapshot_keeps_options_scope_and_failures"] = function()
     withDb(freshDb(), function()
         Addon:SetPreset("compact")
+        Addon:SetSectionEnabled("legacy", true)
         Addon:SetSectionEnabled("pet", false)
         local collect = Addon.collectors.legacy
         local format = Addon.formatters.legacy

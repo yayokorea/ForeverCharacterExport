@@ -1,6 +1,8 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("itIT", {
+    ["tooltip.preset_compact"] = "Attiva le sezioni essenziali e un riepilogo delle borse."
+        .. " Puoi attivare altre sezioni.",
     ["settings_scope.account"] = "Predefiniti account",
     ["settings_scope.character"] = "Questo personaggio",
     ["tooltip.settings_scope_account"] = "Modifica le impostazioni dell’account ereditate dai personaggi.",

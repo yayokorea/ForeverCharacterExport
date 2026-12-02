@@ -44,6 +44,13 @@ local function collectAndRender()
     return render(section), section
 end
 
+local function reportWithDetail(section, detail)
+    return {
+        sections = { skills = section },
+        options = { preset = "standard", sections = { skills = { enabled = true, detail = detail } } },
+    }
+end
+
 local professions = {
     header(164, "Professions", false),
     line({ skillID = 182, name = "Herbalism", rank = 4, maxRank = 75, skillLineCategoryID = 9 }),
@@ -81,7 +88,7 @@ Tests["collector.skills.normal_groups_ranks_and_modifier"] = function()
     end)
 end
 
-Tests["collector.skills.groups_by_parent_id_and_preserves_child_ranks"] = function()
+Tests["collector.skills.summary_hides_children_full_groups_them_and_diagnostics_keep_them"] = function()
     local rows = {
         header(164, "Professions", false),
         line({ skillID = 2564, parentSkillLineID = 182, name = "Classic Herbalism", rank = 4, maxRank = 75,
@@ -93,12 +100,23 @@ Tests["collector.skills.groups_by_parent_id_and_preserves_child_ranks"] = functi
         line({ skillID = 129, name = "First Aid", rank = 40, maxRank = 75 }),
     }
     WithGlobals({ C_SkillInfo = mockSkills(rows) }, function()
-        local text, section = collectAndRender()
+        local section = Addon.collectors.skills(Addon)
+        local summary = reportWithDetail(section, "summary")
+        local text = Addon:Report(summary)
+        check(has(text, "coverage: complete"), text)
+        check(has(text, "child skill rows omitted in Summary: 2 (see Full or Diagnostics)"), text)
+        check(has(text, "- 약초채집 10/150 [id 182 cat 9]\n- Leatherworking 3/75"), text)
+        check(not has(text, "Classic Herbalism") and not has(text, "Other Tier"), text)
+        local raw = Addon:Export(summary)
+        check(has(raw, "Classic Herbalism") and has(raw, "Other Tier"), raw)
+        check(section.rows[2].values[1].tempPoints == 1, "raw child row must keep its own points")
+
+        text = Addon:Report(reportWithDetail(section, "full"))
         check(has(text, "- 약초채집 10/150 [id 182 cat 9]\n"
             .. "  - child skill: Classic Herbalism 4/75 (+2) temp +1 [id 2564 cat 0 parent 182]\n"
             .. "  - child skill: Other Tier 6/50 [id 2565 cat 0 parent 182]\n- Leatherworking 3/75"), text)
         check(has(text, "### Secondary Skills [id 185]\n- First Aid 40/75"), text)
-        check(section.rows[2].values[1].tempPoints == 1, "raw child row must keep its own points")
+        check(not has(text, "child skill rows omitted"), text)
     end)
 end
 
@@ -113,13 +131,20 @@ Tests["collector.skills.child_headers_and_unmatched_parents_keep_their_data"] = 
         line({ skillID = 165, name = "Leatherworking", rank = 3, maxRank = 75 }),
     }
     WithGlobals({ C_SkillInfo = mockSkills(rows) }, function()
-        local text = collectAndRender()
-        check(has(text, "coverage: INCOMPLETE"), text)
-        check(has(text, "header Classic Herbalism collapsed"), text)
-        check(has(text, "  - child skill: Classic Herbalism 4/75 [id 2564 cat 0 parent 182]\n"
-            .. "    - child skill: Gathering 3/15 [id 2565 cat 0 parent 2564]"), text)
-        check(has(text, "child skill (<not_collected: parent row could not be identified>): Unknown Parent 7/75"), text)
-        check(has(text, "\n- Leatherworking 3/75"), text)
+        local section = Addon.collectors.skills(Addon)
+        local summary = Addon:Report(reportWithDetail(section, "summary"))
+        local full = Addon:Report(reportWithDetail(section, "full"))
+        for _, text in ipairs({ summary, full }) do
+            check(has(text, "coverage: INCOMPLETE"), text)
+            check(has(text, "header Classic Herbalism collapsed"), text)
+            check(has(text, "child skill (<not_collected: parent row could not be identified>): Unknown Parent 7/75"), text)
+            check(has(text, "\n- Leatherworking 3/75"), text)
+        end
+
+        check(has(summary, "child skill rows omitted in Summary: 2"), summary)
+        check(not has(summary, "Classic Herbalism 4/75") and not has(summary, "Gathering 3/15"), summary)
+        check(has(full, "  - child skill: Classic Herbalism 4/75 [id 2564 cat 0 parent 182]\n"
+            .. "    - child skill: Gathering 3/15 [id 2565 cat 0 parent 2564]"), full)
     end)
 end
 
@@ -142,8 +167,9 @@ Tests["collector.skills.collapsed_header_is_not_collected_not_empty"] = function
         check(has(text, "### Weapon Skills [id 1] [collapsed]"), text)
         check(has(text, "never expands headers"), text)
         -- Supplementary lookup by ID is read-only and tagged as an extra check.
-        check(has(text, "Weapon skills looked up by ID"), text)
-        check(has(text, "- Bows 15/75 [id 45 cat 0] (by ID 45, not in the list above)"), text)
+        check(has(text, "Weapon skill lookups by ID"), text)
+        check(has(text, "Lookups can include unlearned skills."), text)
+        check(has(text, "- Bows 15/75 [id 45 cat 0] (lookup ID 45)"), text)
         check(has(text, "- Guns 0/0 "), text)
         check(has(text, "- id 43: <not_collected: API returned no value"), text) -- nil stays not_collected
         check(#asked == 16 and section.byId ~= nil, "all 16 weapon IDs absent from the list are looked up")
@@ -265,7 +291,7 @@ Tests["collector.skills.defense_modifier_uses_unit_defense_skill"] = function()
     WithGlobals({ C_SkillInfo = mockSkills(rows), UnitDefenseSkill = function() return 5, 12 end }, function()
         local text = collectAndRender()
         check(has(text, "- Defense 5/5 [id 95"), text)
-        check(has(text, "defense modifier shown by the UI (UnitDefenseSkill): +12"), text)
+        check(has(text, "defense modifier (Skills pane): +12"), text)
     end)
 end
 
@@ -274,7 +300,7 @@ Tests["collector.skills.defense_unsupported_is_tagged"] = function()
     WithGlobals({ C_SkillInfo = mockSkills(rows), UnitDefenseSkill = false }, function()
         local text = collectAndRender()
         check(has(text, "- Defense 5/5 "), text)
-        check(has(text, "defense modifier (UnitDefenseSkill): <unsupported"), text)
+        check(has(text, "defense modifier (Skills pane): <unsupported"), text)
     end)
 end
 

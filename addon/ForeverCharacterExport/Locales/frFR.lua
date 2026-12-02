@@ -1,6 +1,8 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("frFR", {
+    ["tooltip.preset_compact"] = "Active les sections essentielles et un résumé des sacs."
+        .. " Les autres sections peuvent être activées.",
     ["settings_scope.account"] = "Réglages du compte",
     ["settings_scope.character"] = "Ce personnage",
     ["tooltip.settings_scope_account"] = "Modifier les réglages partagés par les personnages qui les héritent.",

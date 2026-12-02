@@ -1,6 +1,8 @@
 local _, Addon = ...
 
 Addon:RegisterLocale("ruRU", {
+    ["tooltip.preset_compact"] = "Включает основные разделы и сводку по сумкам."
+        .. " Остальные разделы можно включить.",
     ["settings_scope.account"] = "Настройки аккаунта",
     ["settings_scope.character"] = "Этот персонаж",
     ["tooltip.settings_scope_account"] = "Изменить общие настройки, которые наследуют персонажи.",
