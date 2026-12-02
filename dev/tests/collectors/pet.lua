@@ -127,6 +127,54 @@ Tests["collector.pet.normal"] = function()
     end)
 end
 
+Tests["collector.pet.localized_action_subtexts"] = function()
+    local localized = {
+        { "Pet Command", "Pet Stance" },
+        { "소환수 명령", "소환수 태세" },
+        { "宠物命令", "宠物姿态" },
+        { "寵物指令", "寵物姿態" },
+        { "Begleiterbefehl", "Begleiterhaltung" },
+        { "Commande du familier", "Posture de familier" },
+        { "Comando de mascota", "Actitud de mascota" },
+        { "Comando do ajudante", "Postura do ajudante" },
+        { "Управление питомцем/прислужником", "Поведение питомца/прислужника" },
+        { "Comando del famiglio", "Postura del famiglio" },
+    }
+    local book = {}
+    for _, labels in ipairs(localized) do
+        book[#book + 1] = row({ name = "Command", subName = labels[1] })
+        book[#book + 1] = row({ name = "Stance", subName = labels[2] })
+    end
+    book[#book + 1] = row({ name = "Other", subName = "Unknown action" })
+    book[#book + 1] = row({ name = "Blank" })
+    local api = spellApis(book)
+    api.PET_ACTION_SUBTEXT = false
+    api.PET_MODE_SUBTEXT = ""
+    run(api, function(_, text)
+        for index = 1, #localized do
+            check(has(text, "slot " .. (index * 2 - 1) .. ": [command] Command"), text)
+            check(has(text, "slot " .. (index * 2) .. ": [stance] Stance"), text)
+        end
+        check(has(text, "[pet_action] Other") and has(text, "[pet_action] Blank"), text)
+        check(has(text, "'Rank 1'"), text)
+    end)
+end
+
+Tests["collector.pet.client_subtexts_and_spell_precedence"] = function()
+    local api = spellApis({
+        row({ name = "Attack", subName = "Client command" }),
+        row({ name = "Defensive", subName = "Client stance" }),
+        row({ name = "Growl", spellID = 2649, subName = "Client command" }),
+        row({ name = "Passive ability", isPassive = true, spellID = 1, subName = "Client stance" }),
+    })
+    api.PET_ACTION_SUBTEXT = "Client command"
+    api.PET_MODE_SUBTEXT = "Client stance"
+    run(api, function(_, text)
+        check(has(text, "[command] Attack") and has(text, "[stance] Defensive"), text)
+        check(has(text, "[ability] Growl") and has(text, "[passive] Passive ability"), text)
+    end)
+end
+
 Tests["collector.pet.no_pet_unit_is_not_a_statement_about_owned_pets"] = function()
     local book = {}
     local api = spellApis(book)
@@ -159,7 +207,8 @@ Tests["collector.pet.stable_empty_slot_at_master"] = function()
     run({ C_StableInfo = empty }, function(section, text)
         check(section.stable.pets[2].info.status == "empty" and section.stable.pets[3].info.status == "empty",
             "nil PetInfo at the stable master is an empty slot")
-        check(has(text, "slot 2: <empty: no pet in this slot"), text)
+        check(has(text, "slot 2: <empty: no pet in this slot (stable master open) [C_StableInfo.GetStablePetInfo]>"), text)
+        check(not has(text, "Blizzard_StableUI.lua"), text)
     end)
 end
 

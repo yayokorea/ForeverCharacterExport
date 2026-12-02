@@ -53,12 +53,12 @@ local DESC_MAX = 500 -- bytes of one description printed (cap, with a truncated 
 
 -- Same slot names as Collectors/Equipment.lua (that table is local there). Entries: { slotName, label }.
 local SLOTS = {
-    { "HeadSlot", "머리" }, { "NeckSlot", "목" }, { "ShoulderSlot", "어깨" }, { "BackSlot", "등" },
-    { "ChestSlot", "가슴" }, { "ShirtSlot", "셔츠" }, { "TabardSlot", "휘장" }, { "WristSlot", "손목" },
-    { "HandsSlot", "손" }, { "WaistSlot", "허리" }, { "LegsSlot", "다리" }, { "FeetSlot", "발" },
-    { "Finger0Slot", "반지 1" }, { "Finger1Slot", "반지 2" },
-    { "Trinket0Slot", "장신구 1" }, { "Trinket1Slot", "장신구 2" },
-    { "MainHandSlot", "주무기" }, { "SecondaryHandSlot", "보조무기" }, { "RangedSlot", "원거리/성물" },
+    { "HeadSlot", "Head" }, { "NeckSlot", "Neck" }, { "ShoulderSlot", "Shoulders" }, { "BackSlot", "Back" },
+    { "ChestSlot", "Chest" }, { "ShirtSlot", "Shirt" }, { "TabardSlot", "Tabard" }, { "WristSlot", "Wrists" },
+    { "HandsSlot", "Hands" }, { "WaistSlot", "Waist" }, { "LegsSlot", "Legs" }, { "FeetSlot", "Feet" },
+    { "Finger0Slot", "Ring 1" }, { "Finger1Slot", "Ring 2" },
+    { "Trinket0Slot", "Trinket 1" }, { "Trinket1Slot", "Trinket 2" },
+    { "MainHandSlot", "Main hand" }, { "SecondaryHandSlot", "Off hand" }, { "RangedSlot", "Ranged/relic" },
 }
 
 local function isNumber(v)
@@ -257,7 +257,7 @@ local function clip(self, text)
         local byte = string.byte(clean, cut + 1)
         if byte and byte >= 128 and byte < 192 then cut = cut - 1 else break end
     end
-    return string.sub(clean, 1, cut) .. "...(잘림, 전체 " .. #clean .. "바이트)"
+    return string.sub(clean, 1, cut) .. "... (truncated, original length " .. #clean .. " bytes)"
 end
 
 Addon:RegisterCollector("spelldetails", function(self)
@@ -303,7 +303,7 @@ Addon:RegisterCollector("spelldetails", function(self)
             for index = 1, math.min(#list, limit) do
                 local entry = list[index]
                 readSpellFields(self, probe, entry)
-                seenDescriptions[entry.spellID] = "주문서"
+                seenDescriptions[entry.spellID] = "Spellbook"
                 section.spells[index] = entry
             end
             section.spellsTruncated = #list > limit
@@ -324,55 +324,58 @@ Addon:RegisterCollector("spelldetails", function(self)
     return section
 end, function(self, section, out)
     local full = section.detail == "full"
-    out:Add("범위: " .. self:Clean(section.scope))
+    out:Add("Scope: " .. self:Clean(section.scope))
     local observed = self:Val(section.observedAt)
-    out:Add("읽은 시각: " .. (isNumber(observed) and self:Date(observed) or self:Describe(section.observedAt))
-        .. " (이 시각의 스냅샷; 설명·비용은 읽은 시점 기준)")
+    out:Add("Captured at: " .. (isNumber(observed) and self:Date(observed) or self:Describe(section.observedAt))
+        .. " (descriptions and costs reflect this snapshot)")
     if full then
-        out:Add("상세 수준: 전체 (주문 설명 최대 " .. DESC_MAX .. "바이트, 주문 최대 " .. section.limit .. "개)")
+        out:Add("Detail level: full (descriptions up to " .. DESC_MAX .. " bytes, up to "
+            .. section.limit .. " spells)")
     else
-        out:Add("상세 수준: 요약 (기본; 설명 본문은 생략하고 능동 주문 우선으로 " .. section.limit .. "개만 표시)")
-        out:Add("전체 보기: 설정 창의 '상세 수준'에서 spelldetails를 '전체'로 바꾸세요")
+        out:Add("Detail level: summary (active spells first, up to " .. section.limit
+            .. " spells, description text omitted)")
+        out:Add("Enable full detail for Spell Details in Settings to show description text.")
     end
-    out:Add("참고: castTime/minRange/maxRange는 API 원시 숫자이며 단위는 문서에 없음")
+    out:Add("Cast time and range are raw API values. Their units are unconfirmed.")
     local missing = {}
     for _, api in ipairs(section.unsupported or {}) do missing[api] = true end
     if #(section.unsupported or {}) > 0 then
-        out:Add("미지원 API (아래 항목에서 생략): " .. table.concat(section.unsupported, ", "))
+        out:Add("Unsupported APIs (omitted below): " .. table.concat(section.unsupported, ", "))
     end
 
     -- Spells
     out:Add("")
-    out:Add("[주문 상세]")
+    out:Add("### Spell details")
     if section.bank then
-        out:State("주문서", section.bank)
+        out:State("Spellbook", section.bank)
     elseif Addon:Describe(section.numSkillLines) then
-        out:Add("주문서: " .. Addon:Describe(section.numSkillLines))
+        out:Add("Spellbook: " .. Addon:Describe(section.numSkillLines))
     elseif not section.spells then
-        out:Add("주문서: <error: unexpected skill line count " .. self:Fmt(self:Val(section.numSkillLines)) .. ">")
+        out:Add("Spellbook: <error: unexpected skill line count " .. self:Fmt(self:Val(section.numSkillLines)) .. ">")
     else
         local c = section.counts or {}
-        out:Add("주문서: 고유 주문 " .. section.spellTotal .. "개 (읽은 슬롯 " .. (c.slotsRead or 0)
-            .. ", 중복 ID " .. (c.duplicates or 0) .. ", 미습득 " .. (c.future or 0)
-            .. ", 주문 아님(전문화창/소환수 등) " .. (c.nonSpell or 0) .. ", 비활성 특성 " .. (c.offSpec or 0)
-            .. ", 읽기 실패 " .. (c.unreadable or 0) .. ", 읽지 못한 기술 분류 " .. #(section.lineErrors or {}) .. ")")
+        out:Add("Unique spells: " .. section.spellTotal .. " (slots read: " .. (c.slotsRead or 0)
+            .. ", duplicate IDs: " .. (c.duplicates or 0) .. ", unlearned: " .. (c.future or 0)
+            .. ", non-spell entries: " .. (c.nonSpell or 0) .. ", off-spec: " .. (c.offSpec or 0)
+            .. ", unreadable slots: " .. (c.unreadable or 0)
+            .. ", unreadable skill lines: " .. #(section.lineErrors or {}) .. ")")
         local shown = #section.spells
         local gaps = (c.unreadable or 0) + #(section.lineErrors or {})
-        local marker = "완전(complete)"
+        local marker = "complete"
         if section.spellsTruncated then
-            marker = "잘림(truncated)"
+            marker = "truncated"
         elseif gaps > 0 then
-            marker = "불완전(incomplete): 읽지 못한 슬롯/분류 " .. gaps .. "개"
+            marker = "incomplete, unreadable slots or skill lines: " .. gaps
         end
-        out:Add("표시 " .. shown .. " / 전체 " .. section.spellTotal .. " — " .. marker)
+        out:Add("Shown: " .. shown .. " / " .. section.spellTotal .. " (" .. marker .. ")")
         if section.activeTotal then
             local activeShown = 0
             for _, entry in ipairs(section.spells) do
                 if not entry.passive then activeShown = activeShown + 1 end
             end
-            out:Add("능동 " .. section.activeTotal .. "개 / 패시브 " .. (section.passiveTotal or 0)
-                .. "개 중 표시한 능동 " .. activeShown .. "개, 패시브 " .. (shown - activeShown) .. "개"
-                .. (full and "" or " (요약은 능동을 먼저 고름)"))
+            out:Add("Active spells: " .. section.activeTotal .. " / passive spells: " .. (section.passiveTotal or 0)
+                .. ". Shown: " .. activeShown .. " active, " .. (shown - activeShown) .. " passive"
+                .. (full and "" or " (summary prioritizes active spells)"))
         end
         local loaded, notLoaded = 0, 0
         for _, entry in ipairs(section.spells) do
@@ -381,37 +384,39 @@ end, function(self, section, out)
                 and not returnedNothing(entry.description) then notLoaded = notLoaded + 1 end
         end
         if not missing["C_Spell.GetSpellDescription"] then
-            out:Add("설명 읽음 " .. loaded .. " / 미로딩(빈 문자열) " .. notLoaded .. " / 표시된 " .. shown .. "개 기준")
+            out:Add("Descriptions loaded: " .. loaded .. " / returned blank: " .. notLoaded
+                .. " / spells shown: " .. shown)
             if notLoaded > 0 then
-                out:Add("미로딩 설명이 있음: 잠시 뒤 다시 내보내면 읽힐 수 있음 (SPELL_TEXT_UPDATE 로그인 후 수신 "
-                    .. tostring(section.textUpdates or 0) .. "회; 자동 재시도는 근거가 없어 하지 않음)")
+                out:Add("Some descriptions may load later. Try exporting again in a moment.")
             end
         end
         for _, entry in ipairs(section.spells) do
-            local name = entry.name and entry.name ~= "" and self:Clean(entry.name) or "<not_collected: 이름 없음>"
-            local head = "- " .. name .. " (id=" .. entry.spellID .. (entry.passive and ", 패시브" or "")
+            local name = entry.name and entry.name ~= "" and self:Clean(entry.name)
+                or "<not_collected: name unavailable>"
+            local head = "- " .. name .. " (id=" .. entry.spellID .. (entry.passive and ", passive" or "")
                 .. (entry.lineName and (", " .. self:Clean(entry.lineName)) or "") .. ")"
             local parts = {}
             local info = self:Val(entry.info)
             if entry.info.status ~= "unsupported" then -- unsupported APIs are listed once in the header
                 if self:Describe(entry.info) then
-                    parts[#parts + 1] = "정보=" .. self:Describe(entry.info)
+                    parts[#parts + 1] = "info=" .. self:Describe(entry.info)
                 elseif type(info) == "table" then
-                    parts[#parts + 1] = "시전=" .. self:Fmt(info.castTime) .. " 사거리=" .. self:Fmt(info.minRange)
+                    parts[#parts + 1] = "cast time=" .. self:Fmt(info.castTime) .. " range=" .. self:Fmt(info.minRange)
                         .. "~" .. self:Fmt(info.maxRange)
                 else
-                    parts[#parts + 1] = "정보=<error: unexpected spell info shape>"
+                    parts[#parts + 1] = "info=<error: unexpected spell info shape>"
                 end
             end
             if entry.cost.status ~= "unsupported" then
                 if returnedNothing(entry.cost) then
-                    parts[#parts + 1] = "소모=보고 없음(무료이거나 주문 미확인, API는 구분 불가)"
+                    parts[#parts + 1] = "cost=unavailable (could be free or unknown)"
                 else
-                    parts[#parts + 1] = "소모=" .. (self:Describe(entry.cost) or self:Fmt(entry.cost.values[1]))
+                    parts[#parts + 1] = "cost=" .. (self:Describe(entry.cost) or self:Fmt(entry.cost.values[1]))
                 end
             end
             if entry.level.status ~= "unsupported" then
-                parts[#parts + 1] = "습득레벨=" .. (self:Describe(entry.level) or self:Fmt(entry.level.values[1]))
+                parts[#parts + 1] = "learned at level="
+                    .. (self:Describe(entry.level) or self:Fmt(entry.level.values[1]))
             end
             local desc = entry.description
             local descTag = self:Describe(desc)
@@ -419,83 +424,83 @@ end, function(self, section, out)
                 out:Add(head .. (#parts > 0 and (" " .. table.concat(parts, ", ")) or ""))
                 if desc.status ~= "unsupported" then
                     local text = self:Val(desc, 1)
-                    out:Add("    설명: " .. (descTag or clip(self, text)))
+                    out:Add("    Description: " .. (descTag or clip(self, text)))
                 end
             else
                 if desc.status ~= "unsupported" then
-                    parts[#parts + 1] = "설명=" .. (descTag or ("읽음(" .. #self:Val(desc, 1) .. "바이트)"))
+                    parts[#parts + 1] = "description=" .. (descTag or ("loaded (" .. #self:Val(desc, 1) .. " bytes)"))
                 end
                 out:Add(head .. (#parts > 0 and (" " .. table.concat(parts, ", ")) or ""))
             end
         end
         for _, bad in ipairs(section.lineErrors or {}) do
-            out:Add("- 기술 분류 " .. bad.index .. ": " .. (self:Describe(bad.info) or "<error: unexpected shape>"))
+            out:Add("- Skill line " .. bad.index .. ": " .. (self:Describe(bad.info) or "<error: unexpected shape>"))
         end
     end
 
     -- Equipment
     out:Add("")
-    out:Add("[장비 상세]")
+    out:Add("### Equipment details")
     local equipped, empty, unresolved = 0, 0, 0
     for _, item in ipairs(section.items or {}) do
         if item.occupied == true then equipped = equipped + 1
         elseif item.occupied == false then empty = empty + 1
         else unresolved = unresolved + 1 end
     end
-    out:Add("장비: 착용 " .. equipped .. ", 빈 슬롯 " .. empty .. ", 확인 불가 " .. unresolved
-        .. " — 전체 슬롯 " .. #(section.items or {}) .. "개 중 "
-        .. (unresolved == 0 and "모두 확인(완전)" or ("확인 불가 " .. unresolved .. "개(불완전)")))
+    out:Add("Equipped: " .. equipped .. ", empty slots: " .. empty .. ", unresolved: " .. unresolved
+        .. " / total slots: " .. #(section.items or {}) .. (unresolved == 0 and " (complete)" or " (incomplete)"))
     for _, item in ipairs(section.items or {}) do
         local head = "- " .. item.label
         if item.slotID == nil then
             out:Add(head .. ": " .. (self:Describe(item.slotInfo) or "<not_collected: slot ID is not a number>"))
         elseif item.occupied == false then
-            out:Add(head .. ": <empty slot: 링크·ID 모두 보고 없음>")
+            out:Add(head .. ": <empty slot: no link or item ID reported>")
         elseif item.occupied ~= true then
-            out:Add(head .. ": <not_collected: " .. (self:Describe(item.link) or "링크")
+            out:Add(head .. ": <not_collected: " .. (self:Describe(item.link) or "link")
                 .. (item.itemIDRead and (" / " .. (self:Describe(item.itemIDRead) or "")) or "") .. ">")
         else
             local linkText = self:Val(item.link, 1)
             local name = self:LinkInfo(linkText)
-            local parts = { (name and self:Clean(name) or "<not_collected: 이름 없음>") .. " (id=" .. item.itemID .. ")" }
+            local itemName = name and self:Clean(name) or "<not_collected: name unavailable>"
+            local parts = { itemName .. " (id=" .. item.itemID .. ")" }
             local stats = item.stats
             local statsTag = self:Describe(stats)
             if returnedNothing(stats) then
-                parts[#parts + 1] = "능력치=보고 없음(능력치가 없거나 미로딩, API는 구분 불가)"
+                parts[#parts + 1] = "stats=unavailable (none reported or still loading)"
             elseif statsTag then
-                parts[#parts + 1] = "능력치=" .. statsTag
+                parts[#parts + 1] = "stats=" .. statsTag
             elseif type(stats.values[1]) ~= "table" then
-                parts[#parts + 1] = "능력치=<error: unexpected stats shape>"
+                parts[#parts + 1] = "stats=<error: unexpected stats shape>"
             elseif not full then
                 local n = 0
                 for _ in pairs(stats.values[1]) do n = n + 1 end
-                parts[#parts + 1] = "능력치 " .. n .. "종"
+                parts[#parts + 1] = "Stat count: " .. n
             end
             local spellTag = self:Describe(item.spell)
             if returnedNothing(item.spell) then
-                parts[#parts + 1] = "아이템 주문=보고 없음(없거나 미로딩, API는 구분 불가)"
+                parts[#parts + 1] = "item spell=unavailable (none reported or still loading)"
             elseif spellTag then
-                parts[#parts + 1] = "아이템 주문=" .. spellTag
+                parts[#parts + 1] = "item spell=" .. spellTag
             else
-                parts[#parts + 1] = "아이템 주문=" .. self:Fmt(item.spell.values[1])
+                parts[#parts + 1] = "item spell=" .. self:Fmt(item.spell.values[1])
                     .. " (id=" .. self:Fmt(item.spell.values[2]) .. ")"
             end
             out:Add(head .. ": " .. table.concat(parts, ", "))
             if full then
                 local itemString = type(linkText) == "string" and string.match(linkText, "|H(item:[^|]*)|h")
-                out:Add("    링크: " .. (itemString or "<not_collected: no item string in link>"))
+                out:Add("    Link: " .. (itemString or "<not_collected: no item string in link>"))
                 if not statsTag and type(item.stats.values[1]) == "table" then
-                    out:Add("    능력치: " .. self:Fmt(item.stats.values[1]))
+                    out:Add("    Stats: " .. self:Fmt(item.stats.values[1]))
                 end
                 if item.descriptionSeenIn then
-                    out:Add("    아이템 주문 설명: 같은 주문 ID 설명은 위 '" .. item.descriptionSeenIn .. "' 항목 참조")
+                    out:Add("    Item spell description: see '" .. item.descriptionSeenIn .. "' for this spell ID")
                 elseif item.spellDescription and item.spellDescription.status ~= "unsupported" then
                     local text = self:Val(item.spellDescription, 1)
-                    out:Add("    아이템 주문 설명: "
+                    out:Add("    Item spell description: "
                         .. (self:Describe(item.spellDescription) or clip(self, text)))
                 end
             end
         end
     end
-    out:Add("툴팁 문구는 수집하지 않음 (호출 형태 근거 없음)")
+    out:Add("Tooltip text is not collected.")
 end)

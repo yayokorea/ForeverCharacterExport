@@ -447,30 +447,30 @@ local function learnedRecipesSection(self)
 end
 
 local function writeLearnedRecipes(self, learned, out)
-    out:Add("### 배운 제작법 (캐릭터 저장본)")
-    out:Add("범위: 제작 창에서 학습을 확인한 제작법 (observational). 전체 목록이나 총 제작법 수는 확인되지 않음.")
-    if #learned.entries == 0 then out:Add("<not_collected: 저장된 제작법 목록 없음>") end
+    out:Add("### Learned recipes (saved for this character)")
+    out:Add("Only recipes observed as learned are saved. The full recipe count is unknown.")
+    if #learned.entries == 0 then out:Add("<not_collected: no saved recipe list>") end
     for _, entry in ipairs(learned.entries) do
         out:Add(self:Fmt(entry.name) .. " (professionID " .. entry.professionID .. ")"
             .. " [stale snapshot captured " .. self:Date(entry.capturedAt) .. ", " .. self:Age(entry.capturedAt) .. "]"
-            .. " | 스킬라인 " .. entry.skillLineID .. " | 이번 관측 " .. entry.observedCount
-            .. "개 | 이전 관측에서 유지 " .. entry.retainedCount .. "개")
+            .. " | skill line " .. entry.skillLineID .. " | observed this scan: " .. entry.observedCount
+            .. " | retained from earlier scans: " .. entry.retainedCount)
         for _, recipe in ipairs(entry.recipes) do
             out:Add("- [recipeID " .. recipe.id .. "] " .. self:Fmt(recipe.name))
         end
     end
-    out:Add("제작 창 목록 확인: " .. learned.expectedCoverage)
+    out:Add("Crafting window coverage: " .. learned.expectedCoverage)
     for _, line in ipairs(learned.expected) do
         if line.capture == "missing" then
             out:Add("- " .. self:Fmt(line.name) .. " (professionID " .. line.professionID
-                .. "): <not_collected: 저장본 없음. 제작 창을 여세요>")
+                .. "): <not_collected: no snapshot saved. Open the crafting window>")
         end
     end
     if learned.lastScan then
         local scan = learned.lastScan
-        out:Add("최근 저장 시도 (" .. scan.event .. ", professionID " .. self:Fmt(scan.professionID) .. "): "
+        out:Add("Last save attempt (" .. scan.event .. ", professionID " .. self:Fmt(scan.professionID) .. "): "
             .. scan.result .. (scan.filter and (" (" .. scan.filter .. ")") or "")
-            .. (scan.observedCount and (" | 이번 관측 " .. scan.observedCount .. "개") or ""))
+            .. (scan.observedCount and (" | observed this scan: " .. scan.observedCount) or ""))
     end
 end
 
@@ -675,7 +675,7 @@ end
 
 Addon:RegisterCollector("professions", function(self)
     local section = {
-        scope = "캐릭터에 저장한 배운 제작법과 열린 전문기술 창의 라이브 상세. 숙련도는 skills 구역 담당",
+        scope = "Saved learned recipes and details from the open profession window. See Skills for skill levels.",
         observedAt = self:Timestamp(),
         limits = readLimits(self),
         items = {},
@@ -728,7 +728,7 @@ Addon:RegisterCollector("professions", function(self)
     return section
 end, function(self, section, out)
     local function yn(value)
-        if value == true then return "예" elseif value == false then return "아니오" end
+        if value == true then return "yes" elseif value == false then return "no" end
         return self:Fmt(value)
     end
     local function flag(label, result)
@@ -737,68 +737,70 @@ end, function(self, section, out)
     end
     local function seconds(value)
         value = math.floor(value)
-        if value >= 3600 then return math.floor(value / 3600) .. "시간 " .. math.floor((value % 3600) / 60) .. "분" end
-        if value >= 60 then return math.floor(value / 60) .. "분 " .. (value % 60) .. "초" end
-        return value .. "초"
+        if value >= 3600 then return math.floor(value / 3600) .. "h " .. math.floor((value % 3600) / 60) .. "m" end
+        if value >= 60 then return math.floor(value / 60) .. "m " .. (value % 60) .. "s" end
+        return value .. "s"
     end
 
-    out:Add("범위: " .. section.scope)
+    out:Add("Scope: " .. section.scope)
     writeLearnedRecipes(self, section.learnedRecipes, out)
-    out:Add("### 전문기술 창")
+    out:Add("### Profession window")
     local observed = self:Val(section.observedAt, 1)
-    out:Add("관측 시각: " .. self:Date(observed) .. " (" .. self:Age(observed) .. ") | 캐릭터 저장본 아님, 창이 열린 순간의 읽기")
+    out:Add("Observed at: " .. self:Date(observed) .. " (" .. self:Age(observed) .. ") | live window snapshot")
     local limits = section.limits
-    out:Add("제한: 상세 수준=" .. limits.detail .. " (summary=제작법 정보·제작 가능 수·쿨다운 / reagents=재료·부족량·조건 추가), "
-        .. "최대 " .. limits.maxRecipes .. "개 표시 (상한 " .. limits.hardMax .. "), 출처=" .. limits.source)
+    out:Add("Detail level: " .. limits.detail .. ". Summary covers recipe info, craftable count, and cooldowns. "
+        .. "Reagent detail adds materials, shortages, and requirements. "
+        .. "Display limit: " .. limits.maxRecipes .. " (maximum " .. limits.hardMax .. "), source=" .. limits.source)
 
     local window, prof = section.window, section.profession
-    local verdictText = { open = "열림", closed = "열려 있지 않음", conflict = "신호 충돌", unknown = "확인 불가" }
-    out:Add("창 상태: " .. verdictText[window.verdict] .. " | API 신호=" .. window.api .. " | 이벤트 신호=" .. window.events
-        .. (window.eventAt and (" (" .. self:Date(window.eventAt) .. ")") or "")
-        .. " | TRADE_SKILL_SHOW/CLOSE 등록=" .. self:Fmt(window.eventRegistration.TRADE_SKILL_SHOW) .. "/"
-        .. self:Fmt(window.eventRegistration.TRADE_SKILL_CLOSE)
-        .. " | LIST_UPDATE 등록=" .. self:Fmt(window.eventRegistration.TRADE_SKILL_LIST_UPDATE))
-    out:Result("선택된 전문기술 정보 (자식)", prof.child, function(value)
+    local verdictText = { open = "open", closed = "closed", conflict = "conflicting signals", unknown = "unknown" }
+    out:Add("Window status: " .. verdictText[window.verdict] .. " | API signal=" .. window.api
+        .. " | event signal=" .. window.events
+        .. (window.eventAt and (" (" .. self:Date(window.eventAt) .. ")") or ""))
+    out:Result("Selected profession (child skill line)", prof.child, function(value)
         if type(value) ~= "table" then return self:Fmt(value) end
         return self:Fmt(value.professionName) .. " (id " .. self:Fmt(value.professionID) .. ")"
     end)
-    out:Result("선택된 전문기술 정보 (기본)", prof.base, function(value)
+    out:Result("Selected profession (base skill line)", prof.base, function(value)
         if type(value) ~= "table" then return self:Fmt(value) end
         return self:Fmt(value.professionName) .. " (id " .. self:Fmt(value.professionID) .. ")"
     end)
     if prof.source then
-        out:Add("사용한 전문기술: " .. self:Fmt(prof.name) .. " (스킬라인 id " .. self:Fmt(prof.skillLineId) .. ", 유효 id "
-            .. self:Fmt(prof.effectiveId) .. ", 상위 " .. self:Fmt(prof.parentName) .. " " .. self:Fmt(prof.parentId)
-            .. ", 출처=" .. prof.source .. ")")
+        out:Add("Profession used: " .. self:Fmt(prof.name) .. " (skill line ID " .. self:Fmt(prof.skillLineId)
+            .. ", effective ID " .. self:Fmt(prof.effectiveId) .. ", parent " .. self:Fmt(prof.parentName)
+            .. " " .. self:Fmt(prof.parentId)
+            .. ", source=" .. prof.source .. ")")
     end
     if section.state then
-        out:State("제작 목록", section.state)
+        out:State("Recipe list", section.state)
         if section.window.verdict == "closed" then
-            out:Add("창 열리지 않음, 관측 없음: 제작법 0개라는 뜻이 아니라 읽지 않았다는 뜻입니다. "
-            .. "전문기술 책 페이지만 열려 있고 제작 목록이 선택되지 않았을 때도 같은 상태입니다. 제작 목록을 연 상태에서 다시 내보내세요.")
+            out:Add("Recipe data is unavailable while the crafting list is closed. "
+                .. "Open the crafting list and export again.")
         end
         return
     end
 
-    out:Add("### 데이터 소스")
+    out:Add("### Data source")
     local source = section.source
     local kindText = {
-        own = "이 캐릭터의 제작 목록으로 보임 (외부·NPC 신호가 모두 읽힌 거짓)",
-        linked = "링크로 본 다른 사람의 제작 목록 — 이 캐릭터의 제작법이 아님",
-        guild = "길드 제작 목록 — 이 캐릭터의 제작법이 아님",
-        npc = "NPC 제작 목록 — 이 캐릭터의 제작법이 아님",
-        mixed = "여러 외부 신호가 동시에 참 (" .. table.concat(source.active, ",") .. ") — 이 캐릭터의 제작법으로 간주하지 않음",
-        unknown = "확인 불가 — 일부 신호를 읽지 못해 이 캐릭터의 목록이라고 단정하지 않음",
+        own = "Appears to be this character's recipe list (all external source flags are false)",
+        linked = "Another character's linked recipe list",
+        guild = "Guild recipe list",
+        npc = "NPC recipe list",
+        mixed = "Multiple external source flags are active (" .. table.concat(source.active, ",")
+            .. "). Recipe ownership is unconfirmed.",
+        unknown = "Unknown (source flags unreadable, recipe ownership unconfirmed)",
     }
-    out:Add("데이터 소스: " .. kindText[source.kind])
-    out:Add("신호: " .. flag("길드 목록", source.guild) .. " | " .. flag("길드원 목록", source.guildMember) .. " | "
-        .. flag("링크 목록", source.linked) .. (source.linkedNamePresent and " (링크 대상 이름 있음, 기록 안 함)" or "")
-        .. " | " .. flag("NPC 제작", source.npc))
-    out:Add("준비 상태: " .. flag("IsTradeSkillReady", source.ready) .. " | "
+    out:Add("Data source: " .. kindText[source.kind])
+    out:Add("Source flags: " .. flag("Guild list", source.guild)
+        .. " | " .. flag("Guild member list", source.guildMember)
+        .. " | " .. flag("Linked list", source.linked) .. (source.linkedNamePresent and " (linked name omitted)" or "")
+        .. " | " .. flag("NPC crafting", source.npc))
+    out:Add("Readiness: " .. flag("IsTradeSkillReady", source.ready) .. " | "
         .. flag("IsDataSourceChanging", source.changing)
-        .. (self:Val(source.ready, 1) == false and " | 준비되지 않았을 수 있어 목록이 덜 채워졌을 수 있음" or ""))
+        .. (self:Val(source.ready, 1) == false and " | The recipe list may still be loading." or ""))
 
-    out:Add("### 필터")
+    out:Add("### Filters")
     local filters = section.filters
     local parts = {}
     for _, spec in ipairs(FILTER_APIS) do
@@ -806,15 +808,16 @@ end, function(self, section, out)
         local tag = self:Describe(result)
         parts[#parts + 1] = spec[1] .. "=" .. (tag or self:Fmt(result.values[1]))
     end
-    out:Add("읽은 필터: " .. table.concat(parts, " | "))
-    out:Add("활성 필터: " .. (#filters.summary.active > 0 and table.concat(filters.summary.active, ", ") or "없음(읽은 범위)")
-        .. " | 읽지 못한 필터 " .. filters.summary.unreadable .. "개")
-    out:Add("참고: Forever 창은 목록을 만들 때마다 미학습 제작법 숨김(SetShowUnlearned(false))을 적용하므로 기본 목록은 배운 것만입니다.")
+    out:Add("Filters read: " .. table.concat(parts, " | "))
+    local activeFilters = #filters.summary.active > 0 and table.concat(filters.summary.active, ", ") or "none observed"
+    out:Add("Active filters: " .. activeFilters .. " | unreadable filters: " .. filters.summary.unreadable)
+    -- Forever applies SetShowUnlearned(false) when building the list.
+    out:Add("The game hides unlearned recipes by default when it builds the list.")
 
-    out:Add("### 제작법")
+    out:Add("### Recipes")
     local list = section.list
     if list.state then
-        out:State("제작 목록", list.state)
+        out:State("Recipe list", list.state)
         return
     end
     local listTag = self:Describe(list.api)
@@ -822,25 +825,26 @@ end, function(self, section, out)
         out:Add("GetFilteredRecipeIDs: " .. listTag)
         return
     end
-    out:Add("완전성: 필터된 목록입니다 — 전문기술의 전체 제작법이 아닙니다 (검색·분류·슬롯·학습 여부·스킬라인 필터가 적용된 창 기준).")
+    out:Add("Recipes reflect the window's search, category, slot, learned status, and skill line filters.")
     local modeText = {
-        applied = "적용 (스킬라인 밖 제작법 제외)",
-        not_applied = "미적용 (검색 중이거나 NPC 제작)",
-        unknown = "판단 불가 (검색어/NPC 신호를 읽지 못함) — 제외하지 않고 표시만 함",
-        unavailable = "IsRecipeInSkillLine 사용 불가 — 제외하지 않음",
+        applied = "applied (excludes other skill lines)",
+        not_applied = "off during search or NPC crafting",
+        unknown = "unknown (search or NPC flag unreadable, no skill line exclusions)",
+        unavailable = "unavailable. No skill line exclusions",
     }
-    out:Add("필터된 ID " .. list.total .. "개 중 스킬라인 제외 " .. list.excluded .. "개, 표시 후보 " .. list.eligible
-        .. "개 (스킬라인 필터: " .. modeText[list.mode] .. ", 스킬라인 판정 못 읽음 " .. list.unreadable
-        .. ", 잘못된 ID " .. list.invalid .. ", 중복 " .. list.duplicates .. ")")
+    out:Add("Filtered recipe IDs: " .. list.total .. ", excluded by skill line: " .. list.excluded
+        .. ", eligible to show: " .. list.eligible
+        .. " (skill line filter: " .. modeText[list.mode] .. ", unreadable skill line checks: " .. list.unreadable
+        .. ", invalid IDs: " .. list.invalid .. ", duplicates: " .. list.duplicates .. ")")
     if list.eligible == 0 then
-        out:Add("<empty: 현재 창의 필터된 목록이 비어 있음 [C_TradeSkillUI.GetFilteredRecipeIDs]> 전체 제작법이 없다는 뜻이 아님")
+        out:Add("<empty: no recipes match the current window filters>")
         return
     end
     if list.truncated then
-        out:Add("표시 " .. list.shown .. " / " .. list.eligible .. " — 잘림(truncated): 나머지 "
-            .. (list.eligible - list.shown) .. "개는 읽지 않음 (API 반환 순서의 앞부분)")
+        out:Add("Shown: " .. list.shown .. " / " .. list.eligible .. " (truncated, "
+            .. (list.eligible - list.shown) .. " later recipes unread)")
     else
-        out:Add("표시 " .. list.shown .. " / " .. list.eligible .. " — 필터된 목록 안에서는 모두 표시(complete within filter)")
+        out:Add("Shown: " .. list.shown .. " / " .. list.eligible .. " (complete within current filters)")
     end
 
     local noCooldownValue = false
@@ -848,21 +852,22 @@ end, function(self, section, out)
         local head = "- [recipeID " .. recipe.id .. "] "
         local infoTag = self:Describe(recipe.info)
         if infoTag then
-            out:Add(head .. "제작법 정보: " .. infoTag)
+            out:Add(head .. "Recipe info: " .. infoTag)
         else
             local info = recipe.info.values[1]
             if type(info) ~= "table" then
                 out:Add(head .. "<error: unexpected return type " .. type(info) .. " ["
                     .. tostring(recipe.info.api) .. "]>")
             else
-                local line = head .. self:Fmt(info.name) .. " | 학습=" .. yn(info.learned) .. " | 숙련 상승 가능="
-                    .. yn(info.canSkillUp) .. " | 난이도(원시)=" .. self:Fmt(info.relativeDifficulty)
-                    .. " | 제작 가능 표시=" .. yn(info.craftable)
+                local line = head .. self:Fmt(info.name) .. " | learned=" .. yn(info.learned)
+                    .. " | can grant skill-up=" .. yn(info.canSkillUp)
+                    .. " | difficulty (raw)=" .. self:Fmt(info.relativeDifficulty)
+                    .. " | craftable=" .. yn(info.craftable)
                 if info.disabled == true then
-                    line = line .. " | 비활성: " .. self:Fmt(info.disabledReason)
+                    line = line .. " | Disabled: " .. self:Fmt(info.disabledReason)
                 end
                 if info.previousRecipeID ~= nil or info.nextRecipeID ~= nil then
-                    line = line .. " | 이전/다음 랭크 ID=" .. self:Fmt(info.previousRecipeID) .. "/"
+                    line = line .. " | previous/next rank IDs=" .. self:Fmt(info.previousRecipeID) .. "/"
                         .. self:Fmt(info.nextRecipeID)
                 end
                 out:Add(line)
@@ -874,7 +879,7 @@ end, function(self, section, out)
         if derived == nil then
             local schematicTag = recipe.schematic and self:Describe(recipe.schematic)
             bagText = recipe.schematic and ("<not_collected: " .. (schematicTag or "schematic not derived") .. ">")
-                or "계산 안 함(summary)"
+                or "skipped in summary"
         elseif derived.bagCrafts ~= nil then
             bagText = tostring(derived.bagCrafts)
         else
@@ -889,16 +894,17 @@ end, function(self, section, out)
             local v = recipe.cooldown.values
             local cooldown, isDay, charges, maxCharges = v[1], v[2], v[3], v[4]
             if type(cooldown) == "number" then
-                cooldownText = "남은 " .. seconds(cooldown) .. (isDay == true and " (일 단위 쿨다운: 자정 기준)" or "")
+                cooldownText = "remaining " .. seconds(cooldown)
+                    .. (isDay == true and " (daily reset at midnight)" or "")
             elseif cooldown == nil then
-                cooldownText = "없음(API가 시간을 주지 않음)"
+                cooldownText = "no duration reported"
             else
                 cooldownText = "<error: cooldown " .. type(cooldown) .. ">"
             end
             if type(charges) == "number" and type(maxCharges) == "number" and maxCharges > 0 then
-                cooldownText = cooldownText .. " | 충전 " .. charges .. "/" .. maxCharges
+                cooldownText = cooldownText .. " | charges " .. charges .. "/" .. maxCharges
             end
-            cooldownText = cooldownText .. " (관측 시점 기준)"
+            cooldownText = cooldownText .. " (at capture)"
         end
         local requirementText, requirementLine
         if recipe.requirements then
@@ -909,7 +915,7 @@ end, function(self, section, out)
             elseif type(requirements) ~= "table" then
                 requirementLine = "<error: unexpected return type " .. type(requirements) .. ">"
             elseif #requirements == 0 then
-                requirementText = "조건 없음(API 반환 목록이 빈 표)"
+                requirementText = "no requirements reported"
             else
                 local items = {}
                 for index, requirement in ipairs(requirements) do
@@ -917,66 +923,70 @@ end, function(self, section, out)
                         items[#items + 1] = "..."
                         break
                     end
-                    items[#items + 1] = type(requirement) == "table" and (self:Fmt(requirement.name) .. " (충족="
-                        .. yn(requirement.met) .. ", 유형(원시)=" .. self:Fmt(requirement.type) .. ")") or "<error>"
+                    items[#items + 1] = type(requirement) == "table" and (self:Fmt(requirement.name) .. " (met="
+                        .. yn(requirement.met) .. ", type (raw)=" .. self:Fmt(requirement.type) .. ")") or "<error>"
                 end
                 requirementLine = table.concat(items, " / ")
             end
         end
-        local derivedOutput = derived and derived.outputItemID ~= nil and (" | 결과 itemID "
+        local derivedOutput = derived and derived.outputItemID ~= nil and (" | output itemID "
             .. self:Fmt(derived.outputItemID) .. " x" .. self:Fmt(derived.quantityMin)
             .. (derived.quantityMax ~= derived.quantityMin and ("-" .. self:Fmt(derived.quantityMax)) or "")) or ""
-        out:Add("    제작 가능 수: API " .. (craftTag or self:Fmt(recipe.craftable.values[1]))
-            .. " (은행 포함 여부 미검증) | 가방 기준 계산 " .. bagText .. " | 쿨다운: " .. cooldownText
+        out:Add("    Craftable count: API " .. (craftTag or self:Fmt(recipe.craftable.values[1]))
+            .. " (bank inclusion unconfirmed) | bags estimate: " .. bagText .. " | Cooldown: " .. cooldownText
             .. (requirementText and (" | " .. requirementText) or "") .. derivedOutput)
-        if requirementLine then out:Add("    조건: " .. requirementLine) end
+        if requirementLine then out:Add("    Requirements: " .. requirementLine) end
 
         if recipe.deriveState then
-            out:State("    재료 분석", recipe.deriveState)
+            out:State("    Reagent analysis", recipe.deriveState)
         elseif not derived and recipe.schematic then
-            out:Add("    재료: " .. (self:Describe(recipe.schematic) or "<not_collected: schematic not derived>"))
+            out:Add("    Reagents: " .. (self:Describe(recipe.schematic) or "<not_collected: schematic not derived>"))
         elseif derived then
             local schematicTag = nil
             if derived.state then schematicTag = self:Describe(derived.state) end
-            if schematicTag then out:Add("    재료: " .. schematicTag) end
+            if schematicTag then out:Add("    Reagents: " .. schematicTag) end
             for _, entry in ipairs(derived.slots) do
                 if entry.malformed then
-                    out:Add("    재료칸 " .. entry.index .. ": <error: unexpected slot shape>")
+                    out:Add("    Reagent slot " .. entry.index .. ": <error: unexpected slot shape>")
                 else
                     local names = {}
                     for _, item in ipairs(entry.reagents) do
                         if item.kind == "item" then
                             local facts = section.items[item.id]
                             local name = facts and self:Val(facts.name, 1)
-                            local label = type(name) == "string" and self:Clean(name) or "이름 못 읽음"
+                            local label = type(name) == "string" and self:Clean(name) or "name unavailable"
                             names[#names + 1] = label .. " (itemID "
-                                .. item.id .. ") 보유 " .. (item.owned ~= nil and item.owned or "<not_collected>")
+                                .. item.id .. ") owned " .. (item.owned ~= nil and item.owned or "<not_collected>")
                         elseif item.kind == "currency" then
-                            names[#names + 1] = "화폐 currencyID " .. item.id .. " (수량 읽지 않음)"
+                            names[#names + 1] = "currency ID " .. item.id .. " (quantity not read)"
                         else
                             names[#names + 1] = "<error: malformed reagent>"
                         end
                     end
                     local need = type(entry.quantity) == "number" and entry.quantity or "?"
-                    local kind = entry.required == true and "필수" or (entry.required == false and "선택" or "필수 여부 불명")
+                    local kind = entry.required == true and "required"
+                        or (entry.required == false and "optional" or "requirement unknown")
                     local shortage
                     if entry.shortage ~= nil then
-                        shortage = entry.shortage > 0 and ("부족 " .. entry.shortage) or "충분"
+                        shortage = entry.shortage > 0 and ("short by " .. entry.shortage) or "enough"
                     else
-                        shortage = "부족량 <not_collected>"
+                        shortage = "shortage <not_collected>"
                     end
-                    out:Add("    재료칸 " .. entry.index .. " [" .. kind .. ", 유형(원시)=" .. self:Fmt(entry.reagentType)
-                        .. "] 필요 " .. need .. " | " .. shortage .. " | " .. table.concat(names, " / ")
-                        .. (entry.reagentsTruncated and " | 대체 재료 일부만 읽음" or ""))
+                    out:Add("    Reagent slot " .. entry.index .. " [" .. kind
+                        .. ", type (raw)=" .. self:Fmt(entry.reagentType) .. "] need " .. need
+                        .. " | " .. shortage .. " | " .. table.concat(names, " / ")
+                        .. (entry.reagentsTruncated and " | alternative reagents truncated" or ""))
                 end
             end
-            if derived.slotsTruncated then out:Add("    재료칸이 " .. MAX_SLOTS .. "개를 넘어 나머지는 읽지 않음") end
+            if derived.slotsTruncated then
+                out:Add("    Reagent slots truncated at " .. MAX_SLOTS)
+            end
         end
     end
     if noCooldownValue then
-        out:Add("참고: GetRecipeCooldown이 값을 반환하지 않은 제작법이 있습니다. Blizzard UI는 값이 없으면 쿨다운 없음으로 다루지만"
-            .. "(Professions.lua:1571-1574) 이 애드온은 그렇게 단정하지 않고 not_collected로 둡니다.")
+        -- Missing cooldowns are shown as absent in Blizzard Professions.lua:1571-1574.
+        out:Add("Some cooldowns were unavailable. A missing value leaves cooldown status unknown.")
     end
-    out:Add("참고: '가방 기준 계산'은 C_Item.GetItemCount(itemID, includeBank=false)로 센 보유량을 재료칸 필요량으로 나눈 값입니다. "
-        .. "도구·조건·쿨다운은 반영하지 않으며, 착용 중인 아이템이 세어지는지는 미검증입니다.")
+    out:Add("The bags estimate uses owned quantities without the bank. It excludes tools, requirements, "
+        .. "and cooldowns. Inclusion of equipped items is unconfirmed.")
 end)

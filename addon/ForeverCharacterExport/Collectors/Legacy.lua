@@ -499,10 +499,11 @@ end, function(self, section, out)
         .. "'earned by this character' = wasEarnedByMe)")
     out:Result("observed at (server epoch)", section.observedAt)
     if section.detailFull then
-        out:Add("상세 수준: 전체 (모든 도전 카테고리의 도전을 나열, 상한 " .. tostring(limits.challengesFull) .. "개)")
+        out:Add("Detail level: full (all challenge categories, up to "
+            .. tostring(limits.challengesFull) .. " challenges)")
     else
-        out:Add("상세 수준: 요약 (카테고리별 건수 표 + 내 직업/내 전문기술 카테고리의 도전만 자세히; "
-            .. "전체는 설정 창에서 켬)")
+        out:Add("Detail level: summary (counts by category, details for your class and professions). "
+            .. "Enable full detail in Settings.")
     end
     if section.constants then out:State("Constants.LegacyConsts", section.constants) end
     out:Result("Blizzard_LegacySystem UI addon loaded (informational; reads below do not need it)", section.uiLoaded,
@@ -732,8 +733,8 @@ end, function(self, section, out)
         .. (ch.categoriesTruncated and " (TRUNCATED)" or " (complete)"))
     if not ch.full then
         local skillTag = ch.skills and ch.skills.state and self:Describe(ch.skills.state)
-        out:Add("내 전문기술/기술 이름과 일치한 카테고리: " .. tostring(ch.professionMatches or 0)
-            .. "개 (이름 문자열 일치 방식, 같은 이름이 아니면 못 찾음)" .. (skillTag and (" " .. skillTag) or ""))
+        out:Add("Categories matching your profession or skill names: " .. tostring(ch.professionMatches or 0)
+            .. " (exact name matches only)" .. (skillTag and (" " .. skillTag) or ""))
     end
     for _, category in ipairs(ch.categories) do
         local infoTag, countTag = self:Describe(category.info), self:Describe(category.counts)

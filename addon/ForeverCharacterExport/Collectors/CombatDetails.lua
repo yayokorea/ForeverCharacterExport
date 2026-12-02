@@ -77,9 +77,9 @@ local UNARMED_SKILL = 162 -- Stats:688, empty slot rule
 local FERAL_SKILL = 3014 -- Stats:40
 
 local WEAPON_SLOTS = {
-    { name = "MainHandSlot", label = "주무기", isMainHand = true },
-    { name = "SecondaryHandSlot", label = "보조무기" },
-    { name = "RangedSlot", label = "원거리" },
+    { name = "MainHandSlot", label = "Main hand", isMainHand = true },
+    { name = "SecondaryHandSlot", label = "Off hand" },
+    { name = "RangedSlot", label = "Ranged" },
 }
 
 local function unavailable(self, status, reason, api)
@@ -121,10 +121,10 @@ local function readResistances(self, unit)
     return list
 end
 
--- UI total shown on the pet pane: owner hit (rating bonus + modifier) plus the pet's own modifier (Stats:530-535).
+-- PaperDollFrameStats.lua:530-535: owner hit (rating bonus and modifier) plus the pet modifier.
 -- A computed value; every input is kept so it can be audited.
 local function computePetHit(self, pet)
-    local api = "computed (70790 UI formula, PaperDollFrameStats.lua:530-535)"
+    local api = "calculated pet hit"
     local inputs = {
         ownerMeleeRating = isNumber(_G.CR_HIT_MELEE) and self:Probe("GetCombatRatingBonus", _G.CR_HIT_MELEE)
             or unavailable(self, "not_collected", "constant CR_HIT_MELEE is not defined", "GetCombatRatingBonus"),
@@ -150,16 +150,16 @@ local function computePetHit(self, pet)
     return { status = "ok", api = api, values = { n = 3, melee, spell, math.max(melee, spell) } }
 end
 
--- Stats:146-165. Returns a result-like node. Never uses the UI's "return 0" for the not-applicable case.
+-- PaperDollFrameStats.lua:146-165. Keep inapplicable results distinct from zero regeneration.
 local function computePetManaRegen(self, ctx, pet)
-    local api = "computed (70790 UI formula, PaperDollFrameStats.lua:146-165)"
+    local api = "estimated pet mana regeneration"
     local class = ctx.classToken
     if type(class) ~= "string" then
         return unavailable(self, "not_collected", "player class token unread; formula applicability unknown", api)
     end
     if class ~= "WARLOCK" then
-        local note = unavailable(self, "empty", "not applicable: the 70790 UI shows this stat only for WARLOCK "
-            .. "(Stats:148); player class is " .. class, api)
+        local note = unavailable(self, "empty",
+            "this estimate applies to warlock pets only. Player class: " .. class, api)
         note.info = true
         return note
     end
@@ -174,8 +174,8 @@ local function computePetManaRegen(self, ctx, pet)
         return unavailable(self, "not_collected", "pet mana max not read as a number", api)
     end
     if maxValue <= 0 then
-        local note = unavailable(self, "empty", "not applicable: pet mana max is " .. maxValue
-            .. "; the 70790 UI hides this stat (Stats:148)", api)
+        local note = unavailable(self, "empty",
+            "this estimate requires a pet mana pool. Maximum pet mana: " .. maxValue, api)
         note.info = true
         return note
     end
@@ -262,7 +262,7 @@ local function skillSummary(self, skillLineID)
         rank = info.rank, modifier = info.modifier, maxRank = info.maxRank } } }
 end
 
--- Stats:681-700 rule for one slot. Returns a plain record; the link outcome is in kind/state, never a guessed skill.
+-- PaperDollFrameStats.lua:681-715 maps each equipped slot to its weapon skill.
 local function weaponSlot(self, ctx, slot)
     local rec = { slotName = slot.name, label = slot.label }
     rec.slotInfo = self:Probe("C_PaperDollInfo.GetInventorySlotInfo", slot.name)
@@ -285,7 +285,7 @@ local function weaponSlot(self, ctx, slot)
         end
         if ctx.form ~= 0 then
             rec.kind, rec.skillLineID = "skill", FERAL_SKILL
-            rec.basis = "druid shapeshift form " .. ctx.form .. " (Stats:683-684)"
+            rec.basis = "druid shapeshift form " .. ctx.form
             rec.skill = skillSummary(self, FERAL_SKILL)
             return rec
         end
@@ -300,12 +300,11 @@ local function weaponSlot(self, ctx, slot)
         rec.emptyEvidence = "GetInventoryItemID returned no value for a valid slot ID"
         if slot.isMainHand then
             rec.kind, rec.skillLineID = "skill", UNARMED_SKILL
-            rec.basis = "empty main-hand: UI fallback rule (Stats:687-689)"
+            rec.basis = "unarmed with an empty main hand"
             rec.skill = skillSummary(self, UNARMED_SKILL)
         else
             rec.kind = "empty"
-            rec.note = "slot empty; the UI rule would return skill " .. UNARMED_SKILL
-                .. " for any empty slot (Stats:687-689), which is not recorded as this slot's skill"
+            rec.note = "slot empty"
         end
         return rec
     end
@@ -329,7 +328,7 @@ local function weaponSlot(self, ctx, slot)
     if classID ~= weaponClass then
         rec.kind = "no_skill"
         rec.note = "equipped item is not a weapon (classID " .. classID
-            .. "); the UI links no weapon skill (Stats:693-695)"
+            .. ")"
         return rec
     end
     local map = subclassMap()
@@ -341,19 +340,18 @@ local function weaponSlot(self, ctx, slot)
     local row = map[subClassID]
     if not row then
         rec.kind = "no_skill"
-        rec.note = "weapon subclass " .. subClassID .. " has no entry in the UI's subclass table (Stats:22-38)"
+        rec.note = "weapon subclass " .. subClassID .. " has no mapped weapon skill"
         return rec
     end
     rec.kind, rec.skillLineID = "skill", row.skillLineID
-    rec.basis = "weapon subclass " .. row.name .. " (Stats:22-38, 697)"
+    rec.basis = "weapon subclass " .. row.name
     rec.skill = skillSummary(self, row.skillLineID)
     return rec
 end
 
 local function collect(self)
     local section = {
-        scope = "player and current pet unit snapshot; pet values are read with the pet unit or pet-specific APIs, "
-            .. "never copied from player values; weapon skill link follows the 70790 UI rule",
+        scope = "Player and current pet combat snapshot. Weapon skill mapping follows the in-game character panel.",
         capturedAt = self:Timestamp(),
     }
     local ctx = {}
@@ -405,97 +403,99 @@ end
 local function formatPetManaRegen(self, out, node)
     local tag = self:Describe(node)
     if tag then
-        out:Add("소환수 마나 재생 (70790 UI 계산값): " .. tag)
+        out:Add("Pet mana regeneration (estimated): " .. tag)
         return
     end
     local i = node.inputs
-    out:Add("소환수 마나 재생 (70790 UI 계산값, 직접 관측값 아님): MP5 " .. num(node.values[1]))
-    out:Add(string.format("  입력: 직업=%s 소환수 마나 최대=%s 소환수 계열 ID=%s (임프 ID %s) 계수=%s "
-        .. "주인 지능(유효)=%s", i.playerClass, num(i.petManaMax), num(i.petFamilyID), num(i.impFamilyID),
+    out:Add("Pet mana regeneration (estimated): MP5 " .. num(node.values[1]))
+    out:Add(string.format("  Inputs: class=%s max pet mana=%s pet family ID=%s (imp ID %s) coefficient=%s "
+        .. "owner effective intellect=%s", i.playerClass, num(i.petManaMax), num(i.petFamilyID), num(i.impFamilyID),
         num(i.coefficient), num(i.ownerEffectiveIntellect)))
-    out:Add("  공식: " .. i.formula .. " (PaperDollFrameStats.lua:146-165); 플레이어 GetManaRegen 값은 쓰지 않음")
+    out:Add("  Formula: " .. i.formula .. " (uses pet mana or owner intellect, depending on pet family)")
 end
 
 local function formatPet(self, section, out)
     local pet = section.pet
-    out:Add("### 소환수 전투 능력치 (unit \"pet\"; 플레이어 값 복사 아님)")
+    out:Add("### Pet combat stats")
     out:Result("UnitExists('pet')", pet.exists)
     if pet.unit then
-        out:State("소환수 유닛", pet.unit)
+        out:State("Pet unit", pet.unit)
         return
     end
-    out:Result("이름", pet.name)
-    out:Result("계열 (UnitCreatureFamily)", pet.family, function(value, values)
+    out:Result("Name", pet.name)
+    out:Result("Family", pet.family, function(value, values)
         return self:Fmt(value) .. " (id " .. self:Fmt(values[2]) .. ")"
     end)
-    out:Result("방어도 UnitArmor", pet.armor, function(_, values)
+    out:Result("Armor", pet.armor, function(_, values)
         return string.format("effective=%s base=%s real=%s bonus=%s", num(values[2]), num(values[1]), num(values[3]),
             num(values[4]))
     end)
-    out:Result("피해 UnitDamage", pet.damage, function(_, values)
-        return string.format("%s-%s, 물리 보너스 +%s/%s, 배수 %s", num(values[1]), num(values[2]), num(values[5]),
-            num(values[6]), num(values[7]))
+    out:Result("Damage", pet.damage, function(_, values)
+        return string.format("%s-%s, physical bonus +%s/%s, multiplier %s",
+            num(values[1]), num(values[2]), num(values[5]), num(values[6]), num(values[7]))
     end)
-    out:Result("공격 속도 UnitAttackSpeed", pet.attackSpeed, function(value, values)
+    out:Result("Attack speed", pet.attackSpeed, function(value, values)
         local text = "mainhand=" .. num(value)
         if values[2] ~= nil then text = text .. " offhand=" .. num(values[2]) end
         if values[3] ~= nil then text = text .. " ranged=" .. num(values[3]) end
         return text
     end)
-    out:Result("공격력 UnitAttackPower", pet.attackPower, function(value, values)
+    out:Result("Attack power", pet.attackPower, function(value, values)
         return string.format("base=%s posBuff=%s negBuff=%s", num(value), num(values[2]), num(values[3]))
     end)
-    out:Result("주문력 GetPetSpellBonusDamage", pet.spellPower, num)
-    out:Result("명중 보정 GetPetHitChanceModifier (소환수 자체값)", pet.hitModifier, pct)
-    out:Result("주문 명중 보정 GetPetSpellHitChanceModifier (소환수 자체값)", pet.spellHitModifier, pct)
-    out:Result("UI 표시 명중 합계 (계산값: 주인 명중 + 소환수 보정)", pet.hitTotal, function(value, values)
-        return string.format("근접/원거리=%s 주문=%s UI 표시(최대)=%s", pct(value), pct(values[2]), pct(values[3]))
+    out:Result("Spell power", pet.spellPower, num)
+    out:Result("Pet hit modifier", pet.hitModifier, pct)
+    out:Result("Pet spell hit modifier", pet.spellHitModifier, pct)
+    out:Result("Total pet hit (calculated from owner hit and pet modifier)", pet.hitTotal, function(value, values)
+        return string.format("melee/ranged=%s spell=%s highest=%s", pct(value), pct(values[2]), pct(values[3]))
     end)
     if pet.hitInputs then
         local h = pet.hitInputs
-        out:Add("  명중 합계 입력(주인 값): 근접 등급 보너스=" .. (self:Describe(h.ownerMeleeRating)
-            or pct(self:Val(h.ownerMeleeRating, 1))) .. " 근접 보정=" .. (self:Describe(h.ownerMeleeModifier)
-            or pct(self:Val(h.ownerMeleeModifier, 1))) .. " 주문 등급 보너스=" .. (self:Describe(h.ownerSpellRating)
-            or pct(self:Val(h.ownerSpellRating, 1))) .. " 주문 보정=" .. (self:Describe(h.ownerSpellModifier)
+        out:Add("  Owner hit inputs: melee rating bonus=" .. (self:Describe(h.ownerMeleeRating)
+            or pct(self:Val(h.ownerMeleeRating, 1))) .. " melee modifier=" .. (self:Describe(h.ownerMeleeModifier)
+            or pct(self:Val(h.ownerMeleeModifier, 1))) .. " spell rating bonus=" .. (self:Describe(h.ownerSpellRating)
+            or pct(self:Val(h.ownerSpellRating, 1))) .. " spell modifier=" .. (self:Describe(h.ownerSpellModifier)
             or pct(self:Val(h.ownerSpellModifier, 1))))
     end
-    out:Result("치명타 GetPetCritChance", pet.crit, function(value, values)
-        return string.format("근접=%s 주문=%s", pct(value), pct(values[2]))
+    out:Result("Critical strike", pet.crit, function(value, values)
+        return string.format("melee=%s spell=%s", pct(value), pct(values[2]))
     end)
-    out:Result("가속(근접) GetPetMeleeHaste", pet.meleeHaste, pct)
-    out:Result("가속(주문) UnitSpellHaste('pet')", pet.spellHaste, pct)
-    out:Result("회피 GetPetDodgeChance", pet.dodge, pct)
-    out:Result("방어 숙련 UnitDefenseSkill('pet') [UI가 pet으로 호출하지 않음: 게임 내 확인 필요]", pet.defense,
+    out:Result("Melee haste", pet.meleeHaste, pct)
+    out:Result("Spell haste", pet.spellHaste, pct)
+    out:Result("Dodge", pet.dodge, pct)
+    out:Result("Defense skill (pet value unconfirmed in game)", pet.defense,
         function(value, values)
             return string.format("base=%s modifier=%s", num(value), num(values[2]))
         end)
-    resistLines(out, "저항 UnitResistance('pet', school) [UI가 pet으로 호출하지 않음: 게임 내 확인 필요]",
+    resistLines(out, "Resistances (pet values unconfirmed in game)",
         pet.resistances)
     formatPetManaRegen(self, out, pet.manaRegen)
-    out:Add("note: 숙련(expertise)은 70790 UI가 소환수 창에 주인 값(GetExpertise)을 보여 주므로 소환수 값으로 기록하지 "
-        .. "않음. 소환수 생명력/자원은 pet 구역, 재생 속도는 소환수 전용 API가 없어 수집하지 않음.")
+    out:Add("The pet panel shows the owner's expertise. Pet expertise is omitted.")
+    out:Add("See the Pet section for pet health and resources. Direct pet regeneration rates are unavailable.")
 end
 
 local function formatPlayer(section, out)
     local p = section.player
-    out:Add("### 플레이어 전투 세부값 (character 구역에 없는 항목)")
-    out:Result("쌍수 IsDualWielding", p.dualWielding)
-    out:Result("보조무기 명중 보정 GetOffhandHitModifier", p.offhandHitModifier, pct)
-    out:Add("  (UI 표시 보조무기 명중 = character 구역의 근접 명중 등급 보너스 + 이 보정, Stats:525)")
-    out:Result("방패 막기 수치 GetShieldBlock (UI가 '막기량'과 '방어도 감소'로 서로 다르게 설명: 게임 내 확인 필요)",
+    out:Add("### Additional player combat stats")
+    out:Result("Dual wielding", p.dualWielding)
+    out:Result("Off-hand hit modifier", p.offhandHitModifier, pct)
+    -- Off-hand hit display: PaperDollFrameStats.lua:525.
+    out:Add("Off-hand hit combines this modifier with the melee hit rating bonus in the Character section.")
+    -- Conflicting block descriptions: PaperDollFrameStats.lua:530-535.
+    out:Result("Shield block (the UI describes both block amount and armor reduction)",
         p.shieldBlock, num)
-    out:Result("보조무기가 방패 C_PaperDollInfo.OffhandHasShield", p.offhandHasShield)
-    resistLines(out, "저항 UnitResistance('player', school)", p.resistances)
-    out:Result("생명력 재생 GetHealthRegen", p.healthRegen, function(value, values)
-        return string.format("healthRegen=%s combatHealthRegen=%s (API 원본값; UI는 5를 곱해 5초당으로 표시)",
+    out:Result("Shield in off hand", p.offhandHasShield)
+    resistLines(out, "Resistances", p.resistances)
+    out:Result("Health regeneration", p.healthRegen, function(value, values)
+        return string.format("healthRegen=%s combatHealthRegen=%s (raw rates, displayed in game per 5 seconds)",
             num(value), num(values[2]))
     end)
-    out:Result("정신 기반 생명력 재생 GetHealthRegenFromSpirit", p.healthRegenFromSpirit, function(value, values)
-        return string.format("healthRegen=%s combatHealthRegen=%s (원본값; UI는 앉아 있다고 가정해 0.75와 5를 곱함)",
+    out:Result("Health regeneration from spirit", p.healthRegenFromSpirit, function(value, values)
+        return string.format("healthRegen=%s combatHealthRegen=%s (raw rates, UI applies 0.75 x 5 assuming seated)",
             num(value), num(values[2]))
     end)
-    out:Result("정신 기반 마나 재생 GetManaRegenFromSpirit", p.manaRegenFromSpirit, function(value, values)
-        return string.format("powerRegen=%s combatPowerRegen=%s (원본값)", num(value), num(values[2]))
+    out:Result("Mana regeneration from spirit", p.manaRegenFromSpirit, function(value, values)
+        return string.format("powerRegen=%s combatPowerRegen=%s (raw rates)", num(value), num(values[2]))
     end)
 end
 
@@ -506,13 +506,13 @@ local function formatSkillLink(self, out, rec)
         return
     end
     if rec.kind == "empty" or rec.kind == "no_skill" then
-        out:Add(label .. ": 연결된 무기 숙련 없음 - " .. rec.note)
+        out:Add(label .. ": No associated weapon skill. " .. rec.note)
         return
     end
     local skill = rec.skill
     local tag = self:Describe(skill)
     if tag then
-        out:Add(label .. ": skillLineID " .. rec.skillLineID .. " (" .. rec.basis .. ") 숙련 정보: " .. tag)
+        out:Add(label .. ": skillLineID " .. rec.skillLineID .. " (" .. rec.basis .. ") skill data: " .. tag)
         return
     end
     local info = skill.values[1]
@@ -521,23 +521,23 @@ local function formatSkillLink(self, out, rec)
 end
 
 local function formatWeapons(self, section, out)
-    out:Add("### 장착 무기 숙련 연결 (70790 UI 규칙, PaperDollFrameStats.lua:681-715)")
+    out:Add("### Equipped weapon skills")
     for _, rec in ipairs(section.weaponSkills) do formatSkillLink(self, out, rec) end
-    out:Add("note: 숙련 수치는 API 값 그대로이며 전체 목록은 skills 구역. 변신 규칙(3014)과 비무기 슬롯 처리는 "
-        .. "UI 코드 기준이고 게임 내 대조는 필요함.")
+    out:Add("Skill values are raw API results. See the Skills section for the full list.")
+    out:Add("Weapon skill mapping for shapeshift forms and non-weapon slots still needs in-game confirmation.")
 end
 
 local function format(self, section, out)
-    out:Add("### 관측 맥락")
-    out:Add("수집 시각: " .. (self:Describe(section.capturedAt) or self:Date(self:Val(section.capturedAt, 1))))
-    out:Add("범위: " .. section.scope)
+    out:Add("### Capture context")
+    out:Add("Captured at: " .. (self:Describe(section.capturedAt) or self:Date(self:Val(section.capturedAt, 1))))
+    out:Add("Scope: " .. section.scope)
     local c = section.context
-    out:Result("전투 중 InCombatLockdown", c.inCombatLockdown)
-    out:Result("변신 형태 GetShapeshiftForm (선언 없음, UI 호출만 근거)", c.shapeshiftForm)
-    out:Result("플레이어 직업 UnitClass", c.playerClass, function(_, values)
+    out:Result("In combat lockdown", c.inCombatLockdown)
+    out:Result("Shapeshift form", c.shapeshiftForm)
+    out:Result("Player class", c.playerClass, function(_, values)
         return self:Fmt(values[2]) .. " (" .. self:Fmt(values[1]) .. ")"
     end)
-    out:Add("완전성: " .. section.completeness)
+    out:Add("Completeness: " .. section.completeness)
     formatPet(self, section, out)
     formatPlayer(section, out)
     formatWeapons(self, section, out)

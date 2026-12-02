@@ -271,25 +271,28 @@ end, function(self, section, out)
     local classTag = self:Describe(section.class)
     local className = classTag or (self:Fmt(self:Val(section.class, 1)) .. " (classID "
         .. self:Fmt(self:Val(section.class, 2)) .. ")")
-    local classNote = classTag and "" or (" [직업 " .. self:Fmt(self:Val(section.class, 1))
-        .. ": 이 기능의 유무는 직업/폼에 따라 다르며 여기서 단정하지 않음]")
-    out:Add("범위: " .. section.scope)
-    out:Add("관측 시각: server epoch " .. self:Fmt(self:Val(section.capturedAt)) .. " | GetTime "
+    local classNote = classTag and "" or (" [" .. self:Fmt(self:Val(section.class, 1))
+        .. ": availability may vary by class or form]")
+    out:Add("Scope: " .. section.scope)
+    out:Add("Observed at: server epoch " .. self:Fmt(self:Val(section.capturedAt)) .. " | GetTime "
         .. (nowTag or self:Fmt(now)))
-    out:Add("플레이어 직업(UnitClassBase): " .. className)
+    out:Add("Player class: " .. className)
 
     -- Forms ---------------------------------------------------------------------------------------------------
     local forms = section.forms
-    out:Add("### 자세/변신/상 (GetNumShapeshiftForms) [UNVERIFIED: 연구 캐시 StanceBar.lua]")
-    out:Result("형태 수", forms.count)
-    out:Result("현재 형태 인덱스(GetShapeshiftForm; 0 = 형태 없음, PaperDollFrameStats.lua:683)", forms.current)
+    -- Form index 0 means no active form (PaperDollFrameStats.lua:683).
+    out:Add("### Stances, forms, and aspects")
+    out:Result("Form count", forms.count)
+    out:Result("Current form index (0 = no active form)", forms.current)
     if forms.traversal then
-        out:State("형태 목록", forms.traversal)
-        if forms.traversal.status == "empty" then out:Add("(직업 참고)" .. classNote) end
+        out:State("Forms", forms.traversal)
+        if forms.traversal.status == "empty" and classNote ~= "" then
+            out:Add("Class note:" .. classNote)
+        end
     end
     for _, entry in ipairs(forms.entries) do
         local tag = self:Describe(entry.info)
-        local head = "- 형태 " .. entry.index .. ": "
+        local head = "- Form " .. entry.index .. ": "
         if tag then
             out:Add(head .. tag)
         else
@@ -304,67 +307,69 @@ end, function(self, section, out)
                 local c = entry.cooldown.values
                 cdText = "start=" .. self:Fmt(c[1]) .. " duration=" .. self:Fmt(c[2]) .. " enable=" .. self:Fmt(c[3])
                 if type(c[1]) == "number" and type(c[2]) == "number" and type(now) == "number" and c[2] > 0 then
-                    cdText = cdText .. " 남은≈" .. math.max(0, math.floor(c[1] + c[2] - now + 0.5)) .. "s"
+                    cdText = cdText .. " | remaining ~" .. math.max(0, math.floor(c[1] + c[2] - now + 0.5)) .. "s"
                 end
             end
-            out:Add(head .. name .. " (spellID " .. self:Fmt(v[4]) .. ") 활성=" .. self:Fmt(v[2]) .. " 사용가능="
-                .. self:Fmt(v[3]) .. " | 재사용(순간값): " .. cdText)
+            out:Add(head .. name .. " (spellID " .. self:Fmt(v[4]) .. ") active=" .. self:Fmt(v[2]) .. " usable="
+                .. self:Fmt(v[3]) .. " | Cooldown at capture: " .. cdText)
         end
     end
     if forms.total and not forms.complete then
-        out:Add("(잘림: " .. #forms.entries .. "/" .. forms.total .. " 형태만 읽음)")
+        out:Add("(Truncated: " .. #forms.entries .. "/" .. forms.total .. " forms read)")
     elseif forms.total then
-        out:Add("(완전: " .. forms.total .. "/" .. forms.total .. ")")
+        out:Add("(Complete: " .. forms.total .. "/" .. forms.total .. ")")
     end
 
     -- Power ---------------------------------------------------------------------------------------------------
     local power = section.power
-    out:Add("### 마나 풀 (UnitPower/UnitPowerMax, Enum.PowerType.Mana)")
+    out:Add("### Mana pool")
     if power.state then
-        out:State("마나", power.state)
+        out:State("Mana", power.state)
     else
-        out:Result("현재 주 자원(UnitPowerType)", power.primary, function(value, values)
+        out:Result("Primary resource", power.primary, function(value, values)
             return self:Fmt(values[2]) .. " (powerType " .. self:Fmt(value) .. ")"
         end)
         local curTag, maxTag = self:Describe(power.mana), self:Describe(power.manaMax)
         if curTag or maxTag then
-            out:Add("마나: current=" .. (curTag or self:Fmt(self:Val(power.mana))) .. " max="
+            out:Add("Mana: current=" .. (curTag or self:Fmt(self:Val(power.mana))) .. " max="
                 .. (maxTag or self:Fmt(self:Val(power.manaMax))))
         else
             local max = self:Val(power.manaMax)
             if max == 0 then
-                out:Add("마나: <empty: UnitPowerMax(Mana)=0, 마나 풀 없음>" .. classNote)
+                out:Add("Mana: <empty: no mana pool (max mana is 0)>" .. classNote)
             else
-                out:Add("마나: " .. self:Fmt(self:Val(power.mana)) .. " / " .. self:Fmt(max))
+                out:Add("Mana: " .. self:Fmt(self:Val(power.mana)) .. " / " .. self:Fmt(max))
             end
         end
         local primary = self:Val(power.primary, 1)
         if power.primary.status == "ok" and type(primary) == "number" then
             if primary == power.manaType then
-                out:Add("(주 자원이 마나: character 구역의 현재 자원 값과 같음, 중복 집계 금지)")
+                out:Add("Mana is the primary resource. The Character section reports the same pool.")
             else
-                out:Add("(주 자원이 마나가 아님: 위 마나는 별도 풀 관측값. 변신 중 값이 실제 마나인지는 게임에서 확인 필요)")
+                out:Add("Mana is a separate pool here. Its value while shapeshifted still needs in-game confirmation.")
             end
         end
     end
 
     -- Combo points / stealth ----------------------------------------------------------------------------------
     local combo = section.combo
-    out:Add("### 연계 점수 / 은신")
+    out:Add("### Combo points and stealth")
     if combo.state then
-        out:State("연계 점수", combo.state)
-        if combo.state.status == "empty" then out:Add("(직업 참고)" .. classNote) end
+        out:State("Combo points", combo.state)
+        if combo.state.status == "empty" and classNote ~= "" then
+            out:Add("Class note:" .. classNote)
+        end
     else
-        out:Result("연계 점수(GetComboPoints player->target, 현재 대상 기준 순간값)", combo.points)
-        out:Result("최대(UnitPowerMax ComboPoints)", combo.max)
+        out:Result("Combo points on current target", combo.points)
+        out:Result("Maximum combo points", combo.max)
     end
-    out:Result("은신(IsStealthed; 드루이드 야생 표범 은신 포함 여부는 미확인)", section.stealth)
+    out:Result("Stealthed (druid Prowl coverage unconfirmed)", section.stealth)
 
     -- Weapon enchants -----------------------------------------------------------------------------------------
     local weapon = section.weapon
-    out:Add("### 무기 강화 (C_Item.GetWeaponEnchantInfo)")
+    out:Add("### Weapon enchants")
     if weapon.state then
-        out:State("무기 강화", weapon.state)
+        out:State("Weapon enchants", weapon.state)
     else
         for _, item in ipairs(weapon.slots) do
             local label = "- " .. item.name .. " (slot " .. item.slot .. ")"
@@ -382,12 +387,12 @@ end, function(self, section, out)
                     return type(a) < type(b)
                 end)
                 if #keys == 0 then
-                    out:Add(label .. ": <empty: API가 빈 강화 목록을 반환>")
+                    out:Add(label .. ": <empty: API returned no enchant entries>")
                 end
                 for position, key in ipairs(keys) do
                     local enchant = list[key]
                     if position > MAX_ENCHANTS then
-                        out:Add(label .. ": (잘림: " .. #keys .. "개 중 " .. MAX_ENCHANTS .. "개만 표시)")
+                        out:Add(label .. ": (Truncated: " .. MAX_ENCHANTS .. "/" .. #keys .. " entries shown)")
                         break
                     elseif type(enchant) ~= "table" then
                         out:Add(label .. ": <error: unexpected enchant entry of type " .. type(enchant) .. ">")
@@ -396,7 +401,8 @@ end, function(self, section, out)
                         local typeName = enumName("ItemEnchantType", enchant.enchantType)
                         -- One C_Item.GetWeaponEnchantInfo(slot) call returned several entries (the UI loops over
                         -- them: BuffFrame.lua:766); this is not a second read of the same slot.
-                        local entryLabel = #keys > 1 and (label .. " [항목 " .. position .. "/" .. #keys .. "]") or label
+                        local entryLabel = #keys > 1
+                            and (label .. " [entry " .. position .. "/" .. #keys .. "]") or label
                         out:Add(entryLabel .. ": hasEnchant=" .. self:Fmt(enchant.hasEnchant) .. " enchantType="
                             .. self:Fmt(enchant.enchantType) .. (typeName and (" (" .. typeName .. ")") or "")
                             .. " enchantID=" .. self:Fmt(enchant.enchantID) .. " charges=" .. self:Fmt(enchant.charges)
@@ -408,29 +414,29 @@ end, function(self, section, out)
             end
         end
         if not weapon.complete then
-            out:Add("(잘림: " .. #weapon.slots .. "/" .. weapon.total .. " 슬롯만 읽음)")
+            out:Add("(Truncated: " .. #weapon.slots .. "/" .. weapon.total .. " slots read)")
         end
-        out:Add("(슬롯마다 API를 1번만 호출함. 한 슬롯에 항목이 여러 개로 나오면 API가 항목 여러 개를 반환한 것이며 "
-            .. "어느 항목이 무엇인지는 문서에 없음. BuffFrame.lua:766은 항목 전부를 순회함)")
-        out:Add("(timeLeft 단위: BuffFrame.lua:775가 /1000 하므로 밀리초로 추정. 게임 UI와 대조 필요. "
-            .. "hasEnchant=false 항목은 강화 없음)")
+        out:Add("Each slot is read once and can return multiple enchant entries with undocumented roles.")
+        out:Add("Remaining time appears to be in milliseconds. An entry with hasEnchant=false has no enchant.")
     end
 
     -- Totems --------------------------------------------------------------------------------------------------
     local totems = section.totems
-    out:Add("### 토템 (GetNumTotemSlots/GetTotemInfo) [UNVERIFIED: 연구 캐시 TotemDocumentation.lua]")
-    out:Result("토템 슬롯 수(API 값, 고정 안 함)", totems.slots)
+    out:Add("### Totems")
+    out:Result("Totem slot count", totems.slots)
     if totems.traversal then
-        out:State("토템 목록", totems.traversal)
-        if totems.traversal.status == "empty" then out:Add("(직업 참고)" .. classNote) end
+        out:State("Totems", totems.traversal)
+        if totems.traversal.status == "empty" and classNote ~= "" then
+            out:Add("Class note:" .. classNote)
+        end
     end
     local placed = 0
     for _, entry in ipairs(totems.entries) do
-        local head = "- 슬롯 " .. entry.slot .. ": "
+        local head = "- Slot " .. entry.slot .. ": "
         local tag = self:Describe(entry.info)
         if tag then
             if entry.info.status == "not_collected" then
-                tag = tag .. " (GetTotemInfo는 MayReturnNothing: 빈 슬롯인지 미준비인지 구별 불가)"
+                tag = tag .. " (slot may be empty or data may be unavailable)"
             end
             out:Add(head .. tag)
         else
@@ -440,7 +446,7 @@ end, function(self, section, out)
                 local left = entry.timeLeft and (self:Describe(entry.timeLeft) or self:Fmt(self:Val(entry.timeLeft)))
                 out:Add(head .. self:Fmt(v[2]) .. " (spellID " .. self:Fmt(v[7]) .. ") startTime=" .. self:Fmt(v[3])
                     .. " duration=" .. self:Fmt(v[4]) .. " modRate=" .. self:Fmt(v[6])
-                    .. " timeLeft(GetTotemTimeLeft, 단위 미확인)=" .. tostring(left))
+                    .. " timeLeft (unit unconfirmed)=" .. tostring(left))
             elseif v[1] == false then
                 out:Add(head .. "<empty: haveTotem=false>")
             else
@@ -449,21 +455,22 @@ end, function(self, section, out)
         end
     end
     if totems.total then
-        out:Add("(설치됨 " .. placed .. " / 읽은 슬롯 " .. #totems.entries .. " / 전체 " .. totems.total
-            .. (totems.complete and ", 완전)" or ", 잘림)"))
+        out:Add("(Placed: " .. placed .. " / slots read: " .. #totems.entries .. " / total: " .. totems.total
+            .. (totems.complete and ", complete)" or ", truncated)"))
     end
 
     -- Tracking ------------------------------------------------------------------------------------------------
     local tracking = section.tracking
-    out:Add("### 추적 (C_Minimap.GetNumTrackingTypes/GetTrackingInfo; Mainline Minimap.lua 근거)")
-    out:Result("추적 유형 수", tracking.count)
+    out:Add("### Minimap tracking")
+    out:Result("Tracking type count", tracking.count)
     if tracking.traversal then
-        out:State("추적 목록", tracking.traversal)
+        out:State("Tracking types", tracking.traversal)
     else
         local known, others = {}, {}
-        out:Add("읽음 " .. #tracking.entries .. "/" .. tracking.total .. (tracking.complete and " (완전)" or " (잘림)")
-            .. ", 활성 " .. tracking.activeCount .. ", 읽지 못함 " .. tracking.unreadable)
-        if tracking.activeState then out:State("활성 추적", tracking.activeState) end
+        out:Add("Read " .. #tracking.entries .. "/" .. tracking.total
+            .. (tracking.complete and " (complete)" or " (truncated)")
+            .. ", active " .. tracking.activeCount .. ", unreadable " .. tracking.unreadable)
+        if tracking.activeState then out:State("Active tracking", tracking.activeState) end
         for _, entry in ipairs(tracking.entries) do
             local info = self:Val(entry.info)
             local filter = self:Val(entry.filter)
@@ -474,8 +481,8 @@ end, function(self, section, out)
                 local filterSpell = type(filter) == "table" and filter.spellID or nil
                 local spellID = info.spellID or filterSpell
                 if info.active == true then
-                    out:Add("- 활성 [" .. entry.index .. "] " .. name .. " (spellID " .. self:Fmt(spellID) .. ", type="
-                        .. self:Fmt(info.type) .. ", subType=" .. self:Fmt(info.subType) .. ", filterID="
+                    out:Add("- Active [" .. entry.index .. "] " .. name .. " (spellID " .. self:Fmt(spellID)
+                        .. ", type=" .. self:Fmt(info.type) .. ", subType=" .. self:Fmt(info.subType) .. ", filterID="
                         .. self:Fmt(type(filter) == "table" and filter.filterID or nil) .. ")")
                 elseif spellID ~= nil then
                     known[#known + 1] = name .. "[" .. entry.index .. "]"
@@ -484,11 +491,14 @@ end, function(self, section, out)
                 end
             end
         end
-        if #known > 0 then out:Add("비활성이지만 spellID가 있는 유형(사용 가능 후보): " .. table.concat(known, ", ")) end
-        if #others > 0 then
-            out:Add("spellID 없는 비활성 유형 " .. #others .. "종: " .. table.concat(others, ", "))
+        if #known > 0 then
+            out:Add("Inactive types with a spell ID (may be available): " .. table.concat(known, ", "))
         end
-        out:Add("(spellID 유무는 Minimap.lua:619-626의 표시 조건 근거. '알고 있음'의 확정이 아님. "
-            .. "초기값은 MINIMAP_UPDATE_TRACKING 전에는 미준비일 수 있음)")
+        if #others > 0 then
+            out:Add("Inactive types without a spell ID (" .. #others .. "): " .. table.concat(others, ", "))
+        end
+        -- Spell ID is a display condition in Minimap.lua:619-626.
+        out:Add("A spell ID alone does not establish that the character knows the tracking ability. "
+            .. "Initial values may be unavailable until tracking updates.")
     end
 end)
