@@ -112,7 +112,16 @@ class PackageTests(unittest.TestCase):
             for path in [TOC_NAME, "icon.tga", "LICENSE", *load_entries]:
                 self.assertEqual(archive.read(f"{ADDON_NAME}/{path}"), (addon / path).read_bytes())
             icon = archive.read(f"{ADDON_NAME}/icon.tga")
-            self.assertEqual(struct.unpack_from("<HHB", icon, 12), (128, 128, 32))
+            self.assertEqual(icon[:3], bytes((0, 0, 2)))  # No ID or color map, uncompressed true color.
+            self.assertEqual(struct.unpack_from("<HHBB", icon, 12), (128, 128, 32, 8))
+            alpha = icon[21:18 + 128 * 128 * 4:4]
+            self.assertEqual(len(alpha), 128 * 128)
+            self.assertIn(255, alpha)
+            self.assertTrue(any(0 < value < 255 for value in alpha))
+            for row in range(128):
+                row_alpha = alpha[row * 128:(row + 1) * 128]
+                padding = row_alpha if row < 8 or row >= 120 else row_alpha[:8] + row_alpha[-8:]
+                self.assertEqual(padding, bytes(len(padding)))
 
     def test_toc_category_covers_supported_locales_and_group_is_empty(self):
         toc = (ROOT / ADDON_PATH / TOC_NAME).read_text(encoding="utf-8-sig")
