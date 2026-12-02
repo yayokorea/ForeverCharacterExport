@@ -15,15 +15,28 @@ local function stub(kind, name, parent, template)
     function methods.SetText(self, text) self.text = text; self.texts[#self.texts + 1] = text end
     function methods.GetText(self) return self.text end
     function methods.Show(self) self.shown = true end
-    function methods.Hide(self) self.shown = false end
+    function methods.Hide(self)
+        if not self.shown then return end
+        self.shown = false
+        if self.scripts.OnHide then self.scripts.OnHide(self) end
+    end
     function methods.IsShown(self) return self.shown end
     function methods.SetChecked(self, value) self.checked = value and true or false end
     function methods.GetChecked(self) return self.checked end
     function methods.SetSize(self, w, h) self.width, self.height = w, h end
     function methods.SetWidth(self, w) self.width = w end
+    function methods.SetHeight(self, h) self.height = h end
     function methods.GetWidth(self) return self.width end
     function methods.GetHeight(self) return self.height end
-    function methods.SetPoint(self, ...) self.points[#self.points + 1] = { ... } end
+    function methods.SetPoint(self, point, ...)
+        for index, anchor in ipairs(self.points) do
+            if anchor[1] == point then
+                self.points[index] = { point, ... }
+                return
+            end
+        end
+        self.points[#self.points + 1] = { point, ... }
+    end
     function methods.ClearAllPoints(self) self.points = {} end
     function methods.GetPoint(self)
         local p = self.points[#self.points]
@@ -31,11 +44,20 @@ local function stub(kind, name, parent, template)
         return "CENTER", UIParent, "CENTER", 0, 0
     end
     function methods.SetFocus(self) self.focused = true end
+    function methods.ClearFocus(self) self.focused, self.highlighted = false, false end
     function methods.HighlightText(self) self.highlighted = true end
+    function methods.SetEnabled(self, enabled) self.enabled = enabled end
+    function methods.SetTextColor(self, ...) self.color = { ... } end
+    function methods.GetStringHeight(self)
+        local _, newlines = (self.text or ""):gsub("\n", "")
+        return 16 * (1 + newlines)
+    end
+    function methods.SetScrollChild(self, child) self.scrollChild = child end
     function methods.CreateFontString(self, ...) return stub("FontString", nil, self, ...) end
     function methods.CreateTexture(self, ...) return stub("Texture", nil, self, ...) end
-    function methods.GetVerticalScrollRange() return 0 end
-    function methods.GetVerticalScroll() return 0 end
+    function methods.GetVerticalScrollRange(self) return self.range or 0 end
+    function methods.GetVerticalScroll(self) return self.offset or 0 end
+    function methods.SetVerticalScroll(self, offset) self.offset = offset end
     function methods.StartMoving(self) self.moving = true end
     function methods.StartSizing(self, point) self.sizing = point end
     function methods.StopMovingOrSizing(self) self.moving, self.sizing = nil, nil end
@@ -53,21 +75,26 @@ end
 local function withUI(options, fn)
     options = options or {}
     local saved = { window = Addon.window, ui = Addon.ui, launcher = Addon.launcher, db = Addon.db,
-        detail = Addon.detail, lastReport = Addon.lastReport, lastMode = Addon.lastMode }
+        detail = Addon.detail, lastReport = Addon.lastReport, lastMode = Addon.lastMode,
+        sectionSummary = Addon.SectionSummary, needsAction = Addon.NeedsAction }
     created = {}
     Addon.window, Addon.ui, Addon.launcher, Addon.lastReport, Addon.lastMode = nil, nil, nil, nil, nil
     Addon.db = options.db or { snapshots = {}, minimap = {}, sections = {}, detail = {}, window = {}, ui = {} }
     Addon.detail = Addon.db.detail
+    Addon.SectionSummary = options.sectionSummary or saved.sectionSummary
+    Addon.NeedsAction = options.needsAction or saved.needsAction
+    local screen = stub("Frame", "UIParent")
+    screen:SetSize(options.screenWidth or 1920, options.screenHeight or 1080)
     local globals = { CreateFrame = function(kind, name, parent, template)
         if options.failTemplates and options.failTemplates[template] then error("template missing: " .. template) end
-        local widget = stub(kind, name, parent, template)
-        if template == "UICheckButtonTemplate" then rawset(widget, "Text", stub("FontString", nil, widget)) end
-        return widget
-    end, UIParent = stub("Frame", "UIParent"), Minimap = stub("Frame", "Minimap"), GameTooltip = stub("Frame") }
+        return stub(kind, name, parent, template)
+    end, UIParent = screen, Minimap = stub("Frame", "Minimap"), GameTooltip = stub("Frame"),
+        GameFontHighlight = {}, GameFontHighlightSmall = {} }
     local ok, err = pcall(function() WithGlobals(globals, fn) end)
     Addon.window, Addon.ui, Addon.launcher, Addon.db, Addon.detail = saved.window, saved.ui, saved.launcher,
         saved.db, saved.detail
     Addon.lastReport, Addon.lastMode = saved.lastReport, saved.lastMode
+    Addon.SectionSummary, Addon.NeedsAction = saved.sectionSummary, saved.needsAction
     created = nil
     if not ok then error(err, 0) end
 end
@@ -92,28 +119,33 @@ Tests["ui.load_time_creates_no_frames_and_registers_slash"] = function()
     assert(Addon.handlers.PLAYER_LOGIN ~= nil)
 end
 
-Tests["ui.window_has_a_row_per_section_and_only_plain_widgets"] = function()
+Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = function()
     withUI(nil, function()
-        local frame = Addon:BuildWindow()
+        local frame = Addon:ShowWindow()
+        local ui = Addon.ui
         assert(frame.name == "ForeverCharacterExportWindow" and frame.kind == "Frame")
-        assert(frame.movable ~= false and frame.scripts.OnDragStart and frame.scripts.OnDragStop)
+        assert(ui.main:IsShown() and not ui.settings:IsShown())
+        assert(ui.settingsScroll.scrollChild == ui.sectionList)
+        assert(ui.scroll.scrollChild == frame.edit)
+        assert(ui.sectionList.height > frame.height)
+        assert(ui.edit.width > frame.width * 0.85)
         for _, name in ipairs(Addon.order) do
-            assert(Addon.ui.rows[name], name)
+            assert(ui.rows[name].toggle.parent.parent == ui.sectionList, name)
         end
         for _, widget in ipairs(created) do
-            -- only these templates; no secure/protected template, no dropdown/menu
             local t = widget.template
-            assert(t == nil or t == "UIPanelButtonTemplate" or t == "UICheckButtonTemplate"
-                or t == "UIPanelCloseButton" or t == "UIPanelScrollFrameTemplate" or t == "GameFontNormal"
-                or t == "GameFontNormalSmall" or t == "GameFontHighlightSmall" or widget.kind == "FontString"
-                or widget.kind == "Texture", tostring(t))
-            assert(not (t and string.find(t, "Secure", 1, true)))
+            assert(t == nil or t == "UICheckButtonArtTemplate" or t == "UIPanelScrollFrameTemplate"
+                or widget.kind == "FontString" or widget.kind == "Texture", tostring(t))
+            assert(widget.text ~= "크기" and widget.text ~= "새로고침")
         end
-        -- detail switches exist for exactly legacy / spelldetails / planning / professions
         for _, name in ipairs(Addon.order) do
             local expected = name == "legacy" or name == "spelldetails" or name == "planning" or name == "professions"
-            assert((Addon.ui.rows[name].detail ~= nil) == expected, name)
+            assert((ui.rows[name].detail ~= nil) == expected, name)
         end
+        click(findButton("설정"))
+        assert(ui.settings:IsShown() and not ui.main:IsShown())
+        click(findButton("결과"))
+        assert(ui.main:IsShown() and not ui.settings:IsShown() and not frame.edit.focused)
     end)
 end
 
@@ -121,11 +153,11 @@ Tests["ui.checkbox_click_saves_section_state"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
         local row = Addon.ui.rows.pet
-        row.toggle.frame.checked = false
-        row.toggle.frame.scripts.OnClick(row.toggle.frame)
+        row.toggle.checked = false
+        click(row.toggle)
         assert(Addon.db.sections.pet == false and not Addon:IsSectionEnabled("pet"))
-        row.toggle.frame.checked = true
-        row.toggle.frame.scripts.OnClick(row.toggle.frame)
+        row.toggle.checked = true
+        click(row.toggle)
         assert(Addon.db.sections.pet == nil)
         click(findButton("모두 끄기"))
         for _, name in ipairs(Addon.order) do assert(Addon.db.sections[name] == false) end
@@ -158,31 +190,59 @@ end
 
 Tests["ui.export_button_collects_shows_text_and_selects_it"] = function()
     withUI(nil, function()
-        Addon:BuildWindow()
-        assert(not Addon.window.edit.focused, "opening the window must not take the keyboard")
+        local frame = Addon:ShowWindow()
+        local ui = Addon.ui
+        assert(not frame.edit.focused and not ui.select.enabled)
         click(findButton("내보내기"))
         assert(Addon.lastReport ~= nil)
-        local text = Addon.window.edit.text
+        local text = frame.edit.text
         assert(text:find("# ForeverCharacterExport 0.4.0", 1, true), text:sub(1, 120))
-        assert(Addon.window.edit.focused and Addon.window.edit.highlighted)
-        assert(Addon.ui.updated.text:find("켜진 구역 21/21", 1, true), Addon.ui.updated.text)
-        -- status column and needed actions are filled from the report
-        assert(Addon.ui.rows.character.status.text ~= "-")
-        assert(Addon.ui.actions.text:find("필요한 행동", 1, true))
-        -- Raw and last snapshot
-        click(findButton("Raw"))
-        assert(Addon.window.edit.text:find("diagnostic", 1, true) and Addon.lastMode == "diag")
-        click(findButton("마지막 스냅샷"))
-        assert(Addon.window.edit.text:find("STALE", 1, true))
-        click(findButton("새로고침"))
-        assert(Addon.window.edit.text:find("# ForeverCharacterExport", 1, true))
+        assert(frame.edit.focused and frame.edit.highlighted and ui.select.enabled)
+        assert(ui.updated.text:find("켜진 구역 21/21", 1, true), ui.updated.text)
+        local report = Addon.lastReport
+        click(findButton("설정"))
+        assert(not frame.edit.focused and not frame.edit.highlighted)
+        click(findButton("결과"))
+        click(findButton("결과 선택"))
+        assert(frame.edit.focused and frame.edit.highlighted and frame.edit.text == text and Addon.lastReport == report)
+    end)
+end
+
+Tests["ui.settings_report_tools_return_to_selected_results"] = function()
+    withUI(nil, function()
+        local frame = Addon:ShowWindow("settings")
+        assert(findButton("원본 진단").parent == Addon.ui.settings)
+        assert(findButton("직전 보고서").parent == Addon.ui.settings)
+        click(findButton("원본 진단"))
+        assert(frame.edit.text:find("diagnostic", 1, true) and Addon.lastMode == "diag")
+        assert(Addon.ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
+        local report = Addon.lastReport
+        click(findButton("설정"))
+        click(findButton("직전 보고서"))
+        assert(frame.edit.text:find("STALE", 1, true) and Addon.lastReport == report)
+        assert(Addon.ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
+    end)
+end
+
+Tests["ui.long_text_is_preserved_and_each_new_result_starts_at_the_top"] = function()
+    withUI(nil, function()
+        local text = string.rep("캐릭터 보고서\n", 3000)
+        Addon:ShowText(text, "report", true)
+        local ui = Addon.ui
+        ui.scroll.offset = 1000
+        Addon:ShowText(text .. "끝", "report", true)
+        assert(ui.edit.text == text .. "끝" and ui.scroll.offset == 0)
+        click(findButton("결과 선택"))
+        assert(ui.edit.focused and ui.edit.highlighted)
     end)
 end
 
 Tests["ui.last_snapshot_without_a_report_says_so"] = function()
     withUI(nil, function()
-        click((function() Addon:BuildWindow() return findButton("마지막 스냅샷") end)())
+        Addon:ShowWindow("settings")
+        click(findButton("직전 보고서"))
         assert(Addon.window.edit.text:find("스냅샷이 없습니다", 1, true))
+        assert(Addon.ui.main:IsShown() and not Addon.window.edit.focused)
     end)
 end
 
@@ -201,58 +261,118 @@ Tests["ui.disabled_section_shows_off_in_the_report_and_status"] = function()
     end)
 end
 
+Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = function()
+    local levels = { "ok", "off", "warn", "error", "unsupported", "info", "stale", "action", "unknown" }
+    local notices = {}
+    withUI({
+        sectionSummary = function()
+            local summary = {}
+            for i, level in ipairs(levels) do
+                summary[i] = { name = Addon.order[i], level = level, text = "상태 " .. level, reason = "수집 근거" }
+            end
+            return summary
+        end,
+        needsAction = function() return notices end,
+    }, function()
+        Addon:SetSectionEnabled(Addon.order[2], false)
+        Addon:Run("report")
+        local ui = Addon.ui
+        assert(not ui.notice:IsShown() and ui.actions.text == "" and ui.resultPanel.points[2][3] == 16)
+        local colors = {}
+        for i, level in ipairs(levels) do
+            local row = ui.rows[Addon.order[i]]
+            assert(row.status.text:find(level == "off" and "꺼짐" or ("상태 " .. level), 1, true))
+            local color = table.concat(row.status.color, ",", 1, 3)
+            assert(not colors[color] or level == "unknown", level)
+            colors[color] = true
+        end
+        assert(ui.rows[Addon.order[#levels + 1]].status.text == "상태 없음")
+        local lines = {}
+        GameTooltip.AddLine = function(_, line) lines[#lines + 1] = line end
+        local target = ui.rows[Addon.order[8]].status.parent
+        target.scripts.OnEnter(target)
+        assert(lines[2] == "상태 action" and lines[3] == "수집 근거")
+        for i = 1, 12 do notices[i] = "수집 안내 " .. i end
+        Addon:RefreshSettingsUI()
+        assert(ui.notice:IsShown() and ui.actions.text:find("수집 안내 12", 1, true))
+        assert(ui.noticeBody.height > ui.notice.height and ui.resultPanel.points[2][3] > ui.notice.height)
+        notices = {}
+        Addon:RefreshSettingsUI()
+        assert(not ui.notice:IsShown() and ui.resultPanel.points[2][3] == 16)
+    end)
+end
+
 Tests["ui.window_geometry_is_saved_and_restored"] = function()
     withUI(nil, function()
-        local frame = Addon:BuildWindow()
+        local frame = Addon:ShowWindow()
         assert(frame.points[1][1] == "CENTER", "default position")
+        local header = Addon.ui.resultTab.parent
+        header.scripts.OnDragStart(header)
+        assert(frame.moving)
         frame.points = { { "TOPLEFT", UIParent, "TOPLEFT", 120, -80 } }
         frame.width, frame.height = 1000, 700
-        frame.scripts.OnDragStop(frame)
+        header.scripts.OnDragStop(header)
         local saved = Addon.db.window
+        assert(not frame.moving)
         assert(saved.point == "TOPLEFT" and saved.x == 120 and saved.y == -80 and saved.width == 1000
             and saved.height == 700, "saved geometry")
         -- a new window built from that DB uses it
         Addon.window, Addon.ui = nil, nil
-        local again = Addon:BuildWindow()
+        local again = Addon:ShowWindow()
         assert(again.width == 1000 and again.height == 700)
         assert(again.points[#again.points][1] == "TOPLEFT" and again.points[#again.points][4] == 120)
-        -- the resize grip saves too
-        local grip = findButton("크기")
-        grip.scripts.OnMouseDown(grip)
+        local grip
+        for _, widget in ipairs(created) do
+            if widget.parent == again and widget.scripts.OnMouseDown then grip = widget end
+        end
+        assert(grip and grip.text == nil)
+        grip.scripts.OnMouseDown(grip, "RightButton")
+        assert(not again.sizing)
+        grip.scripts.OnMouseDown(grip, "LeftButton")
         assert(again.sizing == "BOTTOMRIGHT")
         again.width = 900
-        grip.scripts.OnMouseUp(grip)
+        again.scripts.OnSizeChanged(again)
+        grip.scripts.OnMouseUp(grip, "LeftButton")
         assert(Addon.db.window.width == 900 and not again.sizing)
-        assert(Addon.ui.edit.width == 900 - (540 + 24) - 56, "result box follows the window width")
+        assert(Addon.ui.edit.width == 822 and Addon.ui.sectionList.width == 835)
+        grip.scripts.OnMouseDown(grip, "LeftButton")
+        click(findButton("×"))
+        assert(not again:IsShown() and not again.sizing)
     end)
 end
 
 Tests["ui.bad_saved_geometry_falls_back_to_defaults"] = function()
     withUI({ db = { snapshots = {}, minimap = {}, sections = {}, detail = {}, ui = {},
-        window = { point = "TOP", x = "a", y = 0 / 0, width = 5, height = "x" } } }, function()
+        window = { point = "INVALID", x = 20, y = 10, width = 5, height = math.huge } } }, function()
         local frame = Addon:BuildWindow()
         assert(frame.points[1][1] == "CENTER")
-        assert(frame.width == 920 and frame.height == 660, "width clamped to the minimum, bad height ignored")
+        assert(frame.width == 610 and frame.height == 562, "width clamped to the minimum, bad height ignored")
     end)
 end
 
-Tests["ui.missing_checkbox_template_falls_back_to_buttons"] = function()
-    withUI({ failTemplates = { UICheckButtonTemplate = true } }, function()
-        Addon:BuildWindow()
-        local toggle = Addon.ui.rows.pet.toggle
-        assert(toggle.frame.kind == "Button")
-        click(toggle.frame)
-        assert(not Addon:IsSectionEnabled("pet") and toggle.frame.text:find("[끔]", 1, true))
-        click(toggle.frame)
-        assert(Addon:IsSectionEnabled("pet"))
+Tests["ui.restored_size_respects_scaled_ui_parent_dimensions"] = function()
+    withUI({ screenWidth = 930, screenHeight = 675 }, function()
+        Addon.db.window = { point = "TOPRIGHT", relPoint = "BOGUS", x = -10, y = -12, width = 1400, height = 1000 }
+        local frame = Addon:ShowWindow()
+        assert(frame.width == 930 and frame.height == 675)
+        assert(frame.points[1][3] == "TOPRIGHT")
+        UIParent:SetSize(800, 600)
+        Addon:ShowWindow()
+        assert(frame.width == 800 and frame.height == 600)
     end)
 end
 
 Tests["ui.missing_scroll_template_falls_back_to_a_plain_scroll_frame"] = function()
     withUI({ failTemplates = { UIPanelScrollFrameTemplate = true } }, function()
         Addon:BuildWindow()
-        assert(Addon.ui.scroll.kind == "ScrollFrame" and Addon.ui.scroll.template == nil)
-        assert(Addon.ui.scroll.scripts.OnMouseWheel)
+        for _, scroll in ipairs({ Addon.ui.scroll, Addon.ui.settingsScroll, Addon.ui.noticeScroll }) do
+            assert(scroll.kind == "ScrollFrame" and scroll.template == nil)
+            scroll.range = 60
+            scroll.scripts.OnMouseWheel(scroll, -2)
+            assert(scroll.offset == 60)
+            scroll.scripts.OnMouseWheel(scroll, 2)
+            assert(scroll.offset == 0)
+        end
     end)
 end
 
@@ -263,13 +383,12 @@ Tests["ui.minimap_clicks_follow_the_setting"] = function()
         Addon:LauncherClick("LeftButton") -- toggles closed
         assert(not Addon.window:IsShown())
         Addon:LauncherClick("RightButton") -- settings
-        assert(Addon.window:IsShown() and Addon.lastReport == nil)
-        Addon.window:Hide()
-        click(findButton("미니맵 좌클릭: 창 열기"))
+        assert(Addon.window:IsShown() and Addon.ui.settings:IsShown() and Addon.lastReport == nil)
+        click(findButton("좌클릭 · 창 열기"))
         assert(Addon:LeftClickAction() == "export")
-        assert(Addon.ui.clickMode.text == "미니맵 좌클릭: 바로 내보내기")
+        assert(Addon.ui.clickMode.text == "좌클릭 · 바로 내보내기")
         Addon:LauncherClick("LeftButton")
-        assert(Addon.lastReport ~= nil and Addon.window:IsShown())
+        assert(Addon.lastReport ~= nil and Addon.window:IsShown() and Addon.ui.main:IsShown())
         assert(Addon.window.edit.text:find("# ForeverCharacterExport", 1, true))
     end)
 end
@@ -284,13 +403,17 @@ Tests["ui.launcher_is_created_with_a_current_tooltip"] = function()
         tooltip.AddLine = function(_, text) lines[#lines + 1] = text end
         button.scripts.OnEnter(button)
         local text = table.concat(lines, "\n")
-        assert(text:find("왼쪽 클릭: 창 열기/닫기", 1, true) and text:find("오른쪽 클릭: 창 열기", 1, true), text)
+        assert(text:find("왼쪽 클릭: 창 열기/닫기", 1, true) and text:find("오른쪽 클릭: 설정 열기", 1, true), text)
         Addon:ToggleLeftClickAction()
         lines = {}
         button.scripts.OnEnter(button)
         assert(table.concat(lines, "\n"):find("왼쪽 클릭: 바로 내보내기", 1, true))
         button.scripts.OnClick(button, "RightButton")
         assert(Addon.window and Addon.window:IsShown())
+        click(findButton("버튼 숨기기"))
+        assert(Addon.db.minimap.hide and not button:IsShown())
+        click(findButton("버튼 표시"))
+        assert(not Addon.db.minimap.hide and button:IsShown())
     end)
 end
 
