@@ -126,14 +126,31 @@ local function ratingBonus(self, constName)
     return self:Probe("GetCombatRatingBonus", index)
 end
 
+local function readRealm(self, api)
+    local result = self:Probe(api)
+    if result.status == "ok" then
+        local value = self:Val(result)
+        if value == "" then
+            result.status = "empty"
+            result.reason = "API returned an empty string"
+        elseif type(value) ~= "string" then
+            result.status = "error"
+            result.reason = "unexpected realm name type: " .. type(value)
+        end
+    end
+    return result
+end
+
 local function collect(self)
     local s = { id = {}, progress = {}, place = {}, vitals = {}, guild = {}, combat = {}, stats = {}, hit = {} }
 
     -- Identity (UnitDocumentation.lua UnitName/UnitRace/UnitClass/UnitSex/UnitFactionGroup/UnitLevel).
     local id = s.id
     self:Read(id, "name", "UnitName", PLAYER)
-    self:Read(id, "realm", "GetRealmName")
-    self:Read(id, "realmNormalized", "GetNormalizedRealmName")
+    -- ConnectionDocumentation.GetRealmName and PlayerScriptDocumentation.GetNormalizedRealmName
+    -- each declare a string. UnitName's unitServer has no documented equivalence to either.
+    id.realm = readRealm(self, "GetRealmName")
+    id.realmNormalized = readRealm(self, "GetNormalizedRealmName")
     self:Read(id, "race", "UnitRace", PLAYER)
     self:Read(id, "class", "UnitClass", PLAYER)
     self:Read(id, "sex", "UnitSex", PLAYER)
@@ -283,11 +300,18 @@ end
 
 local function format(self, s, out)
     local id, p, pl, v, g = s.id, s.progress, s.place, s.vitals, s.guild
+    local function realm(label, result)
+        if result and result.status == "empty" then
+            out:Add(label .. ": <empty>")
+        else
+            out:Result(label, result)
+        end
+    end
 
     out:Add("-- identity")
     out:Result("name", id.name)
-    out:Result("realm", id.realm)
-    out:Result("realm (normalized)", id.realmNormalized)
+    realm("realm", id.realm)
+    realm("realm (normalized)", id.realmNormalized)
     out:Result("race", id.race, function(_, values)
         return string.format("%s (token %s, id %s)", self:Fmt(values[1]), self:Fmt(values[2]), self:Fmt(values[3]))
     end)

@@ -81,6 +81,48 @@ Tests["collector.skills.normal_groups_ranks_and_modifier"] = function()
     end)
 end
 
+Tests["collector.skills.groups_by_parent_id_and_preserves_child_ranks"] = function()
+    local rows = {
+        header(164, "Professions", false),
+        line({ skillID = 2564, parentSkillLineID = 182, name = "Classic Herbalism", rank = 4, maxRank = 75,
+            modifier = 2, tempPoints = 1 }),
+        line({ skillID = 182, name = "약초채집", rank = 10, maxRank = 150, skillLineCategoryID = 9 }),
+        line({ skillID = 165, name = "Leatherworking", rank = 3, maxRank = 75 }),
+        line({ skillID = 2565, parentSkillLineID = 182, name = "Other Tier", rank = 6, maxRank = 50 }),
+        header(185, "Secondary Skills", false),
+        line({ skillID = 129, name = "First Aid", rank = 40, maxRank = 75 }),
+    }
+    WithGlobals({ C_SkillInfo = mockSkills(rows) }, function()
+        local text, section = collectAndRender()
+        check(has(text, "- 약초채집 10/150 [id 182 cat 9]\n"
+            .. "  - child skill: Classic Herbalism 4/75 (+2) temp +1 [id 2564 cat 0 parent 182]\n"
+            .. "  - child skill: Other Tier 6/50 [id 2565 cat 0 parent 182]\n- Leatherworking 3/75"), text)
+        check(has(text, "### Secondary Skills [id 185]\n- First Aid 40/75"), text)
+        check(section.rows[2].values[1].tempPoints == 1, "raw child row must keep its own points")
+    end)
+end
+
+Tests["collector.skills.child_headers_and_unmatched_parents_keep_their_data"] = function()
+    local rows = {
+        header(164, "Professions", false),
+        line({ skillID = 182, name = "Herbalism", rank = 10, maxRank = 150 }),
+        line({ skillID = 2564, parentSkillLineID = 182, name = "Classic Herbalism", rank = 4, maxRank = 75,
+            isHeader = true, isCollapsed = true }),
+        line({ skillID = 2565, parentSkillLineID = 2564, name = "Gathering", rank = 3, maxRank = 15 }),
+        line({ skillID = 2566, parentSkillLineID = 164, name = "Unknown Parent", rank = 7, maxRank = 75 }),
+        line({ skillID = 165, name = "Leatherworking", rank = 3, maxRank = 75 }),
+    }
+    WithGlobals({ C_SkillInfo = mockSkills(rows) }, function()
+        local text = collectAndRender()
+        check(has(text, "coverage: INCOMPLETE"), text)
+        check(has(text, "header Classic Herbalism collapsed"), text)
+        check(has(text, "  - child skill: Classic Herbalism 4/75 [id 2564 cat 0 parent 182]\n"
+            .. "    - child skill: Gathering 3/15 [id 2565 cat 0 parent 2564]"), text)
+        check(has(text, "child skill (<not_collected: parent row could not be identified>): Unknown Parent 7/75"), text)
+        check(has(text, "\n- Leatherworking 3/75"), text)
+    end)
+end
+
 Tests["collector.skills.collapsed_header_is_not_collected_not_empty"] = function()
     local rows = {}
     for _, r in ipairs(professions) do rows[#rows + 1] = r end

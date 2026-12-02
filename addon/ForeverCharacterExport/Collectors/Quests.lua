@@ -17,6 +17,23 @@ local function isCount(value)
     return type(value) == "number" and value >= 0 and value % 1 == 0
 end
 
+-- Localized objective text can put the counter before or after the name. Compare whole
+-- counters and keep the structured value if the text contains a conflicting counter.
+local function hasMatchingProgress(text, fulfilled, required)
+    -- Normalize fullwidth slashes and nonbreaking or ideographic spaces for comparison.
+    text = text:gsub("／", "/"):gsub(" ", " "):gsub(" ", " "):gsub("　", " ")
+    local matched = false
+    for first, shownFulfilled, shownRequired, after in text:gmatch("()(%d+)%s*/%s*(%d+)()") do
+        local beforeText, afterText = text:sub(1, first - 1), text:sub(after)
+        if not beforeText:match("[%d][.,/]$") and not beforeText:match("[+%-]$")
+            and not afterText:match("^[.,/][%d]") then
+            if tonumber(shownFulfilled) ~= fulfilled or tonumber(shownRequired) ~= required then return false end
+            matched = true
+        end
+    end
+    return matched
+end
+
 -- Ascending list of positive integer IDs, plus how many entries were not such IDs.
 local function sortedIDs(list)
     local ids, invalid = {}, 0
@@ -275,8 +292,10 @@ end, function(self, section, out)
                             local text = type(objective.text) == "string" and objective.text ~= ""
                                 and self:Clean(objective.text) or "(no text)"
                             local progress = ""
-                            if type(objective.numFulfilled) == "number" and type(objective.numRequired) == "number" then
-                                progress = " (" .. objective.numFulfilled .. "/" .. objective.numRequired .. ")"
+                            local fulfilled, required = objective.numFulfilled, objective.numRequired
+                            if type(fulfilled) == "number" and type(required) == "number"
+                                and not hasMatchingProgress(text, fulfilled, required) then
+                                progress = " (" .. fulfilled .. "/" .. required .. ")"
                             end
                             local mark = objective.finished == true and "x" or " "
                             out:Add("    - [" .. mark .. "] " .. text .. progress)
