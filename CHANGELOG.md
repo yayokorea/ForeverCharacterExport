@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- Choose Compact, Standard, or Full, then customize sections in account defaults or for the current character. Existing character settings and saved snapshots carry forward.
+- Summary keeps the most useful details visible across gear, storage, quests, skills, and Legacy. Full provides expanded detail. Raw Diagnostics keeps observed data, effective settings, and diagnostic counts.
+- Flight paths distinguish discovered routes from trainer reachability. Spell, gear, pet, and character reports clarify what the client returned and where reads were limited.
+- Switch the add-on UI language immediately, see report line and character counts, and reopen the latest readable or raw capture from this session.
+- Open the add-on through WoW Settings, the AddOn Compartment, or two optional keybindings. The window has shared scroll controls and the add-on has a refreshed icon.
+
 ## 0.5.0
 
 - Set English (`enUS`/`enGB`) as the default UI language and added automatic client-locale translations for `koKR`, `zhCN`, `zhTW`, `deDE`, `frFR`, `esES`, `esMX`, `ptBR`, `ruRU`, and `itIT`, including localized TOC metadata.

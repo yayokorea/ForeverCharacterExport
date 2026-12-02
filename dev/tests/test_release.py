@@ -109,7 +109,7 @@ class PackageTests(unittest.TestCase):
         name = prepare_release(ROOT, "v" + toc_value(toc, "Version"), PROJECT_ID, self.output)
         with ZipFile(self.output / name) as archive:
             self.assertIsNone(archive.testzip())
-            for path in [TOC_NAME, "icon.tga", "LICENSE", *load_entries]:
+            for path in [TOC_NAME, "Bindings.xml", "icon.tga", "LICENSE", *load_entries]:
                 self.assertEqual(archive.read(f"{ADDON_NAME}/{path}"), (addon / path).read_bytes())
             icon = archive.read(f"{ADDON_NAME}/icon.tga")
             self.assertEqual(icon[:3], bytes((0, 0, 2)))  # No ID or color map, uncompressed true color.

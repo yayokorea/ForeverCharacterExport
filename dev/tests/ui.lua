@@ -3,6 +3,7 @@
 -- luacheck: read globals WithGlobals UIParent GameFontDisable
 -- luacheck: read globals SlashCmdList SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
 -- luacheck: read globals CompartmentCallbacks BindingCallbacks
+-- luacheck: read globals FCE_SECRET
 -- luacheck: read globals BINDING_HEADER_FOREVERCHARACTEREXPORT BINDING_NAME_FCE_TOGGLE_WINDOW BINDING_NAME_FCE_EXPORT_NOW
 -- luacheck: globals AddonUnderTest Tests UISpecialFrames GameTooltip WithMockUI
 local Addon = AddonUnderTest
@@ -68,6 +69,7 @@ local function stub(kind, name, parent, template)
     function methods.SetWordWrap(self, wrap) self.wordWrap = wrap end
     function methods.SetMaxLines(self, lines) self.maxLines = lines end
     function methods.SetHighlightTexture(self, asset, blend) self.highlight = { asset, blend } end
+    function methods.SetTexture(self, asset) self.texture = asset end
     function methods.SetOwner(self, owner) self.owner, self.lines = owner, {} end
     function methods.IsOwned(self, owner) return self.owner == owner end
     function methods.AddLine(self, line) self.lines[#self.lines + 1] = line end
@@ -350,7 +352,7 @@ Tests["ui.export_button_collects_shows_text_and_selects_it"] = function()
         click(findButton("Export"))
         assert(Addon.lastReport ~= nil)
         local text = frame.edit.text
-        assert(text:find("# ForeverCharacterExport 0.5.0", 1, true), text:sub(1, 120))
+        assert(text:find("# ForeverCharacterExport " .. Addon.version, 1, true), text:sub(1, 120))
         assert(frame.edit.focused and frame.edit.highlighted and ui.select.enabled)
         assert(ui.select.fill.alpha == 1)
         assert(ui.updated.text:find("Sections 21/21", 1, true), ui.updated.text)
@@ -714,6 +716,13 @@ Tests["ui.launcher_is_created_with_a_current_tooltip"] = function()
         assert(button and button.name == "ForeverCharacterExportLauncher")
         assert(button.highlight[1] == "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
         assert(button.highlight[2] == "ADD")
+        local iconFound = false
+        for _, widget in ipairs(created) do
+            if widget.parent == button and widget.texture == "Interface\\AddOns\\ForeverCharacterExport\\icon" then
+                iconFound = true
+            end
+        end
+        assert(iconFound, "minimap uses the packaged TOC icon")
         local lines = {}
         local tooltip = GameTooltip
         tooltip.AddLine = function(_, text) lines[#lines + 1] = text end
@@ -877,6 +886,86 @@ Tests["ui.last_preserves_source_mode_and_collection_settings"] = function()
         assert(ui.title.text == Addon:L("title.last_diag") and frame.edit.text == text)
         assert(frame.edit.highlighted and frame.edit.focused and ui.scroll:GetVerticalScroll() == 31)
         assert(ui.resultSize.text == Addon:L("ui.result_size", ui.resultLines, ui.resultCharacters))
+    end)
+end
+
+Tests["ui.migrated_character_export_through_minimap_slash_and_bindings"] = function()
+    local account = { preset = "compact" }
+    local snapshots = { played = { capturedAt = 123000, data = { total = 4000, level = 300 } } }
+    local old = { sections = { pet = false }, snapshots = snapshots, minimap = { hide = true },
+        ui = { leftClick = "export" } }
+    local idReads = 0
+    withUI({ db = old, account = account }, function()
+        WithGlobals({
+            GetLocale = function() return "enUS" end,
+            ForeverCharacterExportDB = old, ForeverCharacterExportAccountDB = account,
+            C_PaperDollInfo = { GetInventorySlotInfo = function(name)
+                if name == "HeadSlot" then return 1 end
+                if name == "NeckSlot" then return 2 end
+            end },
+            GetInventoryItemTexture = function() return nil end,
+            GetInventoryItemID = function(_, slot)
+                idReads = idReads + 1
+                if slot == 1 then return 4090 end
+            end,
+            GetInventoryItemLink = function(_, slot)
+                if slot == 1 then return "|Hitem:4090:0|h[사냥꾼 모자]|h" end
+            end,
+            GetInventoryItemQuality = function() return FCE_SECRET end,
+            C_Item = { GetItemStats = function() return { ITEM_MOD_AGILITY_SHORT = 12 } end },
+        }, function()
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            local slash = SlashCmdList.FOREVERCHARACTEREXPORT
+            assert(old.snapshots == snapshots and not Addon:IsSectionEnabled("pet"))
+            assert(Addon:IsSectionEnabled("bank") and not Addon:GetAccountSectionOptions("bank").enabled)
+            Addon:CreateLauncher()
+            assert(Addon.launcher == nil and Addon:LeftClickAction() == "export")
+            CompartmentCallbacks.Click(Addon.name, "RightButton")
+            local frame, ui = Addon.window, Addon.ui
+            click(ui.scopeButtons.character)
+            click(findButton("Disable All"))
+            ui.rows.equipment.toggle:SetChecked(true)
+            click(ui.rows.equipment.toggle)
+            slash("button")
+            local launcher = Addon.launcher
+            assert(launcher:IsShown() and not old.minimap.hide)
+            launcher.scripts.OnClick(launcher, "LeftButton")
+            local readable, text = Addon.lastReport, frame.edit.text
+            assert(Addon.lastMode == "report" and ui.main:IsShown() and frame.edit.highlighted)
+            assert(#readable.disabled == #Addon.order - 1 and readable.scope.equipment.summary)
+            assert(text:find("Head: 사냥꾼 모자 (4090)", 1, true) and text:find("[off]", 1, true))
+            assert(idReads == 2)
+
+            slash("locale kOrK")
+            assert(account.locale == "koKR" and ui.settingsTab.text ~= "Settings" and frame.edit.text == text)
+            assert(BINDING_NAME_FCE_EXPORT_NOW == Addon:L("binding.export_now"))
+            Addon:SetCharacterSectionOption("equipment", "detail", "full")
+            slash("last")
+            assert(Addon.lastReport == readable and ui.kind == "last" and idReads == 2)
+            assert(frame.edit.text:find("STALE", 1, true) and readable.options.sections.equipment.detail == "summary")
+
+            slash("diag")
+            local raw = Addon.lastReport
+            assert(idReads == 4 and raw ~= readable and raw.options.sections.equipment.detail == "full")
+            assert(raw.schema == 2 and raw.uiSourceCommit == "eac30af597e5aaa43a60f6675ef5fdcea100375f")
+            assert(raw.sections.equipment.slots[1].quality.status == "restricted")
+            assert(raw.sections.equipment.slots[1].quality.values == nil)
+            assert(raw.sections.equipment.slots[2].itemIdRead.status == "empty")
+            assert(raw.sections.bank.disabled and raw.scope.bank.disabled)
+            assert(frame.edit.text:find('"apiCounts"', 1, true) and frame.edit.text:find('"ITEM_MOD_AGILITY_SHORT"', 1, true))
+            slash("last")
+            assert(Addon.lastReport == raw and ui.kind == "last_diag" and idReads == 4)
+            assert(frame.edit.text:find('"stale"', 1, true) and frame.edit.text:find("사냥꾼 모자", 1, true))
+            BindingCallbacks.FCE_EXPORT_NOW()
+            assert(Addon.lastReport ~= raw and Addon.lastMode == "report" and idReads == 6)
+        end)
+    end)
+    withUI({ account = account }, function()
+        local slash = SlashCmdList.FOREVERCHARACTEREXPORT
+        assert(Addon:GetActiveLocale() == "koKR" and Addon:IsSectionEnabled("pet"))
+        assert(not Addon:IsSectionEnabled("bank") and Addon:Persisted("played") == nil)
+        slash("last")
+        assert(Addon.lastReport == nil and Addon.window.edit.text == Addon:L("ui.no_snapshot"))
     end)
 end
 

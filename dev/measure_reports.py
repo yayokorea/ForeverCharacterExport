@@ -29,6 +29,13 @@ def render(revision, mode):
     toc = source("ForeverCharacterExport.toc").splitlines()
     if "## Interface: 16001" not in toc:
         raise ValueError(f"{revision or 'working tree'} must target Interface 16001")
+    version, = [line.removeprefix("## Version: ") for line in toc if line.startswith("## Version: ")]
+    lua.execute('''
+        local version = ...
+        C_AddOns = { GetAddOnMetadata = function(addon, field)
+            if addon == "ForeverCharacterExport" and field == "Version" then return version end
+        end }
+    ''', version)
     for line in toc:
         filename = line.strip()
         if filename.endswith(".lua"):
