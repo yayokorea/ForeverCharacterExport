@@ -69,6 +69,8 @@ local function trade(o)
         GetShowLearned = value(true),
         AnyRecipeCategoriesFiltered = value(false),
         AreAnyInventorySlotsFiltered = value(false),
+        IsAnyRecipeFromSource = value(true),
+        IsRecipeSourceTypeFiltered = value(false),
         GetFilteredRecipeIDs = value(o.ids or { 101, 102 }),
         IsRecipeInSkillLine = function(id) return not (o.outsideLine and o.outsideLine[id]) end,
         GetRecipeInfo = function(id)
@@ -790,4 +792,218 @@ Tests["collector.professions.registered_in_order_and_events"] = function()
     for _, name in ipairs(Addon.order) do found = found or name == "professions" end
     assert(found)
     assert(type(Addon.handlers.TRADE_SKILL_SHOW) == "table" and type(Addon.handlers.TRADE_SKILL_CLOSE) == "table")
+    assert(type(Addon.handlers.TRADE_SKILL_LIST_UPDATE) == "table")
+end
+
+local function recipeWindows(o, fn)
+    reset()
+    Addon.db = { snapshots = {}, professions = { maxRecipes = 1, detail = "summary" } }
+    o.api = trade(o)
+    local globals = {
+        C_TradeSkillUI = o.api,
+        C_PetJournal = { GetNumPetSources = function() return 1 end },
+        ProfessionsFrame = { CraftingPage = { RecipeList = { SearchBox = {
+            HasText = function() return o.searchActive or false end,
+        } } } },
+        GetServerTime = function() return o.now or 123456 end,
+    }
+    for key, value in pairs(o.globals or {}) do globals[key] = value end
+    WithGlobals(globals, fn)
+end
+
+local function learned()
+    return Addon.collectors.professions(Addon).learnedRecipes
+end
+
+local function updateList()
+    Addon.Dispatch(nil, "TRADE_SKILL_LIST_UPDATE")
+end
+
+Tests["collector.professions.learned_recipes_wait_for_local_readiness_and_survive_close_and_reload"] = function()
+    local ready, changing = false, true
+    local ids, info = {}, {}
+    for i = 1, 215 do ids[i] = i end
+    ids[216], ids[217] = 1, 999
+    info[2] = { recipeID = 2, learned = false, name = "Unlearned" }
+    local o = { ids = ids, info = info, outsideLine = { [999] = true }, fn = {
+        IsTradeSkillReady = function() return ready end,
+        IsDataSourceChanging = function() return changing end,
+        GetShowUnlearned = function() return true end,
+    } }
+    recipeWindows(o, function()
+        updateList() -- list updates also occur outside of a shown window
+        assert(#o.calls == 0)
+        openWindow()
+        assert(learned().lastScan.result == "source_not_ready")
+        ready = true
+        updateList()
+        assert(not Addon:Persisted("learnedRecipes"))
+        changing = false
+        updateList()
+        local saved = assert(Addon:Persisted("learnedRecipes"))
+        local entry = saved.data[164]
+        assert(entry.professionID == 164 and entry.name == "Blacksmithing" and entry.capturedAt == 123456)
+        assert(#entry.recipes == 214 and entry.recipes[2].id == 3 and entry.recipes[214].id == 215)
+        assert(count(o.calls, "GetRecipeSchematic") == 0 and count(o.calls, "GetRecipeRequirements") == 0)
+        assert(count(o.calls, "GetCraftableCount") == 0 and count(o.calls, "GetAllRecipeIDs") == 0)
+        local _, live = run()
+        assert(#live.recipes == 1 and #live.learnedRecipes.entries[1].recipes == 214)
+
+        Addon.Dispatch(nil, "TRADE_SKILL_CLOSE")
+        o.api.GetChildProfessionInfo = function() return { professionID = 0 } end
+        o.api.GetBaseProfessionInfo = o.api.GetChildProfessionInfo
+        updateList()
+        local text, closed = run()
+        assert(closed.window.verdict == "closed" and closed.recipes == nil)
+        has(text, "배운 제작법 (캐릭터 저장본)")
+        has(text, "[stale snapshot captured ")
+        has(text, "- [recipeID 215] Recipe 215")
+        hasNot(text, "- [recipeID 2] ")
+        hasNot(text, "- [recipeID 999] ")
+        assert(Addon:Persisted("learnedRecipes") == saved)
+
+        local persistedDB = Addon.db
+        Addon.Dispatch(nil, "PLAYER_LOGOUT")
+        reset()
+        WithGlobals({ ForeverCharacterExportDB = persistedDB, C_TradeSkillUI = false }, function()
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            local _, reopened = run()
+            assert(reopened.window.verdict == "unknown" and reopened.state.status == "unsupported")
+            assert(reopened.learnedRecipes.entries[1].recipes[1].id == 1)
+            assert(reopened.learnedRecipes.coverage == "observational" and reopened.learnedRecipes.lastScan == nil)
+        end)
+    end)
+    reset()
+end
+
+Tests["collector.professions.unsafe_refreshes_keep_previous_snapshot"] = function()
+    local o = {}
+    recipeWindows(o, function()
+        openWindow()
+        local before = assert(Addon:Persisted("learnedRecipes"))
+        local function blocked(api, replacement, reason)
+            local original = o.api[api]
+            o.api[api] = replacement
+            updateList()
+            assert(learned().lastScan.result == reason, api)
+            assert(Addon:Persisted("learnedRecipes") == before, api)
+            o.api[api] = original
+        end
+        local function always(value) return function() return value end end
+        for _, api in ipairs({ "IsTradeSkillLinked", "IsTradeSkillGuild", "IsTradeSkillGuildMember",
+            "IsNPCCrafting" }) do
+            blocked(api, always(true), "external_source")
+        end
+        blocked("IsTradeSkillLinked", always(FCE_SECRET), "unreadable_source")
+        blocked("GetRecipeItemNameFilter", always("recipe"), "active_filter")
+        blocked("GetOnlyShowMakeableRecipes", always(true), "active_filter")
+        blocked("GetOnlyShowSkillUpRecipes", always(true), "active_filter")
+        blocked("AnyRecipeCategoriesFiltered", always(true), "active_filter")
+        blocked("AreAnyInventorySlotsFiltered", always(true), "active_filter")
+        blocked("IsRecipeSourceTypeFiltered", always(true), "active_filter")
+        blocked("GetShowLearned", always(false), "active_filter")
+        blocked("GetOnlyShowFirstCraftRecipes", always(nil), "unreadable_filter")
+        o.searchActive = true -- item-level search can leave the API name filter empty
+        updateList()
+        local duringSearch = learned().lastScan
+        assert(duringSearch.result == "active_filter" and duringSearch.filter == "searchBox")
+        assert(Addon:Persisted("learnedRecipes") == before)
+        o.searchActive = false
+        blocked("GetFilteredRecipeIDs", always({}), "empty_list")
+        blocked("GetFilteredRecipeIDs", always({ [1] = 101, [3] = 102 }), "unreadable_list")
+        blocked("IsRecipeInSkillLine", always(false), "no_matching_recipes")
+        blocked("IsRecipeInSkillLine", always(nil), "unreadable_skill_line")
+        blocked("GetRecipeInfo", function(id)
+            if id == 101 then return { recipeID = id, learned = true, name = "Changed" } end
+        end, "unreadable_recipe")
+        blocked("GetRecipeInfo", always({ recipeID = 777, name = "Wrong recipe", learned = true }), "unreadable_recipe")
+        blocked("GetBaseProfessionInfo", always({ professionID = 185, professionName = "Cooking" }),
+            "unresolved_profession")
+
+        Addon:SetSectionEnabled("professions", false)
+        updateList()
+        assert(Addon:Persisted("learnedRecipes") == before)
+    end)
+    reset()
+end
+
+Tests["collector.professions.base_and_child_refresh_one_entry_and_keep_ids_missing_from_subset"] = function()
+    local o = {}
+    recipeWindows(o, function()
+        openWindow()
+        local child = { professionID = 2437, professionName = "Classic",
+            parentProfessionID = 164, parentProfessionName = "Blacksmithing" }
+        o.api.GetChildProfessionInfo = function() return child end
+        o.api.GetFilteredRecipeIDs = function() return { 101, 103 } end
+        o.api.GetRecipeInfo = function(id)
+            return { recipeID = id, learned = true, name = "Updated " .. id }
+        end
+        o.now = 123500
+        updateList()
+        local summary = learned()
+        assert(#summary.entries == 1 and summary.confirmation == "client_learned")
+        local entry = summary.entries[1]
+        assert(entry.professionID == 164 and entry.name == "Blacksmithing" and entry.skillLineID == 2437)
+        assert(entry.capturedAt == 123500 and entry.observedCount == 2 and entry.retainedCount == 1)
+        assert(#entry.recipes == 3 and entry.recipes[1].name == "Updated 101" and entry.recipes[2].name == "Recipe 102")
+
+        o.api.GetRecipeInfo = function(id)
+            return { recipeID = id, learned = id ~= 101, name = "Updated " .. id }
+        end
+        Addon.Dispatch(nil, "NEW_RECIPE_LEARNED")
+        entry = learned().entries[1]
+        assert(#entry.recipes == 2 and entry.recipes[1].id == 102 and entry.recipes[2].id == 103)
+        o.api.GetFilteredRecipeIDs = function() return { 101 } end
+        updateList()
+        summary = learned()
+        assert(summary.lastScan.result == "no_learned_observed" and summary.lastScan.observedCount == 0)
+        assert(#summary.entries[1].recipes == 2)
+    end)
+    reset()
+end
+
+Tests["collector.professions.camelot_craft_tabs_identify_expected_secondary_professions"] = function()
+    local selected = { professionID = 185, professionName = "Cooking" }
+    local tabs = {
+        [1] = { name = "First Aid", id = 129 },
+        [2] = { name = "Fishing", id = 356 },
+        [3] = { name = "Cooking", id = 185 },
+    }
+    local o = { fn = {
+        GetChildProfessionInfo = function() return selected end,
+        GetBaseProfessionInfo = function() return selected end,
+        GetFilteredRecipeIDs = function() return { selected.professionID + 500 } end,
+        CanTradeSkillShowCraftingUI = function(spellID) return spellID ~= 502 end,
+    }, globals = {
+        GetProfessions = function() return nil, nil, 1, 2, 3 end, -- Camelot secondary return positions
+        GetProfessionInfo = function(index)
+            return tabs[index].name, 1, 1, 75, 1, index - 1, tabs[index].id
+        end,
+        C_SpellBook = { GetSpellBookItemInfo = function(index, bank)
+            assert(bank == 0 and tabs[index])
+            return { spellID = 500 + index }
+        end },
+        Enum = { SpellBookSpellBank = { Player = 0 } },
+    } }
+    recipeWindows(o, function()
+        openWindow()
+        local text, section = run()
+        local summary = section.learnedRecipes
+        assert(summary.expectedCoverage == "confirmed" and #summary.expected == 2)
+        assert(summary.expected[1].name == "First Aid" and summary.expected[1].capture == "missing")
+        assert(summary.expected[2].name == "Cooking" and summary.expected[2].capture == "captured")
+        has(text, "First Aid (professionID 129): <not_collected")
+        hasNot(text, "Fishing")
+
+        selected = { professionID = 129, professionName = "First Aid" }
+        openWindow() -- switching directly to a different profession
+        summary = learned()
+        assert(#summary.entries == 2 and summary.expected[1].capture == "captured")
+        assert(summary.entries[1].recipes[1].id == 629 and summary.entries[2].recipes[1].id == 685)
+
+        o.api.CanTradeSkillShowCraftingUI = function() return nil end
+        summary = learned()
+        assert(summary.expectedCoverage == "partial" and #summary.expected == 0 and #summary.entries == 2)
+    end)
+    reset()
 end

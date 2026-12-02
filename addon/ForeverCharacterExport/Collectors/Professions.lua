@@ -1,8 +1,7 @@
 local _, Addon = ...
 
--- Professions collector: the crafting list the profession window reads, observed only while a trade skill is
--- open. Read-only: nothing is opened, closed, selected, filtered or requested; no Set*/Open*/Close* call exists
--- in this file. The existing `skills` section owns skill levels, which are out of scope here.
+-- Professions collector: live crafting detail and persisted observations of learned recipes. Both use the
+-- crafting window's read-only APIs. The existing `skills` section owns skill levels.
 --
 -- Evidence. The brief named references/upstream, but the TradeSkill declarations and Blizzard_Professions* are NOT
 -- stored there (only PaperDollFrame.lua:2133 uses C_TradeSkillUI). They are in the research cache
@@ -49,7 +48,8 @@ local _, Addon = ...
 --   * Which profession is selected: GetChildProfessionInfo(), falling back to GetBaseProfessionInfo() when the child
 --     professionID is 0 (PRO:1665-1675); effective skill line = parentProfessionID or professionID (PRO:1678-1681);
 --     CAMFRAME:28,93,97 treats an effective skill line of 0 as "no trade skill open".
---   * Window events: TRADE_SKILL_SHOW / TRADE_SKILL_CLOSE (FRAME:3-11, handlers FRAME:172,210).
+--   * Window events: TRADE_SKILL_SHOW / TRADE_SKILL_CLOSE / TRADE_SKILL_LIST_UPDATE (FRAME:3-11,148-172,210).
+--     SHOW can precede readiness. LIST_UPDATE also fires for filters and can occur during a source change.
 --   * Data source: external list = guild or guild member or linked (PRO:377-379); local = not NPC and not external
 --     (PRO:381-383). The list is rebuilt per data source (CRAFT:304-306).
 --   * The window list: GetFilteredRecipeIDs, kept only if searching, NPC crafting, or
@@ -57,7 +57,12 @@ local _, Addon = ...
 --     SetShowUnlearned(false) whenever it rebuilds the list (CAM:15-21), so the default list is learned-only.
 --   * Reagents: the UI sums owned counts over every reagent of a slot against quantityRequired (PRO:648-662) and its
 --     own craft count is floor(owned / required) minimised over slots (CRAFT:507).
--- NOT collected: camping crafts (no API evidence found), persisted snapshots, any Set*/Open*/Close* call.
+--   * Snapshot filters: PRO:1135-1143 checks recipe-source filters using C_PetJournal.GetNumPetSources,
+--     IsAnyRecipeFromSource and IsRecipeSourceTypeFiltered. PRO:1360-1390 also supports item-level searches
+--     that clear the API name filter. The window reads SearchBox:HasText() (CRAFT:914), checked here as well.
+--   * Expected craft windows: CAMFRAME:3-22,42-62 uses GetProfessions(), GetProfessionInfo(index), and
+--     CanTradeSkillShowCraftingUI on the player's first spell at spellOffset + 1. The Camelot professions
+--     book (Blizzard_ProfessionsBook/Camelot/Blizzard_ProfessionsBook.lua:21-26) includes First Aid and Cooking.
 
 local TS = "C_TradeSkillUI."
 local DEFAULT_MAX_RECIPES = 15 -- recipes expanded in one report
@@ -97,15 +102,7 @@ local function readLimits(self)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
--- Window events. Session memory only: nothing is persisted. A window that was open before a reload is not seen.
-
-local function windowEvent(open)
-    return function(self, event)
-        self.tradeSkillWindow = { open = open, event = event, at = self:Now() }
-    end
-end
-Addon:On("TRADE_SKILL_SHOW", windowEvent(true))
-Addon:On("TRADE_SKILL_CLOSE", windowEvent(false))
+-- Live window signals. A window that was open before the addon saw SHOW has no event signal.
 
 local function eventSignal(self)
     local seen = self.tradeSkillWindow
@@ -227,6 +224,254 @@ local function readFilters(self)
     end
     filters.summary = { active = active, unreadable = unreadable }
     return filters
+end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Learned recipe snapshots. One entry per effective profession, with the latest selected line recorded separately.
+-- The filtered API cannot prove absence. A successful scan refreshes observed IDs and carries forward IDs the
+-- list stopped returning, including those from another child line. Explicitly unlearned rows can remove an ID.
+
+local SNAPSHOT_KEY = "learnedRecipes"
+local RECIPE_FIELDS = { "recipeID", "name", "learned" }
+local SNAPSHOT_FILTER_DEFAULTS = {
+    textFilter = "", onlyMakeable = false, onlySkillUps = false, onlyFirstCraft = false,
+    showLearned = true, categoriesFiltered = false, slotsFiltered = false,
+}
+
+local function isID(value)
+    return isCount(value) and value > 0
+end
+
+local function hasName(value)
+    return type(value) == "string" and value ~= ""
+end
+
+-- luacheck: read globals ProfessionsFrame
+local function recipeSearchActive()
+    return ProfessionsFrame.CraftingPage.RecipeList.SearchBox:HasText()
+end
+
+local function snapshotFilterBlock(self)
+    local filters = readFilters(self)
+    for _, spec in ipairs(FILTER_APIS) do
+        local key = spec[1]
+        local expected = SNAPSHOT_FILTER_DEFAULTS[key]
+        if expected ~= nil then
+            local value = self:Val(filters[key])
+            if type(value) ~= type(expected) then return "unreadable_filter", key end
+            if value ~= expected then return "active_filter", key end
+        end
+    end
+    local ok, active = pcall(recipeSearchActive)
+    if ok then ok, active = self:Sanitize(active) end
+    if not ok or type(active) ~= "boolean" then return "unreadable_filter", "searchBox" end
+    if active then return "active_filter", "searchBox" end
+
+    local count = self:Val(self:Probe("C_PetJournal.GetNumPetSources"))
+    if not isCount(count) then return "unreadable_filter", "recipeSource" end
+    for index = 1, count do
+        local relevant = self:Val(self:Probe(TS .. "IsAnyRecipeFromSource", index))
+        if relevant == true then
+            local filtered = self:Val(self:Probe(TS .. "IsRecipeSourceTypeFiltered", index))
+            if filtered == true then return "active_filter", "recipeSource" end
+            if filtered ~= false then return "unreadable_filter", "recipeSource" end
+        elseif relevant ~= false then
+            return "unreadable_filter", "recipeSource"
+        end
+    end
+end
+
+local function scanLearnedRecipes(self, skillLineID)
+    local ids = tableOf(self, self:Probe(TS .. "GetFilteredRecipeIDs"))
+    if not ids then return nil, "unreadable_list" end
+    local count = 0
+    for index, id in pairs(ids) do
+        if not isID(index) or not isID(id) then return nil, "unreadable_list" end
+        count = count + 1
+    end
+    if count == 0 then return nil, "empty_list" end
+
+    local seen, observations, learned = {}, {}, 0
+    for index = 1, count do
+        local id = ids[index]
+        if not id then return nil, "unreadable_list" end -- sparse array
+        if not seen[id] then
+            seen[id] = true
+            local inLine = self:Val(self:Probe(TS .. "IsRecipeInSkillLine", id, skillLineID))
+            if inLine == true then
+                local info = tableOf(self, self:ProbeFields(TS .. "GetRecipeInfo", RECIPE_FIELDS, id))
+                if not info or info.recipeID ~= id or type(info.learned) ~= "boolean"
+                    or (info.learned and not hasName(info.name)) then
+                    return nil, "unreadable_recipe"
+                end
+                observations[id] = info.learned and { id = id, name = info.name } or false
+                if info.learned then learned = learned + 1 end
+            elseif inLine ~= false then
+                return nil, "unreadable_skill_line"
+            end
+        end
+    end
+    if learned == 0 then
+        return nil, next(observations) and "no_learned_observed" or "no_matching_recipes"
+    end
+    return observations, learned
+end
+
+local function byProfessionID(a, b)
+    return a.professionID < b.professionID
+end
+
+local function saveLearnedRecipes(self, prof, name, observations, observedCount)
+    local capturedAt = self:Now()
+    if not isID(capturedAt) then return "unreadable_time" end
+
+    local saved = self:Persisted(SNAPSHOT_KEY)
+    local entries = {}
+    for id, entry in pairs(saved and saved.data or {}) do entries[id] = entry end
+    local previous = entries[prof.effectiveId]
+    local recipes, retainedCount = {}, 0
+    for _, recipe in ipairs(previous and previous.recipes or {}) do
+        if observations[recipe.id] == nil then
+            recipes[#recipes + 1] = recipe
+            retainedCount = retainedCount + 1
+        end
+    end
+    for _, recipe in pairs(observations) do
+        if recipe then recipes[#recipes + 1] = recipe end
+    end
+    table.sort(recipes, function(a, b) return a.id < b.id end)
+    entries[prof.effectiveId] = {
+        professionID = prof.effectiveId, name = name, capturedAt = capturedAt, recipes = recipes,
+        skillLineID = prof.skillLineId, observedCount = observedCount, retainedCount = retainedCount,
+    }
+    if not self:Persist(SNAPSHOT_KEY, entries) then return "save_failed" end
+    return "saved"
+end
+
+local function captureLearnedRecipes(self, event)
+    local window = self.tradeSkillWindow
+    if not window or not window.open or not self:IsSectionEnabled("professions")
+        or type(self.db) ~= "table" or type(self.db.snapshots) ~= "table" then return end
+
+    local prof = readProfession(self)
+    local scan = { event = event, professionID = prof.effectiveId }
+    window.lastScan = scan
+    local base = infoTable(self, prof.base)
+    local child = infoTable(self, prof.child)
+    local name = base and base.professionName
+    if not child or not base or not isID(prof.effectiveId) or not isID(prof.skillLineId)
+        or base.professionID ~= prof.effectiveId or not hasName(name) then
+        scan.result = "unresolved_profession"
+        return
+    end
+    local source = readSource(self)
+    if source.kind ~= "own" then
+        scan.result = source.kind == "unknown" and "unreadable_source" or "external_source"
+        return
+    end
+    if self:Val(source.ready) ~= true or self:Val(source.changing) ~= false then
+        scan.result = "source_not_ready"
+        return
+    end
+    scan.result, scan.filter = snapshotFilterBlock(self)
+    if scan.result then return end
+
+    local observations, countOrReason = scanLearnedRecipes(self, prof.skillLineId)
+    if observations then
+        scan.result = saveLearnedRecipes(self, prof, name, observations, countOrReason)
+    else
+        scan.result = countOrReason
+        if scan.result == "no_learned_observed" then scan.observedCount = 0 end
+    end
+end
+
+Addon:On("TRADE_SKILL_SHOW", function(self, event)
+    self.tradeSkillWindow = { open = true, event = event, at = self:Now() }
+    captureLearnedRecipes(self, event)
+end)
+Addon:On("TRADE_SKILL_LIST_UPDATE", captureLearnedRecipes)
+Addon:On("NEW_RECIPE_LEARNED", captureLearnedRecipes) -- also observed by the schematic form (FORM:81,216)
+Addon:On("TRADE_SKILL_CLOSE", function(self, event)
+    local prior = self.tradeSkillWindow
+    self.tradeSkillWindow = { open = false, event = event, at = self:Now(), lastScan = prior and prior.lastScan }
+end)
+
+-- Use the same spellbook test as Camelot's craft tabs. GetProfessions return slots can have nil gaps.
+local function expectedCraftLines(self)
+    local professions = self:Probe("GetProfessions")
+    if professions.status ~= "ok" then return {}, "unavailable" end
+    local bank = type(Enum) == "table" and Enum.SpellBookSpellBank
+    bank = type(bank) == "table" and bank.Player
+    -- "confirmed" refers to checking the client tab slots and their craftability, never to recipe completeness.
+    local expected, seen, coverage = {}, {}, "confirmed"
+    for index = 1, 7 do
+        local skillIndex = self:Val(professions, index)
+        if skillIndex ~= nil then
+            local info = isID(skillIndex) and self:Probe("GetProfessionInfo", skillIndex)
+            local name, offset, id = self:Val(info, 1), self:Val(info, 6), self:Val(info, 7)
+            local canCraft
+            if isID(id) and hasName(name) and isCount(offset) and type(bank) == "number" then
+                local spell = tableOf(self,
+                    self:ProbeFields("C_SpellBook.GetSpellBookItemInfo", { "spellID" }, offset + 1, bank))
+                if spell and isID(spell.spellID) then
+                    canCraft = self:Val(self:Probe(TS .. "CanTradeSkillShowCraftingUI", spell.spellID))
+                end
+            end
+            if canCraft == true and not seen[id] then
+                expected[#expected + 1] = { professionID = id, name = name }
+                seen[id] = true
+            elseif type(canCraft) ~= "boolean" then
+                coverage = "partial"
+            end
+        end
+    end
+    table.sort(expected, byProfessionID)
+    return expected, coverage
+end
+
+local function learnedRecipesSection(self)
+    local entries = {}
+    local saved = self:Persisted(SNAPSHOT_KEY)
+    for _, entry in pairs(saved and saved.data or {}) do entries[#entries + 1] = entry end
+    table.sort(entries, byProfessionID)
+
+    local expected, expectedCoverage = expectedCraftLines(self)
+    for _, line in ipairs(expected) do
+        line.capture = saved and saved.data[line.professionID] and "captured" or "missing"
+    end
+    return {
+        entries = entries, expected = expected, expectedCoverage = expectedCoverage,
+        coverage = "observational", confirmation = "client_learned",
+        lastScan = self.tradeSkillWindow and self.tradeSkillWindow.lastScan,
+    }
+end
+
+local function writeLearnedRecipes(self, learned, out)
+    out:Add("### 배운 제작법 (캐릭터 저장본)")
+    out:Add("범위: 제작 창에서 학습을 확인한 제작법 (observational). 전체 목록이나 총 제작법 수는 확인되지 않음.")
+    if #learned.entries == 0 then out:Add("<not_collected: 저장된 제작법 목록 없음>") end
+    for _, entry in ipairs(learned.entries) do
+        out:Add(self:Fmt(entry.name) .. " (professionID " .. entry.professionID .. ")"
+            .. " [stale snapshot captured " .. self:Date(entry.capturedAt) .. ", " .. self:Age(entry.capturedAt) .. "]"
+            .. " | 스킬라인 " .. entry.skillLineID .. " | 이번 관측 " .. entry.observedCount
+            .. "개 | 이전 관측에서 유지 " .. entry.retainedCount .. "개")
+        for _, recipe in ipairs(entry.recipes) do
+            out:Add("- [recipeID " .. recipe.id .. "] " .. self:Fmt(recipe.name))
+        end
+    end
+    out:Add("제작 창 목록 확인: " .. learned.expectedCoverage)
+    for _, line in ipairs(learned.expected) do
+        if line.capture == "missing" then
+            out:Add("- " .. self:Fmt(line.name) .. " (professionID " .. line.professionID
+                .. "): <not_collected: 저장본 없음. 제작 창을 여세요>")
+        end
+    end
+    if learned.lastScan then
+        local scan = learned.lastScan
+        out:Add("최근 저장 시도 (" .. scan.event .. ", professionID " .. self:Fmt(scan.professionID) .. "): "
+            .. scan.result .. (scan.filter and (" (" .. scan.filter .. ")") or "")
+            .. (scan.observedCount and (" | 이번 관측 " .. scan.observedCount .. "개") or ""))
+    end
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
@@ -430,11 +675,11 @@ end
 
 Addon:RegisterCollector("professions", function(self)
     local section = {
-        scope = "열려 있는 전문기술 창이 읽는 제작 목록만 (라이브 읽기). 창을 열거나 전문기술·필터를 바꾸지 않고, "
-            .. "저장본 없음. 숙련도는 skills 구역 담당",
+        scope = "캐릭터에 저장한 배운 제작법과 열린 전문기술 창의 라이브 상세. 숙련도는 skills 구역 담당",
         observedAt = self:Timestamp(),
         limits = readLimits(self),
         items = {},
+        learnedRecipes = learnedRecipesSection(self),
     }
     local events = eventSignal(self)
     local prof = readProfession(self)
@@ -447,6 +692,7 @@ Addon:RegisterCollector("professions", function(self)
         eventRegistration = {
             TRADE_SKILL_SHOW = self.eventStatus.TRADE_SKILL_SHOW,
             TRADE_SKILL_CLOSE = self.eventStatus.TRADE_SKILL_CLOSE,
+            TRADE_SKILL_LIST_UPDATE = self.eventStatus.TRADE_SKILL_LIST_UPDATE,
         },
     }
     local verdict = section.window.verdict
@@ -497,19 +743,21 @@ end, function(self, section, out)
     end
 
     out:Add("범위: " .. section.scope)
+    writeLearnedRecipes(self, section.learnedRecipes, out)
+    out:Add("### 전문기술 창")
     local observed = self:Val(section.observedAt, 1)
     out:Add("관측 시각: " .. self:Date(observed) .. " (" .. self:Age(observed) .. ") | 캐릭터 저장본 아님, 창이 열린 순간의 읽기")
     local limits = section.limits
     out:Add("제한: 상세 수준=" .. limits.detail .. " (summary=제작법 정보·제작 가능 수·쿨다운 / reagents=재료·부족량·조건 추가), "
         .. "최대 " .. limits.maxRecipes .. "개 표시 (상한 " .. limits.hardMax .. "), 출처=" .. limits.source)
 
-    out:Add("### 전문기술 창")
     local window, prof = section.window, section.profession
     local verdictText = { open = "열림", closed = "열려 있지 않음", conflict = "신호 충돌", unknown = "확인 불가" }
     out:Add("창 상태: " .. verdictText[window.verdict] .. " | API 신호=" .. window.api .. " | 이벤트 신호=" .. window.events
         .. (window.eventAt and (" (" .. self:Date(window.eventAt) .. ")") or "")
         .. " | TRADE_SKILL_SHOW/CLOSE 등록=" .. self:Fmt(window.eventRegistration.TRADE_SKILL_SHOW) .. "/"
-        .. self:Fmt(window.eventRegistration.TRADE_SKILL_CLOSE))
+        .. self:Fmt(window.eventRegistration.TRADE_SKILL_CLOSE)
+        .. " | LIST_UPDATE 등록=" .. self:Fmt(window.eventRegistration.TRADE_SKILL_LIST_UPDATE))
     out:Result("선택된 전문기술 정보 (자식)", prof.child, function(value)
         if type(value) ~= "table" then return self:Fmt(value) end
         return self:Fmt(value.professionName) .. " (id " .. self:Fmt(value.professionID) .. ")"
