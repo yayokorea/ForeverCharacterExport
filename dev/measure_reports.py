@@ -40,7 +40,10 @@ def render(revision, mode):
         filename = line.strip()
         if filename.endswith(".lua"):
             lua.execute(source(filename), "ForeverCharacterExport", addon, name="@" + filename)
-    return fixture.run(addon, mode), fixture.parameters
+    report = fixture.run(addon, mode)
+    if not report.startswith(f"# ForeverCharacterExport {version} |"):
+        raise ValueError(f"{revision or 'working tree'} report version differs from TOC version {version}")
+    return report, fixture.parameters
 
 
 def counts(report):

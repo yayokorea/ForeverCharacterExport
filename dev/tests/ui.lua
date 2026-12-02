@@ -119,7 +119,10 @@ local function withUI(options, fn)
     local screen = stub("Frame", "UIParent")
     screen:SetSize(options.screenWidth or 1920, options.screenHeight or 1080)
     local globals = { CreateFrame = function(kind, name, parent, template)
-        return stub(kind, name, parent, template)
+        local widget = stub(kind, name, parent, template)
+        -- The launcher is visible immediately when created under the visible minimap.
+        if parent and parent.name == "Minimap" then widget.shown = true end
+        return widget
     end, UIParent = screen, Minimap = stub("Frame", "Minimap"), GameTooltip = stub("Frame"),
         GameFontHighlight = {}, GameFontHighlightSmall = {}, GameFontDisable = {}, GameFontDisableSmall = {},
         UISpecialFrames = {} }
@@ -936,7 +939,7 @@ Tests["ui.migrated_character_export_through_minimap_slash_and_bindings"] = funct
             assert(text:find("Head: 사냥꾼 모자 (4090)", 1, true) and text:find("[off]", 1, true))
             assert(idReads == 2)
 
-            slash("locale kOrK")
+            slash("locale kOkR")
             assert(account.locale == "koKR" and ui.settingsTab.text ~= "Settings" and frame.edit.text == text)
             assert(BINDING_NAME_FCE_EXPORT_NOW == Addon:L("binding.export_now"))
             Addon:SetCharacterSectionOption("equipment", "detail", "full")
