@@ -2,7 +2,7 @@
 
 One-click export of your character as readable plain text, for **WoW Forever 1.60.1**.
 
-Open the window with `/fce` or the minimap button and select Export to get a snapshot of your character.
+Open the window with `/fce` or the minimap button, then click **Export** to capture a snapshot of your character.
 
 ## What gets exported
 
@@ -10,13 +10,19 @@ Character info, equipped gear, bags and bank, quests, talents and spells, profes
 
 ## Usage
 
-- Use `/fce` or left-click the minimap button to toggle the window. Right-click the minimap button to open it. You can configure left-click to export immediately.
-- Use `/fce export` to collect and show a fresh report immediately, including from a macro. Press Ctrl+C to copy it.
-- Use `/fce help` to see the command list, including raw diagnostics, the last snapshot from this session, and minimap controls.
+The header shows the add-on version and the **Result** and **Settings** tabs. Drag the header to move the window or the bottom-right grip to resize it. Press `Esc` to close the window from either tab.
 
-To refresh played time, run `/fce played` or WoW's `/played`, wait for the chat response, and export again. Until the first response of the session, exports show the last saved played-time snapshot as stale when one is available.
+- Click **Export** on the **Result** tab to generate a fresh report. Use **Select All** and `Ctrl+C` to copy the read-only text. When collection needs your action, the notice below the result tells you which window to open.
+- **Settings** has a scrollable list of section toggles and detail controls. Hover over a section's status for more information. Under **Report Tools**, **Raw Diagnostics** collects a fresh diagnostic dump, **Last Report** opens the latest snapshot from this session, and **Played Time** requests updated play time.
+- **Minimap** settings let you switch **Left-click** between toggling the window and exporting immediately. Use **Hide Button** or **Show Button** to change visibility. Right-click the minimap button to open **Settings**, or drag it to move it around the minimap.
 
-Some data (for example the bank) can only be read while the relevant window is open.
+Use `/fce export` to collect and show a fresh report immediately, including from a macro. Use `/fce help` for the command list.
+
+To refresh played time, click **Played Time** or run `/fce played` or WoW's `/played`. Wait for the chat response, then export again. Until the first response of the session, exports show the last saved played-time snapshot as stale when available.
+
+## Localization
+
+The UI defaults to English and automatically follows the WoW client locale for `enUS`, `enGB`, `koKR`, `zhCN`, `zhTW`, `deDE`, `frFR`, `esES`, `esMX`, `ptBR`, `ruRU`, and `itIT`. Exported reports use consistent English headings and wording for readers and AI tools. Names supplied by the game can still appear in the client language.
 
 ## Install
 
