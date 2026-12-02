@@ -107,7 +107,7 @@ Tests["collector.talents.explicit_none_purchased"] = function()
         local text = run()
         has(text, "points: 0 spent / 11 available")
         has(text, "tree 20: 5 nodes read (5 ok, 0 unreadable)")
-        has(text, "no talents purchased (0 spent, 11 available)")
+        has(text, "no talents purchased")
         lacks(text, "purchased talents:")
     end)
 end

@@ -101,7 +101,7 @@ Tests["collector.character.normal"] = function()
         has(text, "realm: Forever")
         has(text, "race: Orc (token Orc, id 2)")
         has(text, "class: Hunter (token HUNTER, id 3)")
-        has(text, "sex: 2 (raw UnitSex")
+        has(text, "sex (client code): 2")
         has(text, "faction: Horde (localized Horde)")
         has(text, "level: 42")
         has(text, "game locale: koKR")
@@ -123,12 +123,12 @@ Tests["collector.character.normal"] = function()
         has(text, "primary power max: 1000")
         has(text, "guild: Guild | rank Officer (rank index 1")
         has(text, "in combat (lockdown): false")
-        -- Every primary stat is printed by name with its four returns, and the ranged stats are present.
-        has(text, "strength: effective=121 base=101 posBuff=20 negBuff=-1 [UnitStat index 1 via LE_UNIT_STAT_STRENGTH]")
-        has(text, "agility: effective=122 base=102")
-        has(text, "stamina: effective=123")
-        has(text, "intellect: effective=124")
-        has(text, "spirit: effective=125")
+        -- Every primary stat is printed by name with its actual, base, and delta values, and the ranged stats are present.
+        has(text, "strength: actual=121 base=101 delta=20")
+        has(text, "agility: actual=122 base=102")
+        has(text, "stamina: actual=123")
+        has(text, "intellect: actual=124")
+        has(text, "spirit: actual=125")
         has(text, "armor: effective=900 baseline=100 real=800 bonus=100")
         has(text, "melee attack power: effective=108 base=100 posBuff=10 negBuff=-2")
         has(text, "ranged attack power: effective=315 base=300 posBuff=20 negBuff=-5")
@@ -143,7 +143,7 @@ Tests["collector.character.normal"] = function()
         has(text, "haste ranged: 5.00% (base 2.00% + quiver 3.00%)")
         has(text, "expertise: mainhand=1.00% offhand=2.00% ranged=3.00%")
         has(text, "dodge: 6.50%")
-        has(text, "spell power by school (school index=bonus): 2=20 3=30 4=40 5=50 6=60 7=70")
+        has(text, "spell power by school: school 2=20, school 3=30, school 4=40, school 5=50, school 6=60, school 7=70")
         has(text, "mana regen: base=4 casting=2")
         assert(not string.find(text, "main stat", 1, true), "no main stat label may be printed")
     end)
@@ -185,7 +185,7 @@ Tests["collector.character.empty_values"] = function()
         has(text, "rested xp: <empty: nil return; the default XP bar treats this as no rested XP")
         has(text, "in guild: false")
         has(text, "guild: <empty: IsInGuild returned false [GetGuildInfo]>")
-        has(text, "max is 0")
+        has(text, "xp: 1500 / 0")
     end)
 end
 
@@ -217,7 +217,7 @@ Tests["collector.character.restricted_value_keeps_other_stats"] = function()
         has(text, "health: <restricted: API returned a secret or inaccessible value [UnitHealth]>")
         has(text, "agility: <restricted")
         has(text, "crit ranged: <restricted")
-        has(text, "strength: effective=11 base=10")
+        has(text, "strength: actual=11 base=10")
         has(text, "crit melee: 5.50%")
         has(text, "armor: effective=900")
     end)
@@ -277,14 +277,36 @@ end
 Tests["collector.character.stat_index_fallback"] = function()
     isolated(function()
         local seen = {}
-        local text = render(fullApis({
+        local text, section = render(fullApis({
             LE_UNIT_STAT_STRENGTH = false, LE_UNIT_STAT_AGILITY = false, LE_UNIT_STAT_STAMINA = false,
             LE_UNIT_STAT_INTELLECT = false, LE_UNIT_STAT_SPIRIT = false,
             UnitStat = function(_, index) seen[#seen + 1] = index return 1, 1, 0, 0 end,
         }))
         assert(table.concat(seen, ",") == "1,2,3,4,5", table.concat(seen, ","))
-        has(text, "[UnitStat index 2 via UI stat list order]")
+        has(text, "agility: actual=1 base=1 delta=0")
+        assert(section.statIndex.agility.index == 2 and section.statIndex.agility.source == "UI stat list order")
     end)
+end
+
+Tests["collector.character.spell_power_compacts_only_confirmed_zero_and_uses_client_names"] = function()
+    local text, section = render(fullApis({ GetSpellBonusDamage = function() return 0 end }))
+    has(text, "spell power by school: 0 across all spell schools")
+    assert(section.spellDamage[2].values[1] == 0 and section.spellDamage[7].values[1] == 0)
+
+    text, section = render(fullApis({
+        DAMAGE_SCHOOL2 = "신성",
+        DAMAGE_SCHOOL3 = "화염",
+        GetSpellBonusDamage = function(school)
+            if school == 2 then return FCE_SECRET end
+            if school == 3 then return 8 end
+            return 0
+        end,
+    }))
+    has(text, "신성=<restricted:")
+    has(text, "화염=8")
+    has(text, "school 7=0")
+    assert(section.spellSchoolNames[2] == "신성")
+    assert(not text:find("0 across all spell schools", 1, true))
 end
 
 Tests["collector.character.played_live_and_stale"] = function()

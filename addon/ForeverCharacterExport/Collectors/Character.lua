@@ -278,9 +278,13 @@ local function collect(self)
     -- (PaperDollFrame.lua:1080-1092).
     local maxSchool = _G.MAX_SPELL_SCHOOLS
     s.spellDamage = {}
-    if type(maxSchool) == "number" then
-        for school = 2, floor(maxSchool) do
+    s.spellSchoolNames = {}
+    if type(maxSchool) == "number" and maxSchool >= 2 and maxSchool == floor(maxSchool) then
+        for school = 2, maxSchool do
             s.spellDamage[school] = self:Probe("GetSpellBonusDamage", school)
+            -- The Camelot spell-power tooltip uses DAMAGE_SCHOOL<n> (PaperDollFrame.lua:1478).
+            local ok, name = self:Sanitize(_G["DAMAGE_SCHOOL" .. school])
+            if ok and type(name) == "string" and name ~= "" then s.spellSchoolNames[school] = name end
         end
     else
         s.spellDamageState = self:State("not_collected", "constant MAX_SPELL_SCHOOLS is not defined")
@@ -318,10 +322,7 @@ local function format(self, s, out)
     out:Result("class", id.class, function(_, values)
         return string.format("%s (token %s, id %s)", self:Fmt(values[1]), self:Fmt(values[2]), self:Fmt(values[3]))
     end)
-    out:Result("sex", id.sex, function(value)
-        return num(value) .. " (raw UnitSex; the declared enum is 0=Male 1=Female 2=None 3=Both 4=Neutral, "
-            .. "older clients use 2=Male 3=Female; mapping unverified on this build)"
-    end)
+    out:Result("sex (client code)", id.sex, num)
     out:Result("faction", id.faction, function(_, values)
         return string.format("%s (localized %s)", self:Fmt(values[1]), self:Fmt(values[2]))
     end)
@@ -335,7 +336,7 @@ local function format(self, s, out)
             out:Add("xp: " .. num(xp) .. " / " .. num(xpMax) .. " (" .. pct(xp / xpMax * 100) .. ")")
             out:Add("xp to next level: " .. num(xpMax - xp))
         else
-            out:Add("xp: " .. num(xp) .. " / " .. num(xpMax) .. " (max is 0: no XP bar, e.g. max level; unverified)")
+            out:Add("xp: " .. num(xp) .. " / " .. num(xpMax))
             out:Add("xp to next level: <not_collected: UnitXPMax returned 0>")
         end
     else
@@ -425,13 +426,13 @@ local function format(self, s, out)
         out:Add("played persist: <error: " .. s.playedPersist .. ">")
     end
 
-    out:Add("-- primary stats (UnitStat: effective, base, posBuff, negBuff)")
+    out:Add("-- primary stats")
     local st = s.stats
     for _, stat in ipairs(PRIMARY) do
-        local index = s.statIndex[stat.key]
         out:Result(stat.key, st[stat.key], function(_, values)
-            return string.format("effective=%s base=%s posBuff=%s negBuff=%s [UnitStat index %s via %s]",
-                num(values[2]), num(values[1]), num(values[3]), num(values[4]), index.index, index.source)
+            local base, actual = values[1], values[2]
+            local delta = type(actual) == "number" and type(base) == "number" and actual - base or nil
+            return string.format("actual=%s base=%s delta=%s", num(actual), num(base), num(delta))
         end)
     end
 
@@ -494,14 +495,19 @@ local function format(self, s, out)
     if s.spellDamageState then
         out:State("spell power by school", s.spellDamageState)
     else
-        local parts = {}
+        local parts, allZero = {}, true
         local school = 2
         while s.spellDamage[school] do
             local result = s.spellDamage[school]
-            parts[#parts + 1] = school .. "=" .. (self:Describe(result) or num(self:Val(result, 1)))
+            local value = self:Val(result)
+            local name = s.spellSchoolNames and s.spellSchoolNames[school]
+            parts[#parts + 1] = (name and self:Clean(name) or "school " .. school) .. "="
+                .. (self:Describe(result) or num(value))
+            allZero = allZero and value == 0
             school = school + 1
         end
-        out:Add("spell power by school (school index=bonus): " .. table.concat(parts, " "))
+        out:Add("spell power by school: " .. (allZero and #parts > 0 and "0 across all spell schools"
+            or table.concat(parts, ", ")))
     end
     out:Result("spell healing", st.spellHealing, num)
     out:Result("spell penetration", st.spellPenetration, num)

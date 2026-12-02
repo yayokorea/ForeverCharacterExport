@@ -71,25 +71,22 @@ Tests["collector.classstate.hunter_baseline"] = function()
         has(text, "Current form index (0 = no active form)")
         has(text, "- Form 1: Aspect 13161 (spellID 13161) active=true usable=true")
         has(text, "remaining ~20s")
-        has(text, "(Complete: 2/2)")
         -- mana is a separate pool when the primary resource is focus
-        has(text, "Mana is a separate pool here")
-        has(text, "Mana: 400 / 1000")
+        has(text, "Alternate mana: 400 / 1000")
         -- no combo resource: empty, not a failure, no API call
         has(text, "<empty: UnitPowerMax(ComboPoints) is 0")
         assert(section.combo.state.status == "empty" and section.combo.points == nil)
-        has(text, "availability may vary by class or form")
         -- stealth false is a real value
-        has(text, "Stealthed (druid Prowl coverage unconfirmed): false")
+        has(text, "Stealthed: false")
         -- weapon: empty enchant list for every slot, ranged included
-        has(text, "- Ranged (slot 2): <empty:")
+        has(text, "Temporary enchants: <empty: none on 3 weapon slots>")
         -- totems: 0 slots is empty, GetTotemInfo never called
         has(text, "<empty: GetNumTotemSlots returned 0")
         -- tracking
-        has(text, "Read 3/3 (complete), active 1, unreadable 0")
-        has(text, "- Active [2] Track Beasts (spellID 1494, type=spell, subType=1")
-        has(text, "Find Fish[1]")
-        has(text, "Inactive types without a spell ID (1): Banker[3]")
+        has(text, "Track Beasts (active)")
+        has(text, "Find Fish (inactive)")
+        has(text, "UI filters: 0 active, 1 inactive")
+        hasNot(text, "Banker")
         assert(section.tracking.activeState == nil)
     end)
 end
@@ -159,10 +156,11 @@ Tests["collector.classstate.mana_pool_variants"] = function()
     -- primary power is mana: the value duplicates the character section
     WithGlobals(hunter({ UnitPowerType = function() return 0, "MANA", 0, 0, 1 end }), function()
         local text = run()
-        has(text, "Mana is the primary resource. The Character section reports the same pool.")
+        has(text, "Primary resource: MANA (powerType 0)")
+        has(text, "Mana: 400 / 1000")
     end)
     -- no mana pool at all
-    WithGlobals(hunter({ UnitPowerMax = function() return 0 end }), function()
+    WithGlobals(hunter({ UnitPowerMax = function() return 0 end, UnitPower = function() return 0 end }), function()
         local text = run()
         has(text, "<empty: no mana pool (max mana is 0)>")
     end)
@@ -170,7 +168,7 @@ Tests["collector.classstate.mana_pool_variants"] = function()
     WithGlobals(hunter({ UnitPower = function(_, powerType) return powerType == 0 and FCE_SECRET or 1 end }),
         function()
             local text = run()
-            has(text, "Mana: current=<restricted")
+            has(text, "Alternate mana: current=<restricted")
         end)
 end
 
@@ -268,7 +266,7 @@ Tests["collector.classstate.totems"] = function()
         local text, section = run()
         has(text, "Totem slot count: 4")
         has(text, "- Slot 1: Searing Totem (spellID 3599) startTime=900 duration=55 modRate=1")
-        has(text, "timeLeft (unit unconfirmed)=42")
+        has(text, "time left=42")
         has(text, "- Slot 2: <empty: haveTotem=false>")
         -- nothing returned is unresolved, never empty
         has(text, "- Slot 3: <not_collected")
@@ -337,8 +335,8 @@ Tests["collector.classstate.tracking_none_active_unreadable_and_truncated"] = fu
     }), function()
         local text, section = run()
         assert(infoCalls == 60 and #section.tracking.entries == 60 and section.tracking.complete == false)
-        has(text, "Read 60/100 (truncated), active 1")
-        has(text, "- Active [5] T5")
+        has(text, "Tracking list truncated: 60/100 types")
+        has(text, "T5 (active)")
     end)
     -- unsupported and error
     WithGlobals(hunter({ C_Minimap = false }), function()
@@ -351,7 +349,7 @@ Tests["collector.classstate.stealth_states"] = function()
     WithGlobals(hunter({ IsStealthed = function() return true end }), function()
         local text, section = run()
         assert(section.stealth.status == "ok" and section.stealth.values[1] == true)
-        has(text, "Stealthed (druid Prowl coverage unconfirmed): true")
+        has(text, "Stealthed: true")
     end)
     WithGlobals(hunter({ IsStealthed = false }), function()
         local text = run()
@@ -412,10 +410,47 @@ Tests["collector.classstate.several_entries_in_one_call_are_numbered_not_duplica
             return {}
         end },
     }), function()
-        local text = run()
+        local text, section = run()
         assert(calls[0] == 1, "the API is called once per slot")
-        has(text, "- MainHand (slot 0) [entry 1/2]: hasEnchant=false")
-        has(text, "- MainHand (slot 0) [entry 2/2]: hasEnchant=false")
-        has(text, "Each slot is read once")
+        assert(#section.weapon.slots[1].info.values[1] == 2, "both entries are retained for diagnostics")
+        has(text, "Temporary enchants: <empty: none on 3 weapon slots>")
+        hasNot(text, "[entry")
+    end)
+end
+
+Tests["collector.classstate.confirmed_empty_totems_compact_without_losing_raw_slots"] = function()
+    WithGlobals(hunter({
+        GetNumTotemSlots = function() return 8 end,
+        GetTotemInfo = function() return false, "", 0, 0, 0, 0, 0 end,
+    }), function()
+        local text, section = run()
+        has(text, "Totems: <empty: none placed in 8 slots>")
+        hasNot(text, "- Slot 8:")
+        assert(#section.totems.entries == 8 and section.totems.entries[8].info.values[1] == false)
+    end)
+end
+
+Tests["collector.classstate.only_dedupes_matching_readable_character_power"] = function()
+    WithGlobals(hunter({ UnitPowerType = function() return 0, "MANA" end }), function()
+        local solo, section = run()
+        has(solo, "Mana: 400 / 1000")
+        local function render(character)
+            local out = Addon:NewWriter()
+            Addon.formatters.classstate(Addon, section, out, { sections = { character = character } })
+            return out:Output()
+        end
+        local vitals = {
+            powerType = section.power.primary,
+            power = section.power.mana,
+            powerMax = section.power.manaMax,
+        }
+        local text = render({ vitals = vitals })
+        hasNot(text, "### Mana pool")
+        has(text, "- Form 1:")
+        has(render({ disabled = true, vitals = vitals }), "Mana: 400 / 1000")
+        has(render({ status = "error", vitals = vitals }), "Primary resource: MANA")
+        vitals.power = Addon:State("restricted", "combat")
+        has(render({ vitals = vitals }), "Mana: 400 / 1000")
+        assert(section.power.mana.values[1] == 400)
     end)
 end

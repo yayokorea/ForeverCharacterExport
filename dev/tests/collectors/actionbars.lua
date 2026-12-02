@@ -50,7 +50,7 @@ Tests["collector.actionbars.lists_spells_items_macros"] = function()
         has(text, "-- slots 13-24")
         has(text, "slot 13: [macro] Heal Macro (macroIndex 2)")
         has(text, "slot 14: [flyout] (id 7)")
-        has(text, "current action bar page (C_ActionBar.GetActionBarPage): 1")
+        has(text, "current action bar page: 1")
         hasNot(text, "slot 3:")
         -- 116 empty slots are counted as successful reads, not stored as nodes
         assert(section.okReads == 120 + 0 and section.slots.entries[1].slot == 1)

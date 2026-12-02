@@ -70,11 +70,6 @@ Addon:RegisterCollector("reputation", function(self)
     end
     return section
 end, function(self, section, out)
-    local function yesno(value)
-        if value == true then return "yes" end
-        if value == false then return "no" end
-        return "?"
-    end
     local function label(data)
         local name = type(data.name) == "string" and self:Clean(data.name) or "<name unreadable>"
         return name .. " (" .. (type(data.factionID) == "number" and data.factionID or "?") .. ")"
@@ -84,13 +79,17 @@ end, function(self, section, out)
     if section.count.status ~= "ok" then
         return
     end
-    out:Result("sort type", section.sortType, function(v)
-        return tostring(v) .. (SORT_NAMES[v] and (" (" .. SORT_NAMES[v] .. ")") or "")
-    end)
+    if self:Val(section.sortType) ~= 0 then
+        out:Result("sort type", section.sortType, function(v)
+            return tostring(v) .. (SORT_NAMES[v] and (" (" .. SORT_NAMES[v] .. ")") or "")
+        end)
+    end
     out:Result("legacy reputations shown", section.legacyShown)
-    out:Result("watched", section.watched, function(v)
-        return type(v) == "table" and label(v) or self:Fmt(v)
-    end)
+    if section.watched.status ~= "empty" then
+        out:Result("watched", section.watched, function(v)
+            return type(v) == "table" and label(v) or self:Fmt(v)
+        end)
+    end
 
     local headers, factions, failedRows = 0, 0, 0
     local activeFailure, activeFailures = nil, 0
@@ -125,9 +124,7 @@ end, function(self, section, out)
     end
     if #section.collapsed > 0 then
         out:Add("completeness: INCOMPLETE - " .. #section.collapsed
-            .. " collapsed header(s) hide their children (not expanded: that would change UI state)")
-    else
-        out:Add("completeness: no collapsed header among the rows read")
+            .. " collapsed header(s) hide their children")
     end
 
     for _, row in ipairs(section.rows) do
@@ -160,14 +157,12 @@ end, function(self, section, out)
                 else
                     parts[#parts + 1] = "values=<not_collected: threshold/standing fields missing>"
                 end
-                parts[#parts + 1] = "watched=" .. yesno(data.isWatched)
-                parts[#parts + 1] = "atWar=" .. yesno(data.atWarWith) .. "(toggle=" .. yesno(data.canToggleAtWar) .. ")"
-                if row.active and row.active.status == "ok" then
-                    local active = row.active.values[1]
-                    parts[#parts + 1] = "active=" .. yesno(active) .. (active == false and " (inactive/hidden)" or "")
-                end
-                parts[#parts + 1] = "accountWide=" .. yesno(data.isAccountWide)
-                if data.hasBonusRepGain == true then parts[#parts + 1] = "bonusRepGain=yes" end
+                if data.isWatched == true then parts[#parts + 1] = "watched" end
+                if data.atWarWith == true then parts[#parts + 1] = "at war" end
+                if data.canToggleAtWar == true then parts[#parts + 1] = "can toggle war" end
+                if self:Val(row.active) == false then parts[#parts + 1] = "inactive/hidden" end
+                if data.isAccountWide == true then parts[#parts + 1] = "account-wide" end
+                if data.hasBonusRepGain == true then parts[#parts + 1] = "bonus reputation gain" end
                 out:Add((isHeader and "  header rep " or "- ") .. (isHeader and "" or label(data) .. ": ")
                     .. table.concat(parts, " "))
             end

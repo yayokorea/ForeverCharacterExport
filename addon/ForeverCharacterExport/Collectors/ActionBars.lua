@@ -122,7 +122,7 @@ end
 local function formatSlots(self, section, out)
     local slots = section.slots
     out:Add("### Action slots (1-" .. SLOTS .. "; only slots holding an action are listed)")
-    out:Result("current action bar page (C_ActionBar.GetActionBarPage)", section.page)
+    out:Result("current action bar page", section.page)
     local byGroup, counts, filled = {}, {}, 0
     for _, entry in ipairs(slots.entries) do
         local group = math.floor((entry.slot - 1) / GROUP)
@@ -153,7 +153,6 @@ local function formatSlots(self, section, out)
         out:Add("note: " .. slots.emptyByNil .. " slots where HasAction and GetActionInfo both returned no value "
             .. "are read as empty (the nil contract is not documented in the source mirror)")
     end
-    out:Add("note: slots are grouped by 12 only; the mapping to on-screen bars / stance pages is not verified.")
 end
 
 local function petLine(self, entry)

@@ -91,13 +91,6 @@ local ITEM_SLOTS = {
 
 local F = {} -- per-block formatters, defined at the end of the file
 
--- Detail level of the printed text. Collection always reads everything (coverage stays honest); only the flyout
--- text differs. Full when Addon.detail.planning is true or "full" (set from the settings window).
-local function isFull(self)
-    local detail = self.detail
-    if type(detail) ~= "table" then return false end
-    return detail.planning == true or detail.planning == "full"
-end
 
 local function isNumber(v)
     return type(v) == "number"
@@ -608,10 +601,7 @@ Addon:RegisterCollector("planning", function(self)
     guard(self, section, "cooldowns", readCooldowns, scan, now)
     guard(self, section, "pvp", readPvp, now)
     return section
-end, function(self, section, out)
-    out:Add("Read-only snapshot. Exporting makes no server requests or changes to your character.")
-    out:Result("Captured at", section.capturedAt, function(epoch) return self:Date(epoch) end)
-    out:Result("GetTime", section.time)
+end, function(self, section, out, report)
     for _, item in ipairs({
         { "trainer", "Trainer services" },
         { "specGroups", "Talent groups" },
@@ -630,7 +620,7 @@ end, function(self, section, out)
                 out:Add("### " .. title .. " [Completeness: incomplete]")
                 out:Add("  Status: " .. (self:Describe(block.state) or "ok"))
             else
-                F[key](self, block, out, title, section)
+                F[key](self, block, out, title, section, report)
             end
         end)
         if not ok then
@@ -640,7 +630,7 @@ end, function(self, section, out)
 end)
 
 -- ---------------------------------------------------------------------------------------------------------------
--- Formatting (labels in Korean; status tags stay English because coverage and tests key on them)
+-- Readable report
 
 local function seconds(value)
     local sign = value < 0 and "-" or ""
@@ -747,39 +737,75 @@ function F.trainer(self, block, out, title)
     end
 end
 
-function F.specGroups(self, block, out, title)
+local function sameTreePoints(self, tree, talents)
+    local points = self:Val(tree.currency)
+    if type(points) ~= "table" or #points == 0 then return false end
+    for _, talentTree in ipairs(talents.trees or {}) do
+        if talentTree.treeID == tree.treeID then
+            local other = self:Val(talentTree.currency)
+            if type(other) ~= "table" or #points ~= #other then return false end
+            for index, currency in ipairs(points) do
+                local match = other[index]
+                if type(currency) ~= "table" or type(match) ~= "table"
+                    or not isNumber(currency.spent) or currency.spent ~= match.spent
+                    or not isNumber(currency.quantity) or currency.quantity ~= match.quantity then
+                    return false
+                end
+            end
+            return true
+        end
+    end
+    return false
+end
+
+function F.specGroups(self, block, out, title, _, report)
     head(self, out, title, block, block.truncated and "truncated at the group limit" or nil)
     out:Result("  Group count", block.numGroups)
-    out:Result("  Active group", block.activeGroup)
+    local talents = report and report.sections and report.sections.talents
+    if talents and (talents.disabled or talents.traversal or talents.status and talents.status ~= "ok") then
+        talents = nil
+    end
+    local active = self:Val(block.activeGroup)
+    if not talents or not isNumber(active) or active ~= self:Val(talents.activeGroup) then
+        out:Result("  Active group", block.activeGroup)
+    end
     for _, group in ipairs(block.groups) do
-        local label = "  Group " .. group.group .. (group.isActive and " (active, see Talents)" or
+        local label = "  Group " .. group.group .. (group.isActive and " (active)" or
             (group.isActive == false and " (inactive)" or " (active status unknown)")) .. ": "
         local tag = self:Describe(group.configID)
         if tag then
             out:Add(label .. "config ID " .. tag .. " (group may be absent or its data may still be loading)")
         else
             local config = self:Val(group.config)
+            local other = talents and self:Val(talents.config)
+            local sameConfig = group.isActive and type(other) == "table" and type(config) == "table"
+                and group.group == self:Val(talents.activeGroup) and group.configIDValue == talents.configIDValue
+                and type(config.name) == "string" and config.name ~= "" and config.name == other.name
+                and isNumber(config.type) and config.type == other.type
             local text = label .. "config " .. group.configIDValue
             if type(config) == "table" then
                 text = text .. " name=" .. nameOf(self, config.name) .. " type=" .. self:Fmt(config.type)
             else
                 text = text .. " " .. (self:Describe(group.config) or "<error: config shape>")
             end
-            out:Add(text)
+            if not sameConfig then out:Add(text) end
             for _, tree in ipairs(group.trees) do
-                local currencies = self:Val(tree.currency)
-                if type(currencies) == "table" then
-                    local parts = {}
-                    for _, c in ipairs(currencies) do
-                        if type(c) == "table" and isNumber(c.spent) and isNumber(c.quantity) then
-                            parts[#parts + 1] = "spent " .. c.spent .. " / remaining " .. c.quantity
+                if not sameConfig or not sameTreePoints(self, tree, talents) then
+                    local currencies = self:Val(tree.currency)
+                    if type(currencies) == "table" then
+                        local parts = {}
+                        for _, c in ipairs(currencies) do
+                            if type(c) == "table" and isNumber(c.spent) and isNumber(c.quantity) then
+                                parts[#parts + 1] = "spent " .. c.spent .. " / remaining " .. c.quantity
+                            end
                         end
+                        local amounts = #parts > 0 and table.concat(parts, "; ")
+                            or "<not_collected: no usable currency entry>"
+                        out:Add("    tree " .. tostring(tree.treeID) .. ": " .. amounts)
+                    else
+                        out:Add("    tree " .. tostring(tree.treeID) .. ": " .. (self:Describe(tree.currency)
+                            or "<error: currency shape>"))
                     end
-                    out:Add("    tree " .. tostring(tree.treeID) .. ": " .. (#parts > 0 and table.concat(parts, "; ")
-                        or "<not_collected: no usable currency entry>"))
-                else
-                    out:Add("    tree " .. tostring(tree.treeID) .. ": " .. (self:Describe(tree.currency)
-                        or "<error: currency shape>"))
                 end
             end
             if group.treesTruncated then out:Add("    ... tree list truncated") end
@@ -830,7 +856,7 @@ function F.equipmentSets(self, block, out, title)
 end
 
 function F.flyouts(self, block, out, title)
-    local full = isFull(self)
+    local full = self:IsDetailFull("planning")
     head(self, out, title, block, "spellbook only")
     if block.spellbookState then
         out:Add("  Spellbook read: " .. (self:Describe(block.spellbookState) or "ok"))
@@ -928,7 +954,7 @@ local function formatSpellCooldowns(self, block, out, nowTag)
     if c.restricted > 0 or c.chargesRestricted > 0 then
         out:Add("    <restricted: cooldown data is restricted in some contexts. Readiness is unknown>")
     end
-    out:Add("    Matching start times and durations are shown as shared timers. Global cooldowns cannot be identified.")
+    out:Add("Global cooldowns cannot be identified.")
     for _, entry in ipairs(block.entries) do
         local info = self:Val(entry.cd)
         local text = "    - " .. nameOf(self, entry.name) .. " (spellID " .. entry.spellID .. ") "
@@ -943,7 +969,7 @@ local function formatSpellCooldowns(self, block, out, nowTag)
             text = text .. "ready"
         end
         if entry.charges then
-            text = text .. " | Charges (raw, fields unconfirmed): " .. self:Fmt(self:Val(entry.charges))
+            text = text .. " | Charge data: " .. self:Fmt(self:Val(entry.charges))
         end
         out:Add(text)
     end
@@ -995,7 +1021,7 @@ function F.cooldowns(self, block, out, title, section)
 end
 
 function F.pvp(self, block, out, title)
-    head(self, out, title, block, "see Currency for raw rank data")
+    head(self, out, title, block)
     local progress = self:Val(block.progression)
     if type(progress) ~= "table" then
         out:Result("  Progression data (faction ID " .. block.factionID .. ")",

@@ -106,7 +106,7 @@ Tests["collector.pet.normal"] = function()
         check(section.deadOrGhost.values[1] == false, "false is data")
         check(#section.spells == 4 and section.spellTraversal == nil, "all four pet spells read")
         check(has(text, "name: 살쾡이"), text)
-        check(has(text, "level: 9"), text)
+        check(has(text, "level (live pet): 9"), text)
         check(has(text, "family: 살쾡이 (id 4)") and has(text, "creature type: 야수 (id 1)"), text)
         check(has(text, "health: 250 / 300"), text)
         check(has(text, "power type: FOCUS (id 2)") and has(text, "power: 80 / 100"), text)
@@ -121,9 +121,28 @@ Tests["collector.pet.normal"] = function()
         check(has(text, "slot 2: [passive] 공격 속도 증가 IV (spellID 1263104, actionID 18040320) subName=\"\""), text)
         check(has(text, "slot 3: [stance] 공격적"), text)
         check(has(text, 'slot 4: [ability] 포효 (spellID 2649, actionID 3238005337) subName="1 레벨"'), text)
-        check(has(text, "slot 1 (current pet slot): 살쾡이 (level 9 살쾡이)"), text)
-        check(has(text, "slot 2: 곰 (level 12 곰)") and has(text, "experience=10/100"), text)
+        check(not has(text, "stable level 9"), text)
+        check(has(text, "slot 2: 곰 (곰) | stable level 12"), text)
         check(has(text, "stable slots (GetNumStableSlots): 2"), text)
+    end)
+end
+
+Tests["collector.pet.stable_level_and_named_abilities_keep_their_stable_source"] = function()
+    run({
+        C_Spell = { GetSpellName = function(id) if id == 45671 then return "Claw" end end },
+        C_StableInfo = {
+            IsAtStableMaster = function() return false end,
+            GetNumStableSlots = function() return 0 end,
+            GetNumStablePets = function() return 0 end,
+            GetStablePetInfo = function() return stablePet({ level = 8, petAbilities = { 45671, 45672 } }) end,
+        },
+    }, function(section, text)
+        check(has(text, "level (live pet): 9") and has(text, "stable level 8"), text)
+        check(has(text, "Stable source: stable data, freshness unknown"), text)
+        check(has(text, "abilities: Claw, <not_collected: 1 names unavailable>"), text)
+        check(not has(text, "45671") and not has(text, "45672"), text)
+        check(section.stable.pets[1].info.values[1].petAbilities[1] == 45671, "raw stable ability ID")
+        check(section.stable.abilityNames[45671].values[1] == "Claw", "raw name lookup")
     end)
 end
 
@@ -156,7 +175,7 @@ Tests["collector.pet.localized_action_subtexts"] = function()
             check(has(text, "slot " .. (index * 2) .. ": [stance] Stance"), text)
         end
         check(has(text, "[pet_action] Other") and has(text, "[pet_action] Blank"), text)
-        check(has(text, "'Rank 1'"), text)
+        check(has(text, 'subName=""'), text)
     end)
 end
 
@@ -223,7 +242,7 @@ Tests["collector.pet.missing_apis_are_unsupported"] = function()
             check(has(text, "happiness (GetPetHappiness raw): <unsupported"), text)
             check(has(text, "food types (GetPetFoodTypes): <unsupported"), text)
             check(has(text, "family: <unsupported"), text)
-            check(has(text, "level: 9"), "other unit facts survive: " .. text)
+            check(has(text, "level (live pet): 9"), "other unit facts survive: " .. text)
             check(has(text, "entries: 4"), "spellbook survives: " .. text)
         end)
 end
@@ -250,7 +269,7 @@ Tests["collector.pet.restricted_values_are_tagged_not_printed"] = function()
         check(has(text, "name: <restricted"), text)
         check(has(text, "slot 2: <restricted"), text)
         check(has(text, "entries: 4 (command 1, stance 1, ability 1, unreadable 1)"), text)
-        check(has(text, "level: 9"), "other facts survive: " .. text)
+        check(has(text, "level (live pet): 9"), "other facts survive: " .. text)
     end)
 end
 
@@ -267,7 +286,7 @@ Tests["collector.pet.nil_returns_stay_not_collected"] = function()
     }, function(section, text)
         check(section.level.status == "not_collected", "nil level")
         check(section.happiness.status == "not_collected" and section.loyalty.status == "not_collected", "nil pet info")
-        check(has(text, "level: <not_collected"), text)
+        check(has(text, "level (live pet): <not_collected"), text)
         check(has(text, "happiness (GetPetHappiness raw): <not_collected"), text)
         check(has(text, "training points (total, used): <not_collected"), text)
     end)

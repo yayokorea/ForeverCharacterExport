@@ -61,7 +61,7 @@ Tests["collector.currency.normal_rows"] = function()
         has(text, "- 증표 (1600): quantity=7 (no cap) week=3/10 discovered=no")
         has(text, "capCountsTotalEarned=99")
         has(text, "counts: 3 currencies, 1 headers, 0 unreadable rows")
-        has(text, "completeness: no collapsed header")
+        lacks(text, "completeness:")
     end)
 end
 
@@ -80,6 +80,33 @@ Tests["collector.currency.size_zero_is_empty"] = function()
         local section, text = run()
         assert(section.list.status == "empty")
         has(text, "currency list: <empty: GetCurrencyListSize returned 0 [C_CurrencyInfo.GetCurrencyListSize]>")
+    end)
+end
+
+Tests["collector.currency.rank_dedup_keeps_honor_and_survives_planning_failure"] = function()
+    WithGlobals({
+        C_CurrencyInfo = api({}),
+        UnitHonor = function() return 12 end,
+        C_MajorFactions = { GetMajorFactionProgressionInfo = function()
+            return { renownLevel = 3, maxLevel = 10, renownReputationEarned = 40, renownLevelThreshold = 150 }
+        end },
+    }, function()
+        local currency = Addon.collectors.currency(Addon)
+        local function render(planning)
+            local out = Addon:NewWriter()
+            Addon.formatters.currency(Addon, currency, out, { sections = { planning = planning } })
+            return out:Output()
+        end
+        local block = { factionID = 2800, progression = currency.pvp.rank }
+        local text = render({ pvp = block })
+        lacks(text, "PvP rank (faction 2800)")
+        has(text, "honor: 12")
+        has(render(nil), "PvP rank (faction 2800): level 3/10, points 40/150")
+        has(render({ disabled = true, pvp = block }), "PvP rank (faction 2800)")
+        has(render({ status = "error" }), "PvP rank (faction 2800)")
+        block.progression = Addon:State("restricted", "combat")
+        has(render({ pvp = block }), "PvP rank (faction 2800)")
+        assert(currency.pvp.rank.values[1].renownLevel == 3)
     end)
 end
 

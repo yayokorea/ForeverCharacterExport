@@ -15,7 +15,7 @@ Addon.order = {
 }
 
 -- collector(self, report) -> raw section table. report.sections holds completed sections from this collection.
--- formatter(self, section, out) writes the readable text.
+-- formatter(self, section, out, report) writes the readable text. Direct callers may omit report.
 function Addon:RegisterCollector(name, collector, formatter)
     self.collectors[name] = collector
     self.formatters[name] = formatter
@@ -92,7 +92,7 @@ function Addon:Collect()
     local report = {
         schema = 2,
         addonVersion = self.version,
-        sourceCommit = "eac30af597e5aaa43a60f6675ef5fdcea100375f",
+        uiSourceCommit = "eac30af597e5aaa43a60f6675ef5fdcea100375f",
         mode = "snapshot",
         startedAt = self:Timestamp(),
         conditions = "manual command; player only; no UI expansion or data requests",

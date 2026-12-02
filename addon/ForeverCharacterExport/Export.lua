@@ -48,11 +48,10 @@ function Addon:Export(report, cached)
 end
 
 local LIMITS = {
-    "the client cannot list quests you have not accepted or that are available from NPCs (needs a quest database)",
-    "auction/vendor prices and item market value are outside this export",
-    "other characters and server-side data unavailable to the current client",
-    "talent/quest/item meaning beyond what the client returns (no guide data bundled)",
-    "keybinds, macro bodies and UI settings are not collected by this addon (action slot contents are)",
+    "Unaccepted quests and NPC quest availability",
+    "Auction and vendor prices",
+    "Other characters and server-side data unavailable to the client",
+    "Keybinds, macro bodies and UI settings",
 }
 
 function Addon:Report(report, cached)
@@ -102,7 +101,7 @@ function Addon:Report(report, cached)
                 if entry.reportReason then out:Add(entry.reportReason) end
                 local previousOptions = self.collectionOptions
                 self.collectionOptions = report.options
-                local ok, err = pcall(formatter, self, section, out)
+                local ok, err = pcall(formatter, self, section, out, report)
                 self.collectionOptions = previousOptions
                 if not ok then
                     out:Add("<error: formatter failed: " .. tostring(err) .. ">")
@@ -111,7 +110,7 @@ function Addon:Report(report, cached)
         end
     end
     out:Section("coverage")
-    out:Add("Coverage limits:")
+    out:Add("Outside this export:")
     for _, line in ipairs(LIMITS) do out:Add("- " .. line) end
     local actions = self:NeedsAction(report, true)
     if #actions > 0 then

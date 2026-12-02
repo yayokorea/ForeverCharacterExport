@@ -2,17 +2,18 @@
 -- luacheck: read globals GetTime
 local Addon = AddonUnderTest
 
--- full = true prints every flyout slot (Addon.detail.planning); the default is the summary.
-local function run(full)
-    local saved = Addon.detail
-    Addon.detail = full and { planning = true } or nil
+-- Full detail prints every flyout slot.
+local function run(full, report)
+    local savedDb, savedAccount = Addon.db, Addon.accountDB
+    Addon:InitializeSettings({}, {})
+    Addon:SetSectionOption("planning", "detail", full and "full" or "summary")
     local ok, text, section = pcall(function()
         local collected = Addon.collectors.planning(Addon)
         local out = Addon:NewWriter()
-        Addon.formatters.planning(Addon, collected, out)
+        Addon.formatters.planning(Addon, collected, out, report)
         return out:Output(), collected
     end)
-    Addon.detail = saved
+    Addon.db, Addon.accountDB = savedDb, savedAccount
     if not ok then error(text, 0) end
     return text, section
 end
@@ -149,7 +150,7 @@ Tests["collector.planning.normal"] = function()
             has(text, "skillReq=none")
             has(text, "skillReq=Skinning 100 (met=false)")
             -- spec groups
-            has(text, "Group 1 (active, see Talents): config 310 name=Main")
+            has(text, "Group 1 (active): config 310 name=Main")
             has(text, "tree 77: spent 5 / remaining 2")
             has(text, "Group 2 (inactive): config ID <not_collected")
             -- equipment sets
@@ -166,10 +167,10 @@ Tests["collector.planning.normal"] = function()
             -- cooldowns: one active spell, one ready spell with charges, passive/off-spec never checked
             has(text, "Spells checked: 2 | ready: 1, on cooldown: 1")
             has(text, "Arcane Shot (spellID 100) remaining 20s | total 30s (start 990)")
-            has(text, "Hunter's Mark (spellID 101) ready | Charges (raw, fields unconfirmed): {other=3,someChargeField=2}")
+            has(text, "Hunter's Mark (spellID 101) ready | Charge data: {other=3,someChargeField=2}")
             lacks(text, "Passive Thing")
             lacks(text, "Off Spec")
-            has(text, "Matching start times and durations are shown as shared timers. Global cooldowns cannot be identified.")
+            has(text, "Global cooldowns cannot be identified.")
             -- items (equipped slots only)
             has(text, "Trinket0Slot item 5000 remaining 55s | total 1m 0s (start 995) enableCooldownTimer=true")
             has(text, "Slots: 19 | empty: 0, unresolved: 17, checked: 2 (ready: 1, on cooldown: 1")
@@ -514,5 +515,25 @@ Tests["collector.planning.trainer_closed_tells_the_player_what_to_do"] = functio
     WithGlobals(mock(), function()
         local text = run(false)
         has(text, "Open a trainer window and export again")
+    end)
+end
+
+Tests["collector.planning.dedupes_matching_active_group_and_retains_both_raw_reads"] = function()
+    WithGlobals(mock(), function()
+        local talents = Addon.collectors.talents(Addon)
+        local function render(other)
+            return run(false, { sections = { talents = other } })
+        end
+        local text, planning = render(talents)
+        lacks(text, "Group 1 (active): config 310")
+        lacks(text, "tree 77: spent 5")
+        has(text, "Group 2 (inactive)")
+        assert(planning.specGroups.groups[1].configIDValue == 310)
+        assert(planning.specGroups.groups[1].trees[1].currency.values[1][1].spent == 5)
+        has(render(nil), "Group 1 (active): config 310")
+        has(render({ disabled = true }), "tree 77: spent 5")
+        has(render({ status = "error" }), "Group 1 (active): config 310")
+        talents.trees[1].currency = Addon:State("restricted", "combat")
+        has(render(talents), "tree 77: spent 5")
     end)
 end

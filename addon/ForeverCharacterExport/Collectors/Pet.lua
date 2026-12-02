@@ -13,7 +13,8 @@ local _, Addon = ...
 --   Blizzard_StableUI/Camelot/Blizzard_StableUI.lua: C_StableInfo.GetStablePetInfo(index) :86 :223 :268 :351,
 --     GetNumStableSlots :97 :354 :383; slot 1 is the current pet (CURRENT_PET_SLOT :2), unlocked stable slots are
 --     2..numSlots+1 (:354); a nil PetInfo is shown as an empty slot (:361-363)
---   .../StableInfoDocumentation.lua: GetNumStablePets, IsAtStableMaster :112, PetInfo struct
+--   .../StableInfoDocumentation.lua: GetNumStablePets, IsAtStableMaster :112, PetInfo struct (ability IDs).
+--   StableUI refreshes the slots on PET_STABLE_UPDATE. PetInfo has no timestamp or freshness flag.
 local NO_VALUE = "returned no value"
 
 local function isCount(value)
@@ -84,12 +85,13 @@ local function collectSpells(self, section)
 end
 
 local function collectStable(self, section)
-    local stable = { pets = {} }
+    local stable = { pets = {}, abilityNames = {} }
     section.stable = stable
     stable.atMaster = self:Probe("C_StableInfo.IsAtStableMaster")
     stable.numSlots = self:Probe("C_StableInfo.GetNumStableSlots")
     stable.numPets = self:Probe("C_StableInfo.GetNumStablePets")
     local atMaster = self:Val(stable.atMaster, 1)
+    stable.source = atMaster == true and "stable master" or "stable data, freshness unknown"
     local numSlots = self:Val(stable.numSlots, 1)
     local last = 1
     if stable.numSlots.status ~= "ok" then
@@ -102,6 +104,18 @@ local function collectStable(self, section)
     for index = 1, last do
         local info = self:Probe("C_StableInfo.GetStablePetInfo", index)
         stable.pets[#stable.pets + 1] = { index = index, info = interpretStableSlot(info, atMaster) }
+        local pet = self:Val(info)
+        if type(pet) == "table" then
+            for _, field in ipairs({ "petAbilities", "specAbilities" }) do
+                if type(pet[field]) == "table" then
+                    for _, spellID in ipairs(pet[field]) do
+                        if type(spellID) == "number" and spellID > 0 and not stable.abilityNames[spellID] then
+                            stable.abilityNames[spellID] = self:Probe("C_Spell.GetSpellName", spellID)
+                        end
+                    end
+                end
+            end
+        end
     end
 end
 
@@ -187,8 +201,6 @@ local function formatSpells(self, section, out)
     if unreadable > 0 then parts[#parts + 1] = "unreadable " .. unreadable end
     out:Add("entries: " .. #spells .. " (" .. table.concat(parts, ", ") .. ")")
     for _, line in ipairs(lines) do out:Add(line) end
-    out:Add("Commands and stances are identified by localized spellbook subtext. Unrecognized actions use pet_action.")
-    out:Add("Subtext is shown as returned, including ranks such as 'Rank 1'. It may be blank while spell data loads.")
 end
 
 local function pair(self, out, label, cur, max)
@@ -209,7 +221,7 @@ end
 
 local function formatUnit(self, section, out)
     out:Add("### Pet unit")
-    out:Result("UnitExists('pet')", section.exists)
+    out:Result("Pet present", section.exists)
     if section.unitDetails then
         out:State("pet unit", section.unitDetails)
         if section.playerClass then
@@ -220,7 +232,7 @@ local function formatUnit(self, section, out)
         return
     end
     out:Result("name", section.name)
-    out:Result("level", section.level)
+    out:Result("level (live pet)", section.level)
     nameId(self, "family", out, section.family)
     nameId(self, "creature type", out, section.creatureType)
     pair(self, out, "health", section.health, section.healthMax)
@@ -257,38 +269,80 @@ local function formatUnit(self, section, out)
     end)
 end
 
-local function stableLine(self, entry)
+local function abilityList(self, ids, results)
+    if type(ids) ~= "table" or #ids == 0 then return nil end
+    local names, unresolved = {}, 0
+    for _, id in ipairs(ids) do
+        local name = self:Val(results and results[id])
+        if type(name) == "string" and name ~= "" then
+            names[#names + 1] = self:Clean(name)
+        else
+            unresolved = unresolved + 1
+        end
+    end
+    if unresolved > 0 then names[#names + 1] = "<not_collected: " .. unresolved .. " names unavailable>" end
+    return table.concat(names, ", ")
+end
+
+local function stableLine(self, entry, section, stable)
     local label = "slot " .. entry.index .. (entry.index == 1 and " (current pet slot)" or "")
     local tag = self:Describe(entry.info)
     if tag then return label .. ": " .. tag end
-    local pet = entry.info.values[1]
+    local pet = self:Val(entry.info)
     if type(pet) ~= "table" then
         return label .. ": <error: unexpected return type " .. type(pet) .. " [" .. tostring(entry.info.api) .. "]>"
     end
-    return label .. ": " .. self:Fmt(pet.name) .. " (level " .. self:Fmt(pet.level) .. " " .. self:Fmt(pet.familyName)
-        .. ") specialization=" .. self:Fmt(pet.specialization) .. " type=" .. self:Fmt(pet.type)
-        .. " loyalty=" .. self:Fmt(pet.loyaltyName) .. " (level " .. self:Fmt(pet.loyaltyLevel) .. ")"
-        .. " happinessLevel=" .. self:Fmt(pet.happinessLevel)
-        .. " experience=" .. self:Fmt(pet.experience) .. "/" .. self:Fmt(pet.experienceNeeded)
-        .. " petNumber=" .. self:Fmt(pet.petNumber) .. " creatureID=" .. self:Fmt(pet.creatureID)
-        .. " slotID=" .. self:Fmt(pet.slotID) .. " favorite=" .. self:Fmt(pet.isFavorite)
-        .. " exotic=" .. self:Fmt(pet.isExotic) .. " petAbilities=" .. self:Fmt(pet.petAbilities)
-        .. " specAbilities=" .. self:Fmt(pet.specAbilities)
+    local active = entry.index == 1 and self:Val(section.exists) == true
+    local name, family, level = self:Val(section.name), self:Val(section.family), self:Val(section.level)
+    local loyalty, experience, happiness = self:Val(section.loyalty), self:Val(section.experience),
+        self:Val(section.happiness)
+    local samePet = active and type(name) == "string" and name ~= "" and name == pet.name
+        and (family == nil or family == pet.familyName)
+    local parts = {}
+    if not samePet then
+        parts[#parts + 1] = self:Fmt(pet.name) .. " (" .. self:Fmt(pet.familyName) .. ")"
+    end
+    if not samePet or type(level) ~= "number" or level ~= pet.level then
+        parts[#parts + 1] = "stable level " .. self:Fmt(pet.level)
+    end
+    if type(pet.specialization) == "string" and pet.specialization ~= "" then
+        parts[#parts + 1] = "specialization=" .. self:Clean(pet.specialization)
+    end
+    if (not samePet or type(loyalty) ~= "string")
+        and type(pet.loyaltyName) == "string" and pet.loyaltyName ~= "" then
+        parts[#parts + 1] = "loyalty=" .. self:Clean(pet.loyaltyName) .. " (level " .. self:Fmt(pet.loyaltyLevel) .. ")"
+    end
+    if (not samePet or type(experience) ~= "number")
+        and type(pet.experience) == "number" and type(pet.experienceNeeded) == "number" then
+        parts[#parts + 1] = "experience=" .. pet.experience .. "/" .. pet.experienceNeeded
+    end
+    if (not samePet or type(happiness) ~= "number") and type(pet.happinessLevel) == "number" then
+        parts[#parts + 1] = "happiness=" .. pet.happinessLevel
+    end
+    if pet.isFavorite == true then parts[#parts + 1] = "favorite" end
+    if pet.isExotic == true then parts[#parts + 1] = "exotic" end
+    local abilities = abilityList(self, pet.petAbilities, stable.abilityNames)
+    local specAbilities = abilityList(self, pet.specAbilities, stable.abilityNames)
+    if abilities then parts[#parts + 1] = "abilities: " .. abilities end
+    if specAbilities then parts[#parts + 1] = "specialization abilities: " .. specAbilities end
+    if #parts == 0 then parts[1] = "see live pet above" end
+    return label .. ": " .. table.concat(parts, " | ")
 end
 
 local function formatStable(self, section, out)
-    out:Add("### Stable (C_StableInfo; slot 1 = current pet, slots 2.. = stable slots)")
+    out:Add("### Stable")
     local stable = section.stable
     if type(stable) ~= "table" then
         out:Add("stable: <not_collected: no stable data>")
         return
     end
-    out:Result("at stable master", stable.atMaster)
+    out:Add("Stable source: " .. (stable.source or "stable data, freshness unknown"))
+    if stable.atMaster.status ~= "ok" then out:Result("at stable master", stable.atMaster) end
     out:Result("stable slots (GetNumStableSlots)", stable.numSlots)
     out:Result("stabled pets (GetNumStablePets)", stable.numPets)
     if stable.traversal then out:State("stable traversal", stable.traversal) end
     for _, entry in ipairs(stable.pets or {}) do
-        out:Add(stableLine(self, entry))
+        out:Add(stableLine(self, entry, section, stable))
     end
 end
 

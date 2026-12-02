@@ -174,7 +174,12 @@ end, function(self, section, out)
         local currencies = self:Val(tree.currency)
         if type(currencies) == "table" then
             for _, currency in ipairs(currencies) do
-                out:Add("  tree " .. tostring(tree.treeID) .. " currency " .. self:Fmt(currency))
+                if type(currency) == "table" and isNumber(currency.spent) and isNumber(currency.quantity) then
+                    out:Add("  tree " .. tostring(tree.treeID) .. ": " .. currency.spent .. " spent / "
+                        .. currency.quantity .. " available")
+                else
+                    out:Add("  tree " .. tostring(tree.treeID) .. ": <not_collected: incomplete currency entry>")
+                end
             end
         else
             out:Add("  tree " .. tostring(tree.treeID) .. " currency: " .. (self:Describe(tree.currency) or "<error>"))
@@ -247,8 +252,9 @@ end, function(self, section, out)
             out:Add("talent verdict: <not_collected: all " .. totalRead
                 .. " nodes show 0 ranks but the point currency was not read; cannot confirm>")
         else
-            out:Add("no talents purchased (" .. spent .. " spent, " .. available .. " available)")
-            if spent > 0 then
+            if spent == 0 then
+                out:Add("no talents purchased")
+            else
                 out:Add("note: currency reports " .. spent .. " spent but no node shows purchased ranks (inconsistent)")
             end
         end

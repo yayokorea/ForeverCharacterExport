@@ -389,8 +389,19 @@ local function pct(value)
     return string.format("%.2f%%", value)
 end
 
-local function resistLines(out, label, list)
-    out:Add(label)
+local function resistLines(self, out, list)
+    local allZero = #list > 0
+    for _, entry in ipairs(list) do
+        for index = 1, 4 do
+            if self:Val(entry.result, index) ~= 0 then allZero = false break end
+        end
+        if not allZero then break end
+    end
+    if allZero then
+        out:Add("Resistances: 0 across all schools")
+        return
+    end
+    out:Add("Resistances")
     for _, entry in ipairs(list) do
         out:Result("  " .. entry.school .. (entry.id and (" (damageClass " .. entry.id .. ")") or ""), entry.result,
             function(_, values)
@@ -406,26 +417,31 @@ local function formatPetManaRegen(self, out, node)
         out:Add("Pet mana regeneration (estimated): " .. tag)
         return
     end
-    local i = node.inputs
     out:Add("Pet mana regeneration (estimated): MP5 " .. num(node.values[1]))
-    out:Add(string.format("  Inputs: class=%s max pet mana=%s pet family ID=%s (imp ID %s) coefficient=%s "
-        .. "owner effective intellect=%s", i.playerClass, num(i.petManaMax), num(i.petFamilyID), num(i.impFamilyID),
-        num(i.coefficient), num(i.ownerEffectiveIntellect)))
-    out:Add("  Formula: " .. i.formula .. " (uses pet mana or owner intellect, depending on pet family)")
 end
 
-local function formatPet(self, section, out)
+local function formatPet(self, section, out, otherPet)
     local pet = section.pet
+    local exists = self:Val(pet.exists)
+    local otherExists = otherPet and self:Val(otherPet.exists)
+    if exists == false and otherExists == false then return end
     out:Add("### Pet combat stats")
-    out:Result("UnitExists('pet')", pet.exists)
+    if exists ~= true or otherExists ~= true then out:Result("Pet present", pet.exists) end
     if pet.unit then
         out:State("Pet unit", pet.unit)
         return
     end
-    out:Result("Name", pet.name)
-    out:Result("Family", pet.family, function(value, values)
-        return self:Fmt(value) .. " (id " .. self:Fmt(values[2]) .. ")"
-    end)
+    local name, family = self:Val(pet.name), self:Val(pet.family)
+    if otherExists ~= true or type(name) ~= "string" or name == "" or name ~= self:Val(otherPet.name) then
+        out:Result("Name", pet.name)
+    end
+    local familyID = self:Val(pet.family, 2)
+    if otherExists ~= true or type(family) ~= "string" or family == "" or family ~= self:Val(otherPet.family)
+        or familyID ~= self:Val(otherPet.family, 2) then
+        out:Result("Family", pet.family, function(value, values)
+            return self:Fmt(value) .. " (id " .. self:Fmt(values[2]) .. ")"
+        end)
+    end
     out:Result("Armor", pet.armor, function(_, values)
         return string.format("effective=%s base=%s real=%s bonus=%s", num(values[2]), num(values[1]), num(values[3]),
             num(values[4]))
@@ -449,49 +465,37 @@ local function formatPet(self, section, out)
     out:Result("Total pet hit (calculated from owner hit and pet modifier)", pet.hitTotal, function(value, values)
         return string.format("melee/ranged=%s spell=%s highest=%s", pct(value), pct(values[2]), pct(values[3]))
     end)
-    if pet.hitInputs then
-        local h = pet.hitInputs
-        out:Add("  Owner hit inputs: melee rating bonus=" .. (self:Describe(h.ownerMeleeRating)
-            or pct(self:Val(h.ownerMeleeRating, 1))) .. " melee modifier=" .. (self:Describe(h.ownerMeleeModifier)
-            or pct(self:Val(h.ownerMeleeModifier, 1))) .. " spell rating bonus=" .. (self:Describe(h.ownerSpellRating)
-            or pct(self:Val(h.ownerSpellRating, 1))) .. " spell modifier=" .. (self:Describe(h.ownerSpellModifier)
-            or pct(self:Val(h.ownerSpellModifier, 1))))
-    end
     out:Result("Critical strike", pet.crit, function(value, values)
         return string.format("melee=%s spell=%s", pct(value), pct(values[2]))
     end)
     out:Result("Melee haste", pet.meleeHaste, pct)
     out:Result("Spell haste", pet.spellHaste, pct)
     out:Result("Dodge", pet.dodge, pct)
-    out:Result("Defense skill (pet value unconfirmed in game)", pet.defense,
+    out:Result("Defense skill", pet.defense,
         function(value, values)
             return string.format("base=%s modifier=%s", num(value), num(values[2]))
         end)
-    resistLines(out, "Resistances (pet values unconfirmed in game)",
-        pet.resistances)
+    resistLines(self, out, pet.resistances)
     formatPetManaRegen(self, out, pet.manaRegen)
-    out:Add("The pet panel shows the owner's expertise. Pet expertise is omitted.")
-    out:Add("See the Pet section for pet health and resources. Direct pet regeneration rates are unavailable.")
+    out:Add("Direct pet regeneration rates are unavailable.")
 end
 
-local function formatPlayer(section, out)
+local function formatPlayer(self, section, out)
     local p = section.player
     out:Add("### Additional player combat stats")
     out:Result("Dual wielding", p.dualWielding)
     out:Result("Off-hand hit modifier", p.offhandHitModifier, pct)
     -- Off-hand hit display: PaperDollFrameStats.lua:525.
-    out:Add("Off-hand hit combines this modifier with the melee hit rating bonus in the Character section.")
     -- Conflicting block descriptions: PaperDollFrameStats.lua:530-535.
-    out:Result("Shield block (the UI describes both block amount and armor reduction)",
-        p.shieldBlock, num)
+    out:Result("Shield block", p.shieldBlock, num)
     out:Result("Shield in off hand", p.offhandHasShield)
-    resistLines(out, "Resistances", p.resistances)
+    resistLines(self, out, p.resistances)
     out:Result("Health regeneration", p.healthRegen, function(value, values)
         return string.format("healthRegen=%s combatHealthRegen=%s (raw rates, displayed in game per 5 seconds)",
             num(value), num(values[2]))
     end)
     out:Result("Health regeneration from spirit", p.healthRegenFromSpirit, function(value, values)
-        return string.format("healthRegen=%s combatHealthRegen=%s (raw rates, UI applies 0.75 x 5 assuming seated)",
+        return string.format("healthRegen=%s combatHealthRegen=%s (raw rates)",
             num(value), num(values[2]))
     end)
     out:Result("Mana regeneration from spirit", p.manaRegenFromSpirit, function(value, values)
@@ -523,23 +527,37 @@ end
 local function formatWeapons(self, section, out)
     out:Add("### Equipped weapon skills")
     for _, rec in ipairs(section.weaponSkills) do formatSkillLink(self, out, rec) end
-    out:Add("Skill values are raw API results. See the Skills section for the full list.")
-    out:Add("Weapon skill mapping for shapeshift forms and non-weapon slots still needs in-game confirmation.")
 end
 
-local function format(self, section, out)
-    out:Add("### Capture context")
-    out:Add("Captured at: " .. (self:Describe(section.capturedAt) or self:Date(self:Val(section.capturedAt, 1))))
-    out:Add("Scope: " .. section.scope)
+local function format(self, section, out, report)
+    local sections = report and report.sections or {}
+    local character, classstate, pet = sections.character, sections.classstate, sections.pet
     local c = section.context
-    out:Result("In combat lockdown", c.inCombatLockdown)
-    out:Result("Shapeshift form", c.shapeshiftForm)
-    out:Result("Player class", c.playerClass, function(_, values)
-        return self:Fmt(values[2]) .. " (" .. self:Fmt(values[1]) .. ")"
-    end)
-    out:Add("Completeness: " .. section.completeness)
-    formatPet(self, section, out)
-    formatPlayer(section, out)
+    if character and (character.disabled or (character.status and character.status ~= "ok")) then character = nil end
+    local lockdown, form = self:Val(c.inCombatLockdown), self:Val(c.shapeshiftForm)
+    local sameLockdown = type(lockdown) == "boolean" and character
+        and character.combat and lockdown == self:Val(character.combat.lockdown)
+    local sameForm = type(form) == "number" and classstate and not classstate.disabled
+        and (not classstate.status or classstate.status == "ok")
+        and classstate.forms and form == self:Val(classstate.forms.current)
+    local class, classToken, classID = self:Val(c.playerClass), self:Val(c.playerClass, 2), self:Val(c.playerClass, 3)
+    local otherClass = character and character.id and character.id.class
+    local sameClass = type(class) == "string" and class == self:Val(otherClass)
+        and type(classToken) == "string" and classToken == self:Val(otherClass, 2)
+        and type(classID) == "number" and classID == self:Val(otherClass, 3)
+    if not sameLockdown or not sameForm or not sameClass then
+        out:Add("### Combat context")
+        if not sameLockdown then out:Result("In combat lockdown", c.inCombatLockdown) end
+        if not sameForm then out:Result("Shapeshift form", c.shapeshiftForm) end
+        if not sameClass then
+            out:Result("Player class", c.playerClass, function(value, values)
+                return self:Fmt(values[2]) .. " (" .. self:Fmt(value) .. ")"
+            end)
+        end
+    end
+    if pet and (pet.disabled or (pet.status and pet.status ~= "ok")) then pet = nil end
+    formatPet(self, section, out, pet)
+    formatPlayer(self, section, out)
     formatWeapons(self, section, out)
 end
 

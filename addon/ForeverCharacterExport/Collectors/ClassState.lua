@@ -230,7 +230,7 @@ local function collectTracking(self, section)
             filter = self:Probe("C_Minimap.GetTrackingFilter", index),
         }
         local info = self:Val(entry.info)
-        if type(info) ~= "table" then
+        if type(info) ~= "table" or type(info.active) ~= "boolean" then
             unreadable = unreadable + 1
         elseif info.active == true then
             active = active + 1
@@ -265,18 +265,19 @@ Addon:RegisterCollector("classstate", function(self)
     collectTotems(self, section)
     collectTracking(self, section)
     return section
-end, function(self, section, out)
+end, function(self, section, out, report)
     local now = self:Val(section.time)
-    local nowTag = self:Describe(section.time)
-    local classTag = self:Describe(section.class)
-    local className = classTag or (self:Fmt(self:Val(section.class, 1)) .. " (classID "
-        .. self:Fmt(self:Val(section.class, 2)) .. ")")
-    local classNote = classTag and "" or (" [" .. self:Fmt(self:Val(section.class, 1))
-        .. ": availability may vary by class or form]")
-    out:Add("Scope: " .. section.scope)
-    out:Add("Observed at: server epoch " .. self:Fmt(self:Val(section.capturedAt)) .. " | GetTime "
-        .. (nowTag or self:Fmt(now)))
-    out:Add("Player class: " .. className)
+    local character = report and report.sections and report.sections.character
+    if character and (character.disabled or (character.status and character.status ~= "ok")) then character = nil end
+    local vitals = character and character.vitals
+    local class, classID = self:Val(section.class), self:Val(section.class, 2)
+    local otherClass = character and character.id and character.id.class
+    if type(class) ~= "string" or class ~= self:Val(otherClass, 2)
+        or type(classID) ~= "number" or classID ~= self:Val(otherClass, 3) then
+        out:Result("Player class", section.class, function(value, values)
+            return self:Fmt(value) .. " (classID " .. self:Fmt(values[2]) .. ")"
+        end)
+    end
 
     -- Forms ---------------------------------------------------------------------------------------------------
     local forms = section.forms
@@ -286,9 +287,6 @@ end, function(self, section, out)
     out:Result("Current form index (0 = no active form)", forms.current)
     if forms.traversal then
         out:State("Forms", forms.traversal)
-        if forms.traversal.status == "empty" and classNote ~= "" then
-            out:Add("Class note:" .. classNote)
-        end
     end
     for _, entry in ipairs(forms.entries) do
         local tag = self:Describe(entry.info)
@@ -316,37 +314,35 @@ end, function(self, section, out)
     end
     if forms.total and not forms.complete then
         out:Add("(Truncated: " .. #forms.entries .. "/" .. forms.total .. " forms read)")
-    elseif forms.total then
-        out:Add("(Complete: " .. forms.total .. "/" .. forms.total .. ")")
     end
 
     -- Power ---------------------------------------------------------------------------------------------------
     local power = section.power
-    out:Add("### Mana pool")
+    local primary, token = self:Val(power.primary), self:Val(power.primary, 2)
+    local mana, manaMax = self:Val(power.mana), self:Val(power.manaMax)
+    local sameType = vitals and type(primary) == "number" and primary == self:Val(vitals.powerType)
+    local duplicateType = sameType and type(token) == "string" and token == self:Val(vitals.powerType, 2)
+    local duplicateMana = sameType and primary == power.manaType and type(mana) == "number"
+        and mana == self:Val(vitals.power) and type(manaMax) == "number" and manaMax > 0
+        and manaMax == self:Val(vitals.powerMax)
+    if power.state or not duplicateMana or not duplicateType then out:Add("### Mana pool") end
     if power.state then
         out:State("Mana", power.state)
     else
-        out:Result("Primary resource", power.primary, function(value, values)
-            return self:Fmt(values[2]) .. " (powerType " .. self:Fmt(value) .. ")"
-        end)
-        local curTag, maxTag = self:Describe(power.mana), self:Describe(power.manaMax)
-        if curTag or maxTag then
-            out:Add("Mana: current=" .. (curTag or self:Fmt(self:Val(power.mana))) .. " max="
-                .. (maxTag or self:Fmt(self:Val(power.manaMax))))
-        else
-            local max = self:Val(power.manaMax)
-            if max == 0 then
-                out:Add("Mana: <empty: no mana pool (max mana is 0)>" .. classNote)
-            else
-                out:Add("Mana: " .. self:Fmt(self:Val(power.mana)) .. " / " .. self:Fmt(max))
-            end
+        if not duplicateType then
+            out:Result("Primary resource", power.primary, function(value, values)
+                return self:Fmt(values[2]) .. " (powerType " .. self:Fmt(value) .. ")"
+            end)
         end
-        local primary = self:Val(power.primary, 1)
-        if power.primary.status == "ok" and type(primary) == "number" then
-            if primary == power.manaType then
-                out:Add("Mana is the primary resource. The Character section reports the same pool.")
+        local curTag, maxTag = self:Describe(power.mana), self:Describe(power.manaMax)
+        local label = type(primary) == "number" and primary ~= power.manaType and "Alternate mana" or "Mana"
+        if curTag or maxTag then
+            out:Add(label .. ": current=" .. (curTag or self:Fmt(mana)) .. " max=" .. (maxTag or self:Fmt(manaMax)))
+        elseif not duplicateMana then
+            if manaMax == 0 and mana == 0 then
+                out:Add(label .. ": <empty: no mana pool (max mana is 0)>")
             else
-                out:Add("Mana is a separate pool here. Its value while shapeshifted still needs in-game confirmation.")
+                out:Add(label .. ": " .. self:Fmt(mana) .. " / " .. self:Fmt(manaMax))
             end
         end
     end
@@ -356,20 +352,30 @@ end, function(self, section, out)
     out:Add("### Combo points and stealth")
     if combo.state then
         out:State("Combo points", combo.state)
-        if combo.state.status == "empty" and classNote ~= "" then
-            out:Add("Class note:" .. classNote)
-        end
     else
         out:Result("Combo points on current target", combo.points)
         out:Result("Maximum combo points", combo.max)
     end
-    out:Result("Stealthed (druid Prowl coverage unconfirmed)", section.stealth)
+    out:Result("Stealthed", section.stealth)
 
     -- Weapon enchants -----------------------------------------------------------------------------------------
     local weapon = section.weapon
     out:Add("### Weapon enchants")
+    local allEmptyEnchants = weapon.complete and #weapon.slots > 0
+    for _, item in ipairs(weapon.slots) do
+        local list = self:Val(item.info)
+        if type(list) ~= "table" then
+            allEmptyEnchants = false
+            break
+        end
+        for _, enchant in pairs(list) do
+            if type(enchant) ~= "table" or enchant.hasEnchant ~= false then allEmptyEnchants = false end
+        end
+    end
     if weapon.state then
         out:State("Weapon enchants", weapon.state)
+    elseif allEmptyEnchants then
+        out:Add("Temporary enchants: <empty: none on " .. #weapon.slots .. " weapon slots>")
     else
         for _, item in ipairs(weapon.slots) do
             local label = "- " .. item.name .. " (slot " .. item.slot .. ")"
@@ -416,47 +422,51 @@ end, function(self, section, out)
         if not weapon.complete then
             out:Add("(Truncated: " .. #weapon.slots .. "/" .. weapon.total .. " slots read)")
         end
-        out:Add("Each slot is read once and can return multiple enchant entries with undocumented roles.")
-        out:Add("Remaining time appears to be in milliseconds. An entry with hasEnchant=false has no enchant.")
     end
 
     -- Totems --------------------------------------------------------------------------------------------------
     local totems = section.totems
     out:Add("### Totems")
-    out:Result("Totem slot count", totems.slots)
-    if totems.traversal then
-        out:State("Totems", totems.traversal)
-        if totems.traversal.status == "empty" and classNote ~= "" then
-            out:Add("Class note:" .. classNote)
-        end
-    end
-    local placed = 0
+    local allEmptyTotems = totems.complete and #totems.entries > 0
     for _, entry in ipairs(totems.entries) do
-        local head = "- Slot " .. entry.slot .. ": "
-        local tag = self:Describe(entry.info)
-        if tag then
-            if entry.info.status == "not_collected" then
-                tag = tag .. " (slot may be empty or data may be unavailable)"
-            end
-            out:Add(head .. tag)
-        else
-            local v = entry.info.values
-            if v[1] == true then
-                placed = placed + 1
-                local left = entry.timeLeft and (self:Describe(entry.timeLeft) or self:Fmt(self:Val(entry.timeLeft)))
-                out:Add(head .. self:Fmt(v[2]) .. " (spellID " .. self:Fmt(v[7]) .. ") startTime=" .. self:Fmt(v[3])
-                    .. " duration=" .. self:Fmt(v[4]) .. " modRate=" .. self:Fmt(v[6])
-                    .. " timeLeft (unit unconfirmed)=" .. tostring(left))
-            elseif v[1] == false then
-                out:Add(head .. "<empty: haveTotem=false>")
+        if self:Val(entry.info) ~= false then allEmptyTotems = false break end
+    end
+    if allEmptyTotems then
+        out:Add("Totems: <empty: none placed in " .. #totems.entries .. " slots>")
+    else
+        out:Result("Totem slot count", totems.slots)
+        if totems.traversal then
+            out:State("Totems", totems.traversal)
+        end
+        local placed = 0
+        for _, entry in ipairs(totems.entries) do
+            local head = "- Slot " .. entry.slot .. ": "
+            local tag = self:Describe(entry.info)
+            if tag then
+                if entry.info.status == "not_collected" then
+                    tag = tag .. " (slot may be empty or data may be unavailable)"
+                end
+                out:Add(head .. tag)
             else
-                out:Add(head .. "<error: unexpected haveTotem " .. self:Fmt(v[1]) .. ">")
+                local v = entry.info.values
+                if v[1] == true then
+                    placed = placed + 1
+                    local left = entry.timeLeft
+                        and (self:Describe(entry.timeLeft) or self:Fmt(self:Val(entry.timeLeft)))
+                    out:Add(head .. self:Fmt(v[2]) .. " (spellID " .. self:Fmt(v[7]) .. ") startTime=" .. self:Fmt(v[3])
+                        .. " duration=" .. self:Fmt(v[4]) .. " modRate=" .. self:Fmt(v[6])
+                        .. " time left=" .. tostring(left))
+                elseif v[1] == false then
+                    out:Add(head .. "<empty: haveTotem=false>")
+                else
+                    out:Add(head .. "<error: unexpected haveTotem " .. self:Fmt(v[1]) .. ">")
+                end
             end
         end
-    end
-    if totems.total then
-        out:Add("(Placed: " .. placed .. " / slots read: " .. #totems.entries .. " / total: " .. totems.total
-            .. (totems.complete and ", complete)" or ", truncated)"))
+        if totems.total then
+            out:Add("(Placed: " .. placed .. " / slots read: " .. #totems.entries .. " / total: " .. totems.total
+                .. (totems.complete and ", complete)" or ", truncated)"))
+        end
     end
 
     -- Tracking ------------------------------------------------------------------------------------------------
@@ -466,39 +476,40 @@ end, function(self, section, out)
     if tracking.traversal then
         out:State("Tracking types", tracking.traversal)
     else
-        local known, others = {}, {}
-        out:Add("Read " .. #tracking.entries .. "/" .. tracking.total
-            .. (tracking.complete and " (complete)" or " (truncated)")
-            .. ", active " .. tracking.activeCount .. ", unreadable " .. tracking.unreadable)
+        if not tracking.complete then
+            out:Add("Tracking list truncated: " .. #tracking.entries .. "/" .. tracking.total .. " types")
+        end
         if tracking.activeState then out:State("Active tracking", tracking.activeState) end
+        local spells, filters = {}, { active = 0, inactive = 0 }
         for _, entry in ipairs(tracking.entries) do
-            local info = self:Val(entry.info)
-            local filter = self:Val(entry.filter)
-            if type(info) ~= "table" then
-                out:Add("- [" .. entry.index .. "] " .. self:Describe(entry.info))
+            local info, filter = self:Val(entry.info), self:Val(entry.filter)
+            if type(info) ~= "table" or type(info.active) ~= "boolean" then
+                out:Add("- [" .. entry.index .. "] " .. (self:Describe(entry.info)
+                    or "<not_collected: invalid tracking type or active flag>"))
             else
                 local name = self:Fmt(info.name)
                 local filterSpell = type(filter) == "table" and filter.spellID or nil
-                local spellID = info.spellID or filterSpell
-                if info.active == true then
-                    out:Add("- Active [" .. entry.index .. "] " .. name .. " (spellID " .. self:Fmt(spellID)
-                        .. ", type=" .. self:Fmt(info.type) .. ", subType=" .. self:Fmt(info.subType) .. ", filterID="
-                        .. self:Fmt(type(filter) == "table" and filter.filterID or nil) .. ")")
-                elseif spellID ~= nil then
-                    known[#known + 1] = name .. "[" .. entry.index .. "]"
+                local state = info.active and "active" or "inactive"
+                if (type(info.spellID) == "number" and info.spellID > 0)
+                    or (type(filterSpell) == "number" and filterSpell > 0) then
+                    spells[#spells + 1] = name .. " (" .. state .. ")"
+                    if not filter then
+                        out:Add("- " .. name .. " filter: " .. (self:Describe(entry.filter)
+                            or "<error: invalid tracking filter>"))
+                    end
+                elseif type(filter) == "table" then
+                    filters[state] = filters[state] + 1
                 else
-                    others[#others + 1] = name .. "[" .. entry.index .. "]"
+                    out:Add("- " .. name .. " (" .. state .. "): " .. (self:Describe(entry.filter)
+                        or "<error: invalid tracking filter>"))
                 end
             end
         end
-        if #known > 0 then
-            out:Add("Inactive types with a spell ID (may be available): " .. table.concat(known, ", "))
+        if #spells > 0 then
+            out:Add("Spell-linked tracking (learned status unknown): " .. table.concat(spells, ", "))
         end
-        if #others > 0 then
-            out:Add("Inactive types without a spell ID (" .. #others .. "): " .. table.concat(others, ", "))
+        if filters.active + filters.inactive > 0 then
+            out:Add("UI filters: " .. filters.active .. " active, " .. filters.inactive .. " inactive")
         end
-        -- Spell ID is a display condition in Minimap.lua:619-626.
-        out:Add("A spell ID alone does not establish that the character knows the tracking ability. "
-            .. "Initial values may be unavailable until tracking updates.")
     end
 end)

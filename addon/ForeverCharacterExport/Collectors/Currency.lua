@@ -52,7 +52,7 @@ Addon:RegisterCollector("currency", function(self)
         section.rows[index] = row
     end
     return section
-end, function(self, section, out)
+end, function(self, section, out, report)
     local function yesno(value)
         if value == true then return "yes" end
         if value == false then return "no" end
@@ -85,9 +85,7 @@ end, function(self, section, out)
             .. " unreadable rows")
         if #section.collapsed > 0 then
             out:Add("completeness: INCOMPLETE - " .. #section.collapsed
-                .. " collapsed header(s) hide their children (not expanded: that would change UI state)")
-        else
-            out:Add("completeness: no collapsed header among the rows read")
+                .. " collapsed header(s) hide their children")
         end
         for _, row in ipairs(section.rows) do
             local info = self:Val(row.info, 1)
@@ -127,7 +125,7 @@ end, function(self, section, out)
     end
 
     local pvp = section.pvp or {}
-    out:Add("### PvP / honor (stat APIs, not entries of the currency list)")
+    out:Add("### PvP / honor")
     out:Result("honor", pvp.honor)
     out:Result("honor max", pvp.honorMax)
     out:Result("honor level", pvp.honorLevel)
@@ -140,9 +138,20 @@ end, function(self, section, out)
     out:Result("yesterday honorable/dishonorable kills", pvp.yesterday, function(_, values)
         return self:Fmt(values[1]) .. "/" .. self:Fmt(values[2])
     end)
-    out:Result("PvP rank (faction " .. PVP_RANK_POINTS_FACTION_ID .. ")", pvp.rank, function(info)
-        if type(info) ~= "table" then return self:Fmt(info) end
-        return "level " .. self:Fmt(info.renownLevel) .. "/" .. self:Fmt(info.maxLevel) .. ", points "
-            .. self:Fmt(info.renownReputationEarned) .. "/" .. self:Fmt(info.renownLevelThreshold)
-    end)
+    local planning = report and report.sections and report.sections.planning
+    local block = planning and not planning.disabled and (not planning.status or planning.status == "ok")
+        and planning.pvp
+    local rank, other = self:Val(pvp.rank), block and not block.state and self:Val(block.progression)
+    local sameRank = type(rank) == "table" and type(other) == "table"
+        and block.factionID == PVP_RANK_POINTS_FACTION_ID
+    for _, field in ipairs({ "renownLevel", "maxLevel", "renownReputationEarned", "renownLevelThreshold" }) do
+        sameRank = sameRank and type(rank[field]) == "number" and rank[field] == other[field]
+    end
+    if not sameRank then
+        out:Result("PvP rank (faction " .. PVP_RANK_POINTS_FACTION_ID .. ")", pvp.rank, function(info)
+            if type(info) ~= "table" then return self:Fmt(info) end
+            return "level " .. self:Fmt(info.renownLevel) .. "/" .. self:Fmt(info.maxLevel) .. ", points "
+                .. self:Fmt(info.renownReputationEarned) .. "/" .. self:Fmt(info.renownLevelThreshold)
+        end)
+    end
 end)

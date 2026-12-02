@@ -15,6 +15,12 @@ local function isBlizzard(name)
     return type(name) == "string" and string.sub(name, 1, 9) == "Blizzard_"
 end
 
+local function label(self, value)
+    if type(value) ~= "string" then return nil end
+    local trimmed = self:Clean(value):match("^%s*(.-)%s*$")
+    return trimmed ~= "" and trimmed or nil
+end
+
 Addon:RegisterCollector("addons", function(self)
     local section = { count = self:Probe("C_AddOns.GetNumAddOns"), entries = {} }
     local total = self:Val(section.count)
@@ -30,7 +36,7 @@ Addon:RegisterCollector("addons", function(self)
         local name = self:Val(entry.info, 1)
         local loaded = self:Val(entry.loaded, 2) == true or self:Val(entry.loaded, 1) == true
         -- The version is only needed for the third-party addons that are actually running.
-        if loaded and not isBlizzard(name) then
+        if loaded and not isBlizzard(label(self, name)) then
             entry.version = self:Probe("C_AddOns.GetAddOnMetadata", index, "Version")
         end
         section.entries[#section.entries + 1] = entry
@@ -45,13 +51,14 @@ end, function(self, section, out)
     local listed, blizzardLoaded, notLoaded, unreadable = {}, 0, {}, {}
     local notLoadedTotal, firstUnreadable = 0, nil
     for _, entry in ipairs(section.entries) do
-        local name = self:Val(entry.info, 1)
+        local name = label(self, self:Val(entry.info, 1))
         local loadedTag = self:Describe(entry.loaded)
         local state = self:Val(entry.loaded, 2) == true and "loaded"
             or (self:Val(entry.loaded, 1) == true and "loading") or nil
-        if loadedTag or not self:Val(entry.info, 1) then
+        if loadedTag or not name then
             unreadable[#unreadable + 1] = entry.index
-            firstUnreadable = firstUnreadable or (loadedTag or self:Describe(entry.info))
+            firstUnreadable = firstUnreadable or loadedTag or self:Describe(entry.info)
+                or "<not_collected: name missing>"
         end
         if state then
             if isBlizzard(name) then
@@ -72,32 +79,29 @@ end, function(self, section, out)
     for reason, count in pairs(notLoaded) do reasons[#reasons + 1] = reason .. "=" .. count end
     table.sort(reasons)
     if #reasons > 0 then
-        out:Add("not running by reason (client codes, listed addons omitted): " .. table.concat(reasons, ", "))
+        out:Add("not running by reason: " .. table.concat(reasons, ", "))
     end
     if #unreadable > 0 then
         out:Add("unreadable addon entries: " .. #unreadable .. " (first index " .. unreadable[1] .. "): "
             .. tostring(firstUnreadable))
     end
     if #listed == 0 then
-        out:Add("running third-party addons: none (count above is from the API, not a guess)")
+        out:Add("running third-party addons: " .. (#unreadable == 0 and "none" or "none identified"))
         return
     end
     out:Add("### running third-party addons (" .. #listed .. ")")
     for _, item in ipairs(listed) do
         local info = item.entry.info
-        local name = item.name and self:Clean(item.name) or ("<index " .. item.entry.index .. ", name unreadable>")
-        local title = self:Val(info, 2)
+        local name = item.name or ("<index " .. item.entry.index .. ", name unreadable>")
+        local title = label(self, self:Val(info, 2))
         local parts = { name }
-        if type(title) == "string" and title ~= "" and self:Clean(title) ~= name then
-            local cleaned = self:Clean(title)
-            if #cleaned > 60 then cleaned = string.sub(cleaned, 1, 60) .. "..." end
-            parts[#parts + 1] = "\"" .. cleaned .. "\""
+        if title and title:lower() ~= name:lower() then
+            parts[#parts + 1] = "\"" .. title .. "\""
         end
         local version = item.entry.version
         if version then
             if self:Describe(version) == nil then
-                local text = self:Fmt(version.values[1])
-                parts[#parts + 1] = string.find(text, "^[vV]%d") and text or ("v" .. text)
+                parts[#parts + 1] = label(self, version.values[1]) or "version=<not_collected: no usable Version field>"
             elseif version.status == "not_collected" and version.values then
                 parts[#parts + 1] = "version=<not_collected: no Version field returned>"
             else
