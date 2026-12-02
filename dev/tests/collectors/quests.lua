@@ -74,9 +74,37 @@ Tests["collector.quests.normal_collapsed_headers_still_ok"] = function()
         assert(text:find("#### Empty Zone (0 quests", 1, true))
         assert(text:find("- Boar Hunt (2001) | level 10 | in progress | IsComplete=no ReadyForTurnIn=no", 1, true), text)
         assert(text:find("- Lost Key (2002) | level 11 | READY TO TURN IN | IsComplete=yes ReadyForTurnIn=yes | daily", 1, true))
-        assert(text:find("    - [ ] Kill 3 boars: 1/3 (1/3)", 1, true))
+        assert(text:find("    - [ ] Kill 3 boars: 1/3\n", 1, true))
         assert(text:find("    - [x] Find the key (1/1)", 1, true))
         assert(text:find("objectives: <empty: API returned an empty objective list", 1, true))
+    end)
+end
+
+Tests["collector.quests.only_matching_display_progress_is_deduplicated"] = function()
+    local api = logApi({ quest(2001, "Boar Hunt", 10) }, { GetQuestObjectives = function()
+        return {
+            { text = "|cff00ff001 ／ 3|r 멧돼지 처치", numFulfilled = 1, numRequired = 3 },
+            { text = "Récupérez les 3 objets (1 / 3)", numFulfilled = 1, numRequired = 3 },
+            { text = "멧돼지 3마리 처치: 2/3", numFulfilled = 1, numRequired = 3 },
+            { text = "Kill 3 boars: 11/3", numFulfilled = 1, numRequired = 3 },
+            { text = "Kill 3 boars: 1/30", numFulfilled = 1, numRequired = 3 },
+            { text = "Find route 0.1/3", numFulfilled = 1, numRequired = 3 },
+            { text = "Stages 1/3 and 2/3", numFulfilled = 1, numRequired = 3 },
+            { text = "Kill 3 boars", numFulfilled = 1, numRequired = 3 },
+            { text = "Kill 3 boars: 1/3", numFulfilled = 1 },
+        }
+    end })
+    collect(api, function(section, text)
+        assert(text:find("1 ／ 3 멧돼지 처치\n", 1, true), text)
+        assert(text:find("Récupérez les 3 objets (1 / 3)\n", 1, true), text)
+        assert(text:find("멧돼지 3마리 처치: 2/3 (1/3)\n", 1, true), text)
+        assert(text:find("Kill 3 boars: 11/3 (1/3)\n", 1, true), text)
+        assert(text:find("Kill 3 boars: 1/30 (1/3)\n", 1, true), text)
+        assert(text:find("Find route 0.1/3 (1/3)\n", 1, true), text)
+        assert(text:find("Stages 1/3 and 2/3 (1/3)\n", 1, true), text)
+        assert(text:find("Kill 3 boars (1/3)\n", 1, true), text)
+        assert(text:find("Kill 3 boars: 1/3\n", 1, true), text)
+        assert(section.rows[1].objectives.values[1][1].numFulfilled == 1)
     end)
 end
 
