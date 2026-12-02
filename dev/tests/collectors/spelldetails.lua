@@ -1,19 +1,24 @@
 -- Mocked contract tests for the spelldetails collector (not a WoW runtime).
 local PLAYER = 0
 
-local function run(full)
+local function withSettings(full, fn)
     local addon = AddonUnderTest
-    local saved = addon.detail
-    addon.detail = full and { spelldetails = true } or nil
-    local ok, section, text = pcall(function()
-        local collected = addon.collectors.spelldetails(addon)
-        local out = addon:NewWriter()
-        addon.formatters.spelldetails(addon, collected, out)
-        return collected, out:Output()
-    end)
-    addon.detail = saved
-    if not ok then error(section, 0) end
+    local savedDB, savedAccount = addon.db, addon.accountDB
+    addon:InitializeSettings({}, {}, false)
+    assert(addon:SetSectionOption("spelldetails", "detail", full and "full" or "summary"))
+    local ok, text, section = pcall(fn, addon)
+    addon.db, addon.accountDB = savedDB, savedAccount
+    if not ok then error(text, 0) end
     return text, section
+end
+
+local function run(full, report)
+    return withSettings(full, function(addon)
+        local section = addon.collectors.spelldetails(addon, report)
+        local out = addon:NewWriter()
+        addon.formatters.spelldetails(addon, section, out, report)
+        return out:Output(), section
+    end)
 end
 
 local function has(text, needle)
@@ -105,9 +110,7 @@ end
 Tests["collector.spelldetails.compact_default_has_no_description_text"] = function()
     WithGlobals(fixture(), function()
         local text, section = run(false)
-        assert(section.detail == "compact")
-        has(text, "Detail level: summary")
-        has(text, "Enable full detail for Spell Details in Settings")
+        assert(section.detail == "summary")
         -- Unique spell IDs 1, 2, 3 (ID 3 repeated once, flyout / future / off-spec only counted).
         has(text, "Unique spells: 3")
         has(text, "duplicate IDs: 1")
@@ -115,7 +118,6 @@ Tests["collector.spelldetails.compact_default_has_no_description_text"] = functi
         has(text, "non-spell entries: 1")
         has(text, "off-spec: 1")
         has(text, "Shown: 3 / 3 (complete)")
-        has(text, "description=loaded (")
         lacks(text, "Summons a mount")
         lacks(text, "Future Shot")
         lacks(text, "Other Spec")
@@ -138,8 +140,7 @@ Tests["collector.spelldetails.empty_description_is_not_loaded_but_nil_is_not_fou
         assert(byId[3].description.status == "not_collected")
         assert(string.find(byId[3].description.reason, "spell not found", 1, true))
         has(text, "Description: Summons a mount.")
-        has(text, "Description: <not_collected: description not loaded yet")
-        has(text, "SPELL_TEXT_UPDATE")
+        has(text, "Description: <not_collected: description not loaded")
         has(text, "Description: <not_collected: API returned nothing (documented: spell not found)")
     end)
 end
@@ -147,12 +148,12 @@ end
 Tests["collector.spelldetails.nil_cost_is_ambiguous_never_free_or_zero"] = function()
     WithGlobals(fixture(), function()
         local text, section = run(true)
-        has(text, "cost=unavailable (could be free or unknown)")
-        has(text, "cost={{amount=30,kind=x}}")
+        has(text, "cost=<not_collected: no cost data returned>")
+        has(text, "cost={amount=30, kind=x}")
         lacks(text, "cost=0")
         lacks(text, "cost=free")
         for _, entry in ipairs(section.spells) do
-            if entry.spellID == 1 then assert(entry.cost.info == true, "ambiguous cost must not count as unread") end
+            if entry.spellID == 1 then assert(entry.cost.status == "not_collected") end
         end
     end)
 end
@@ -160,9 +161,8 @@ end
 Tests["collector.spelldetails.full_mode_prints_cleaned_description_and_fields"] = function()
     WithGlobals(fixture(), function()
         local text = run(true)
-        has(text, "Detail level: full")
-        has(text, "- Mount Up (id=1, General) cast time=1500 range=0~40")
-        has(text, "learned at level=2")
+        has(text, "- Mount Up (id=1, General) cast=1.5 s, range=0–40")
+        has(text, "learned level=2")
         has(text, "Description: Summons a mount. Second line.")
         has(text, "Shoots an arrow.")
         has(text, "passive")
@@ -210,13 +210,13 @@ Tests["collector.spelldetails.missing_c_spell_is_unsupported_but_spell_list_surv
     mocks.C_Spell = false
     WithGlobals(mocks, function()
         local text, section = run(true)
-        has(text, "Unsupported APIs (omitted below): C_Spell.GetSpellDescription, C_Spell.GetSpellInfo, "
+        has(text, "Unsupported spell fields: C_Spell.GetSpellDescription, C_Spell.GetSpellInfo, "
             .. "C_Spell.GetSpellLevelLearned, C_Spell.GetSpellPowerCost")
         has(text, "- Mount Up (id=1, General)")
         has(text, "- Shot (id=3, Hunter)") -- listed under its first skill line
         assert(section.spells[1].description.status == "unsupported")
         lacks(text, "cost=")
-        lacks(text, "learned at level=")
+        lacks(text, "learned level=")
     end)
 end
 
@@ -240,46 +240,35 @@ Tests["collector.spelldetails.missing_bank_enum_is_unsupported_but_equipment_sur
         local text, section = run(false)
         assert(section.spells == nil)
         has(text, "Spellbook: <unsupported: Enum.SpellBookSpellBank.Player unavailable at runtime>")
-        has(text, "- Head: Hunter Helm (id=100)")
+        has(text, "Head: Hunter Helm (100)")
     end)
 end
 
-Tests["collector.spelldetails.equipment_compact_counts_stats_and_keeps_item_spell"] = function()
-    WithGlobals(fixture(), function()
+Tests["collector.spelldetails.equipment_summary_preserves_stats_and_effects"] = function()
+    local mocks = fixture()
+    mocks.C_Spell.GetSpellDescription = function(id)
+        if id == 883 then return "Calls your pet." end
+    end
+    WithGlobals(mocks, function()
         local text = run(false)
-        has(text, "Equipped: 2, empty slots: 1, unresolved: 16 / total slots: 19 (incomplete)")
-        lacks(text, "total slots: 19 (complete)")
-        has(text, "- Head: Hunter Helm (id=100), Stat count: 2, item spell=unavailable (none reported or still loading)")
-        has(text, "- Trinket 1: Whistle (id=200), stats=unavailable (none reported or still loading), "
-            .. "item spell=Call Pet (id=883)")
-        has(text, "- Main hand: <empty slot: no link or item ID reported>")
-        lacks(text, "STAT_A")
+        has(text, "### Equipped item details")
+        has(text, "Head: Hunter Helm (100)")
+        has(text, "Stats: STAT_A=7, STAT_B=3")
+        has(text, "Trinket 1: Whistle (200)")
+        has(text, "Item spell: Call Pet (883)")
+        has(text, "Effect: Calls your pet.")
+        has(text, "Empty slots: Main hand")
         lacks(text, "item:200:5")
     end)
 end
 
-Tests["collector.spelldetails.equipment_full_keeps_link_and_dumps_stats_unmodified"] = function()
-    local mocks = fixture()
-    WithGlobals(mocks, function()
+Tests["collector.spelldetails.equipment_full_keeps_item_string_and_unloaded_effect"] = function()
+    WithGlobals(fixture(), function()
         local text = run(true)
-        has(text, "Link: item:200:5:0:0")
-        has(text, "Link: item:100:0:0:0")
-        has(text, "Stats: {STAT_A=7,STAT_B=3}")
-        has(text, "Item spell description: <not_collected: API returned nothing (documented: spell not found)")
-    end)
-end
-
-Tests["collector.spelldetails.item_spell_description_not_repeated_for_known_spell"] = function()
-    local mocks = fixture()
-    mocks.C_Item.GetItemSpell = function(id)
-        if id == 200 then return "Mounty", 1 end -- spell ID 1 is also in the spellbook
-        if id == 100 then return "Mounty Too", 1 end
-    end
-    WithGlobals(mocks, function()
-        local text = run(true)
-        local _, count = string.gsub(text, "Summons a mount%.", "")
-        assert(count == 1, "description repeated " .. count .. " times")
-        has(text, "see 'Spellbook' for this spell ID")
+        has(text, "Item string: item:200:5:0:0")
+        has(text, "Item string: item:100:0:0:0")
+        has(text, "Stats: STAT_A=7, STAT_B=3")
+        has(text, "Effect: <not_collected: API returned nothing (documented: spell not found)")
     end)
 end
 
@@ -291,26 +280,9 @@ Tests["collector.spelldetails.restricted_or_failed_item_apis_are_tagged"] = func
     }
     WithGlobals(mocks, function()
         local text = run(false)
-        has(text, "stats=<restricted")
-        has(text, "item spell=<error: spell boom [C_Item.GetItemSpell]>")
+        has(text, "Stats: <restricted")
+        has(text, "Item spell: <error: spell boom [C_Item.GetItemSpell]>")
     end)
-end
-
-Tests["collector.spelldetails.detail_flag_tolerates_garbage"] = function()
-    local addon = AddonUnderTest
-    local saved = addon.detail
-    local ok, err = pcall(WithGlobals, fixture(), function()
-        for _, value in ipairs({ "yes", 1, false }) do
-            addon.detail = { spelldetails = value }
-            assert(addon.collectors.spelldetails(addon).detail == "compact")
-        end
-        addon.detail = "not a table"
-        assert(addon.collectors.spelldetails(addon).detail == "compact")
-        addon.detail = { spelldetails = "full" }
-        assert(addon.collectors.spelldetails(addon).detail == "full")
-    end)
-    addon.detail = saved
-    if not ok then error(err, 0) end
 end
 
 Tests["collector.spelldetails.unreadable_slot_makes_the_spell_list_incomplete"] = function()
@@ -400,4 +372,166 @@ Tests["collector.spelldetails.spell_text_update_is_counted"] = function()
     local before = AddonUnderTest.spellTextUpdates
     AddonUnderTest.Dispatch(nil, "SPELL_TEXT_UPDATE", 123)
     assert(AddonUnderTest.spellTextUpdates == before + 1)
+end
+
+Tests["collector.spelldetails.both_sections_reuse_successful_item_reads"] = function()
+    local mocks = fixture()
+    local calls = {}
+    mocks.C_Item.GetItemStats = function(link)
+        calls[link] = (calls[link] or 0) + 1
+        return { ITEM_MOD_AGILITY_SHORT = 7 }
+    end
+    mocks.C_Item.GetItemSpell = function() return "Item Benefit", 883 end
+    mocks.C_Spell.GetSpellDescription = function() return "Benefit text." end
+    WithGlobals(mocks, function()
+        local addon = AddonUnderTest
+        local equipment = addon.collectors.equipment(addon)
+        local report = { sections = { equipment = equipment } }
+        local text = run(true, report)
+        lacks(text, "### Equipped item details")
+        lacks(text, "Hunter Helm")
+        local out = addon:NewWriter()
+        addon.formatters.equipment(addon, equipment, out, report)
+        has(out:Output(), "Stats: +7 AGI")
+        has(out:Output(), "Effect: Benefit text.")
+        for _, count in pairs(calls) do assert(count == 1, "successful item details were read twice") end
+    end)
+end
+
+Tests["collector.spelldetails.failed_or_disabled_equipment_section_keeps_item_details"] = function()
+    WithGlobals(fixture(), function()
+        for _, equipment in ipairs({
+            { status = "error", reason = "collector failed" },
+            { status = "not_collected", disabled = true },
+            { status = "unsupported" },
+        }) do
+            local text = run(false, { sections = { equipment = equipment } })
+            has(text, "Head: Hunter Helm (100)")
+            has(text, "Stats: STAT_A=7, STAT_B=3")
+            has(text, "Item spell: Call Pet (883)")
+        end
+    end)
+end
+
+Tests["collector.spelldetails.partial_equipment_failure_keeps_only_different_detail"] = function()
+    local mocks = fixture()
+    local pass = 1
+    mocks.C_Item.GetItemStats = function(link)
+        if not string.find(link, "item:100", 1, true) then return {} end
+        if pass == 1 then error("stats missing", 0) end
+        return { ITEM_MOD_AGILITY_SHORT = 7 }
+    end
+    mocks.C_Item.GetItemSpell = function(id)
+        if id == 100 then return "Recovered Helm's Effect", 883 end
+        return "Call Pet", 883
+    end
+    mocks.C_Spell.GetSpellDescription = function() return "Benefit text." end
+    WithGlobals(mocks, function()
+        local addon = AddonUnderTest
+        local equipment = addon.collectors.equipment(addon)
+        assert(equipment.slots[1].stats.status == "error")
+        local report = { sections = { equipment = equipment } }
+        pass = 2
+        local text = run(true, report)
+        has(text, "Head: Hunter Helm (100)")
+        has(text, "Stats: +7 AGI")
+        lacks(text, "Recovered Helm's Effect")
+        lacks(text, "Trinket 1: Whistle")
+        assert(equipment.slots[1].stats.status == "error", "fallback mutated the original snapshot")
+    end)
+end
+
+Tests["collector.spelldetails.changed_item_keeps_distinct_modifiers_and_effects"] = function()
+    local mocks = fixture()
+    local recovered = false
+    local initial = mocks.GetInventoryItemLink
+    mocks.GetInventoryItemLink = function(unit, slot)
+        if slot ~= 1 then return initial(unit, slot) end
+        if not recovered then return FCE_DENIED end
+        return "|Hitem:101:4:0:0|h[New Helm]|h"
+    end
+    mocks.GetInventoryItemID = function(_, slot)
+        if slot == 1 then return recovered and 101 or 100 end
+        if slot == 13 then return 200 end
+    end
+    mocks.C_Item.GetItemSpell = function(id) return "Effect " .. id, id end
+    WithGlobals(mocks, function()
+        local addon = AddonUnderTest
+        local equipment = addon.collectors.equipment(addon)
+        local report = { sections = { equipment = equipment } }
+        assert(equipment.slots[1].itemID == 100)
+        recovered = true
+        local text = run(true, report)
+        has(text, "Head: New Helm (101)")
+        has(text, "Modifiers: enchant ID 4")
+        has(text, "Item string: item:101:4:0:0")
+        has(text, "Item spell: Effect 101 (101)")
+        lacks(text, "Item spell: Effect 100 (100)")
+    end)
+end
+
+Tests["collector.spelldetails.reuses_only_equal_printed_effect_descriptions"] = function()
+    local mocks = fixture()
+    mocks.C_Item.GetItemSpell = function() return "Mount effect", 1 end
+    WithGlobals(mocks, function()
+        local text = run(true)
+        has(text, "Effect: see Spellbook for spell 1")
+        assert(select(2, string.gsub(text, "Summons a mount%.", "")) == 1)
+    end)
+end
+
+Tests["collector.spelldetails.cast_range_and_level_zero_require_evidence"] = function()
+    local mocks = bigBook({
+        spell("Quick", 1), spell("Channel", 2), spell("Passive", 3, { isPassive = true }), spell("Unknown", 4),
+        spell("Negative", 5), spell("Timed", 6),
+    }, 6)
+    mocks.C_Spell.GetSpellInfo = function(id)
+        return { spellID = id, castTime = id == 5 and -1 or id == 6 and 1500 or 0, minRange = 0,
+            maxRange = id == 6 and 40 or 0 }
+    end
+    mocks.C_Spell.SpellHasRange = function(id)
+        if id == 1 then return false end
+        if id == 2 then return true end
+        if id == 4 then return FCE_SECRET end
+    end
+    mocks.C_Spell.GetSpellLevelLearned = function(id) return id == 1 and 0 or 10 end
+    mocks.SPELL_CAST_TIME_INSTANT = "Sofort"
+    mocks.SPELL_CAST_CHANNELED = "Kanalisiert"
+    mocks.C_TooltipInfo = { GetSpellByID = function(id)
+        assert(id == 1 or id == 2 or id == 4, "only zero active spells need tooltip evidence")
+        if id == 4 then return end
+        return { lines = { { type = 13, leftText = "Name" },
+            { type = 0, leftText = "25 Mana", rightText = id == 1 and "Sofort" or "Kanalisiert" } } }
+    end }
+    WithGlobals(mocks, function()
+        local text, section = run(true)
+        has(text, "cast=instant, range=<empty: no range reported>")
+        has(text, "cast=channeled, range=<not_collected: range unknown")
+        has(text, "cast=passive")
+        has(text, "cast=<not_collected: cast type unknown, API returned 0>, range=<restricted:")
+        has(text, "cast=<not_collected: unknown cast time, raw -1>")
+        has(text, "cast=1.5 s, range=0–40")
+        has(text, "learned level=<not_collected: learned level unknown, raw 0>")
+        has(text, "learned level=10")
+        assert(AddonUnderTest:Val(section.spells[5].info).castTime == -1)
+    end)
+end
+
+Tests["collector.spelldetails.cost_formats_all_resources_and_preserves_extra_fields"] = function()
+    local mocks = fixture()
+    mocks.C_Spell.GetSpellPowerCost = function(id)
+        if id == 1 then
+            return { { cost = 25, name = "MANA", type = 0, minCost = 25, costPercent = 0, costPerSec = 0,
+                requiredAuraID = 0, hasRequiredAura = false } }
+        end
+        if id == 2 then return {} end
+        return { { cost = 30, type = 2, minCost = 10, costPercent = 5, costPerSec = 3, requiredAuraID = 9,
+            hasRequiredAura = false, addedField = "value" }, { cost = 8, name = "ALTERNATE", type = 10 } }
+    end
+    WithGlobals(mocks, function()
+        local text = run(false)
+        has(text, "cost=25 MANA, learned level=2")
+        has(text, "cost=<empty: no cost entries returned>")
+        has(text, "cost=30 FOCUS, min 10, 5% base, 3% base/s, aura 9 (absent), {addedField=value} / 8 ALTERNATE")
+    end)
 end
