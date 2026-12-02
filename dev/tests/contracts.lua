@@ -209,3 +209,46 @@ Tests["core.addon_loaded_creates_db"] = function()
         Addon.db, Addon.accountDB = saved, savedAccount
     end)
 end
+
+Tests["core.addon_loaded_reads_guarded_toc_version"] = function()
+    local db, account, last, version = Addon.db, Addon.accountDB, Addon.lastReport, Addon.version
+    local ok, err = pcall(function()
+        local metadata, calls = "  0.6.7-test  ", 0
+        WithGlobals({
+            ForeverCharacterExportDB = false,
+            ForeverCharacterExportAccountDB = false,
+            C_AddOns = { GetAddOnMetadata = function(name, key)
+                if name == Addon.name and key == "Version" then
+                    calls = calls + 1
+                    return metadata
+                end
+            end },
+        }, function()
+            Addon.Dispatch(nil, "ADDON_LOADED", "SomeOtherAddon")
+            assert(calls == 0 and Addon.version == version)
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            assert(calls == 1 and Addon.version == "0.6.7-test")
+            local report = Addon:Collect()
+            assert(report.addonVersion == "0.6.7-test")
+            assert(Addon:Report(report):find("# ForeverCharacterExport 0.6.7-test |", 1, true))
+            assert(Addon:Export(report):find('["addonVersion"] = "0.6.7-test"', 1, true))
+
+            for _, value in ipairs({ FCE_SECRET, FCE_DENIED, "", "  ", 6 }) do
+                metadata = value
+                Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+                assert(Addon.version == "unknown")
+            end
+            metadata = nil
+            Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+            assert(Addon.version == "unknown")
+            WithGlobals({ C_AddOns = false }, function()
+                Addon.Dispatch(nil, "ADDON_LOADED", Addon.name)
+                assert(Addon.version == "unknown")
+            end)
+            assert(Addon:Collect().addonVersion == "unknown")
+            assert(Addon:Report(report):find("# ForeverCharacterExport 0.6.7-test |", 1, true))
+        end)
+    end)
+    Addon.db, Addon.accountDB, Addon.lastReport, Addon.version = db, account, last, version
+    assert(ok, err)
+end
