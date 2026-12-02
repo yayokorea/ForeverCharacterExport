@@ -9,13 +9,14 @@ local _, Addon = ...
 --   db.ui             = { leftClick = "window"|"export" }
 --   db.minimap        = { angle, hide }
 
-Addon.sectionLabels = {
-    character = "캐릭터", equipment = "장비", bags = "가방", bank = "은행", quests = "퀘스트", talents = "특성",
-    spells = "주문서", pet = "소환수", actionbars = "행동 단축바", skills = "기술", reputation = "평판",
-    currency = "화폐/명예", auras = "버프/디버프", flightpaths = "비행 경로", addons = "애드온",
-    legacy = "유산(Legacy)", classstate = "직업 상태", combatdetails = "전투 상세", professions = "전문기술 제작",
-    spelldetails = "주문 상세", planning = "계획(상급자/쿨다운/PvP)",
-}
+Addon.sectionLabels = {}
+for _, name in ipairs(Addon.order) do
+    Addon.sectionLabels[name] = Addon:LDefault("section." .. name)
+end
+
+function Addon:SectionLabel(name)
+    return self:L("section." .. name)
+end
 
 -- Sections with a summary/full switch. Each collector or formatter reads Addon.detail[name] (true or "full" = full).
 Addon.detailSections = { "legacy", "spelldetails", "planning" }
@@ -108,12 +109,24 @@ end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Status describes the exported report, including the saved data it actually carried.
+-- Defer translation so one status evaluation can serve both the UI and the English report.
+local function message(key, ...)
+    return { key, ... }
+end
+
+local function render(self, translate, value)
+    if type(value) ~= "table" then return value end
+    local args = {}
+    for index = 2, #value do args[index - 1] = render(self, translate, value[index]) end
+    return translate(self, value[1], unpack(args))
+end
+
 local STATUS = {
-    error = { "error", "수집 오류" },
-    unsupported = { "unsupported", "미지원" },
-    restricted = { "warn", "게임 읽기 제한" },
-    not_collected = { "warn", "미수집" },
-    empty = { "ok", "비어 있음" },
+    error = { "error", message("status.error") },
+    unsupported = { "unsupported", message("status.unsupported") },
+    restricted = { "warn", message("status.restricted") },
+    not_collected = { "warn", message("status.not_collected") },
+    empty = { "ok", message("status.empty") },
 }
 local UNREAD = { "error", "unsupported", "restricted", "not_collected" }
 
@@ -123,20 +136,20 @@ local function unreadStatus(counts)
             local partial = counts.ok + counts.empty > 0
             local level, text = unpack(STATUS[status])
             if partial and status == "unsupported" then level = "warn" end
-            return level, (partial and "일부 " or "") .. text
+            return level, partial and message("status.partial." .. status) or text
         end
     end
 end
 
 local function age(capturedAt, reportTime)
     if type(capturedAt) ~= "number" or type(reportTime) ~= "number" or capturedAt > reportTime then
-        return "시각 미상"
+        return message("age.unknown")
     end
     local seconds = math.floor(reportTime - capturedAt)
-    if seconds < 60 then return seconds .. "초 전" end
-    if seconds < 3600 then return math.floor(seconds / 60) .. "분 전" end
-    if seconds < 86400 then return math.floor(seconds / 3600) .. "시간 전" end
-    return math.floor(seconds / 86400) .. "일 전"
+    if seconds < 60 then return message("age.seconds", seconds) end
+    if seconds < 3600 then return message("age.minutes", math.floor(seconds / 60)) end
+    if seconds < 86400 then return message("age.hours", math.floor(seconds / 3600)) end
+    return message("age.days", math.floor(seconds / 86400))
 end
 
 local function snapshotData(snapshot)
@@ -157,26 +170,26 @@ local function bankStatus(self, section, reportTime)
     local live = section.open and section.live
     if type(live) == "table" and type(live.readableBags) == "number" and live.readableBags > 0 then
         local level, text = unreadStatus(self:Tally(live))
-        return level or "ok", text or "실시간 수집"
+        return level or "ok", text or message("status.bank_live")
     end
     local snapshot = section.snapshot
     local data = snapshotData(snapshot)
     if data then
-        if type(data.types) ~= "table" or #data.types == 0 then return "error", "은행 저장본 오류" end
+        if type(data.types) ~= "table" or #data.types == 0 then return "error", message("status.bank_bad_snapshot") end
         local _, issue = unreadStatus(self:Tally(section))
-        local text = "은행 저장본 (" .. age(snapshot.capturedAt, reportTime) .. ")"
-        if issue then text = text .. " · " .. issue end
-        return "stale", text, live and "현재 읽기에서 은행 가방을 가져오지 못했습니다." or nil
+        local text = message("status.bank_snapshot", age(snapshot.capturedAt, reportTime))
+        if issue then text = message("status.with_issue", text, issue) end
+        return "stale", text, live and message("reason.bank_snapshot") or nil
     end
     if type(live) == "table" then
         local level, text = unreadStatus(self:Tally(live))
         if level then return level, text end
-        if live.tabListOk then return "ok", "읽은 은행 탭 없음" end
-        return "warn", "은행 탭 미수집"
+        if live.tabListOk then return "ok", message("status.bank_no_tabs") end
+        return "warn", message("status.bank_tabs_unread")
     end
-    if section.snapshotNote then return "warn", "은행 저장 미완료", section.snapshotNote end
+    if section.snapshotNote then return "warn", message("status.bank_save_incomplete"), section.snapshotNote end
     if section.open == false and section.snapshotState and section.snapshotState.status == "not_collected" then
-        return "action", "은행 미수집", nil, "은행을 열고 다시 내보내세요."
+        return "action", message("status.bank_missing"), nil, message("action.bank")
     end
 end
 
@@ -184,17 +197,17 @@ local function flightStatus(self, section, reportTime)
     local snapshot = section.snapshot
     local data = snapshotData(snapshot)
     if data then
-        if type(data.maps) ~= "table" or #data.maps == 0 then return "error", "비행 경로 저장본 오류" end
+        if type(data.maps) ~= "table" or #data.maps == 0 then return "error", message("status.flight_bad_snapshot") end
         local _, issue = unreadStatus(self:Tally(section.lastAttempt))
-        local text = "비행 경로 저장본 (" .. age(snapshot.capturedAt, reportTime) .. ")"
-        if issue then text = text .. " · " .. issue end
-        return "stale", text, "지도마다 저장 시각이 다를 수 있습니다."
+        local text = message("status.flight_snapshot", age(snapshot.capturedAt, reportTime))
+        if issue then text = message("status.with_issue", text, issue) end
+        return "stale", text, message("reason.flight_snapshot")
     end
     if section.lastAttempt then
         local level, text = unreadStatus(self:Tally(section.lastAttempt))
         if level then return level, text, section.lastAttempt.reason end
     elseif type(snapshot) == "table" and snapshot.status == "not_collected" then
-        return "action", "비행 경로 미수집", nil, "비행 조련사 지도를 열고 다시 내보내세요."
+        return "action", message("status.flight_missing"), nil, message("action.flight")
     end
 end
 
@@ -215,12 +228,10 @@ local function recipeAction(self, learned, captured)
             end
         end
     end
-    local actions = {}
-    if #open > 0 then actions[#actions + 1] = table.concat(open, ", ") .. " 제작 목록을 열고 다시 내보내세요." end
-    if #filtered > 0 then
-        actions[#actions + 1] = table.concat(filtered, ", ") .. " 제작 목록의 필터를 해제하고 다시 내보내세요."
-    end
-    if #actions > 0 then return table.concat(actions, " ") end
+    local openAction = #open > 0 and message("action.recipe_open", table.concat(open, ", "))
+    local filterAction = #filtered > 0 and message("action.recipe_filter", table.concat(filtered, ", "))
+    if openAction and filterAction then return message("action.combined", openAction, filterAction) end
+    return openAction or filterAction or nil
 end
 
 local function professionStatus(self, section, reportTime)
@@ -247,28 +258,30 @@ local function professionStatus(self, section, reportTime)
     local level, issue = unreadStatus(counts)
     local action = closed and type(entries) == "table" and not level and recipeAction(self, learned, captured) or nil
     if type(learned) == "table" and learned.lastScan and learned.lastScan.result == "save_failed" then
-        level, issue = "error", "제작법 저장 오류"
+        level, issue = "error", message("status.recipe_save_error")
     end
     if next(captured) then
-        local text = "제작법 저장본 (" .. age(latest, reportTime) .. ")"
-        return "stale", issue and (text .. " · " .. issue) or text, nil, action
+        local text = message("status.recipe_snapshot", age(latest, reportTime))
+        return "stale", issue and message("status.with_issue", text, issue) or text, nil, action
     end
     if closed then
         if level then return level, issue, nil, action end
-        if action then return "action", "제작법 미수집", nil, action end
+        if action then return "action", message("status.recipe_missing"), nil, action end
         if type(entries) == "table" then
             if learned.expectedCoverage == "confirmed" and type(learned.expected) == "table"
                 and #learned.expected == 0 then
-                return "info", "제작 가능 전문기술 없음"
+                return "info", message("status.recipe_no_professions")
             end
-            return "info", "제작법 저장본 없음"
+            return "info", message("status.recipe_no_snapshot")
         end
-        return "info", "제작 목록 닫힘", "이 보고서에는 배운 제작법 저장 상태가 없습니다."
+        return "info", message("status.recipe_closed"), message("reason.recipe_no_saved_state")
     end
-    if verdict == "conflict" then return "warn", "제작 창 상태 충돌", section.state and section.state.reason end
+    if verdict == "conflict" then
+        return "warn", message("status.recipe_conflict"), section.state and section.state.reason
+    end
     if level then return level, issue end
     if hasLiveList and list.shown == 0 then
-        return "info", "표시된 제작법 없음", "선택한 전문기술 창의 필터가 적용된 결과입니다."
+        return "info", message("status.recipe_none_shown"), message("reason.recipe_filtered")
     end
 end
 
@@ -280,29 +293,27 @@ local function knownGaps(self, name, section, counts)
         local health = explainState(counts, seen, vitals.health, "restricted")
         local power = explainState(counts, seen, vitals.power, "restricted")
         if health or power then
-            local field = health and power and "현재 생명력·자원" or health and "현재 생명력" or "현재 자원"
-            note, detail = field .. " 제한", "게임이 이 현재값을 애드온에 공개하지 않았습니다."
+            local field = health and power and "health_power" or health and "health" or "power"
+            note, detail = message("status." .. field .. "_restricted"), message("reason.current_value_restricted")
         end
     end
     if name == "character" and type(section.played) == "table" and section.played.api == "event TIME_PLAYED_MSG"
         and explainState(counts, seen, section.played, "not_collected") then
-        if snapshotData(section.playedStale) then
-            return note or "플레이 시간 저장본", (detail and (detail .. " ") or "")
-                .. "플레이 시간은 이전에 저장한 값입니다."
-        end
-        return note or "플레이 시간 미수집 (선택)", (detail and (detail .. " ") or "")
-            .. "플레이 시간은 /fce played 또는 /played로 요청할 수 있습니다."
+        local stale = snapshotData(section.playedStale)
+        local playedStatus = message(stale and "status.played_snapshot" or "status.played_missing")
+        local playedReason = message(stale and "reason.played_snapshot" or "reason.played_request")
+        return note or playedStatus, detail and message("reason.combined", detail, playedReason) or playedReason
     elseif name == "classstate" and type(section.power) == "table" then
         local power = section.power
         if explainState(counts, seen, power.mana, "restricted") then
             if type(power.manaType) == "number" and self:Val(power.primary) == power.manaType then
-                return "현재 마나 제한 (주 자원)", "마나는 캐릭터 구역의 주 자원과 같은 값입니다."
+                return message("status.mana_primary_restricted"), message("reason.mana_primary")
             end
-            return "현재 마나 제한", "게임이 이 현재값을 애드온에 공개하지 않았습니다."
+            return message("status.mana_restricted"), message("reason.current_value_restricted")
         end
     elseif name == "planning" and type(section.trainer) == "table" and section.trainer.open == false then
         explainState(counts, seen, section.trainer.state, "not_collected")
-        return "교관 목록 미수집 (선택)", "교관 목록은 창을 연 상태에서만 관측하는 선택 데이터입니다."
+        return message("status.trainer_missing"), message("reason.trainer_closed")
     elseif name == "spelldetails" then
         local missing, blank
         local function check(description)
@@ -317,8 +328,8 @@ local function knownGaps(self, name, section, counts)
         for _, spell in ipairs(section.spells or {}) do check(spell.description) end
         for _, item in ipairs(section.items or {}) do check(item.spellDescription) end
         if missing then
-            return "일부 주문 설명 없음", blank and "API가 빈 설명을 반환했습니다. 이후에도 비어 있을 수 있습니다."
-                or "API가 해당 주문 설명을 반환하지 않았습니다."
+            return message("status.spell_description_missing"), blank and message("reason.spell_description_blank")
+                or message("reason.spell_description_missing")
         end
     end
     return note, detail
@@ -327,8 +338,8 @@ end
 local WINDOW_STATUS = { bank = bankStatus, flightpaths = flightStatus, professions = professionStatus }
 
 local function sectionStatus(self, name, section, reportTime)
-    if type(section) ~= "table" then return "warn", "아직 수집 안 함" end
-    if section.disabled then return "off", "꺼짐" end
+    if type(section) ~= "table" then return "warn", message("status.pending") end
+    if section.disabled then return "off", message("status.off") end
     local bareStatus = STATUS[section.status]
     if bareStatus then return bareStatus[1], bareStatus[2], section.reason end
     local windowStatus = WINDOW_STATUS[name]
@@ -341,11 +352,11 @@ local function sectionStatus(self, name, section, reportTime)
     local level, text = unreadStatus(counts)
     if level then
         -- Keep a real failure visible even when the same section has an expected gap.
-        return level, text, note and (note .. ". " .. reason) or nil
+        return level, text, note and message("reason.status_and_reason", note, reason) or nil
     end
     if note then return "info", note, reason end
-    if counts.ok == 0 and counts.empty > 0 then return "ok", "비어 있음" end
-    return "ok", "정상"
+    if counts.ok == 0 and counts.empty > 0 then return "ok", message("status.empty") end
+    return "ok", message("status.ok")
 end
 
 -- One entry per section in Addon.order, with an optional explanation for the report.
@@ -355,18 +366,27 @@ function Addon:SectionSummary(report)
     local reportTime = report and (self:Val(report.finishedAt) or self:Val(report.startedAt))
     for _, name in ipairs(self.order) do
         local level, text, reason = sectionStatus(self, name, sections[name], reportTime)
-        result[#result + 1] = { name = name, level = level, text = text, reason = reason }
+        result[#result + 1] = {
+            name = name,
+            level = level,
+            text = render(self, self.L, text),
+            reason = render(self, self.L, reason),
+            reportText = render(self, self.LDefault, text),
+            reportReason = render(self, self.LDefault, reason),
+            isNormal = level == "ok" and text[1] == "status.ok",
+        }
     end
     return result
 end
 
-function Addon:NeedsAction(report)
+function Addon:NeedsAction(report, forReport)
+    local translate = forReport == true and self.LDefault or self.L
     local result = {}
     local sections = report and report.sections or {}
     for _, name in ipairs(self.order) do
         if WINDOW_STATUS[name] and self:IsSectionEnabled(name) then
             local _, _, _, action = sectionStatus(self, name, sections[name])
-            if action then result[#result + 1] = action end
+            if action then result[#result + 1] = render(self, translate, action) end
         end
     end
     return result

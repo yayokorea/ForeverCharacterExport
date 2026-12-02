@@ -1,5 +1,6 @@
 local _, Addon = ...
 -- luacheck: read globals Minimap GameTooltip GetCursorPosition GameFontHighlight GameFontHighlightSmall
+-- luacheck: read globals GameFontDisable GameFontDisableSmall UISpecialFrames
 -- luacheck: globals SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
 
 -- Widget evidence in references/upstream/Interface/AddOns:
@@ -7,16 +8,20 @@ local _, Addon = ...
 --    StartMoving/StartSizing/StopMovingOrSizing are protected APIs used only on our ordinary frame.
 --    SimpleEditBoxAPIDocumentation.lua: multiline, unrestricted text length, focus and selection.
 --  * Blizzard_SharedXML/SecureScrollTemplates.xml:44 defines UIPanelScrollFrameTemplate, loaded by SharedXML.toc
---    and used by this addon's 0.3.0 UI. Its wheel-only fallback uses EnableMouseWheel (fallback only, UNVERIFIED).
+--    and used by this addon's 0.3.0 UI. The wheel-only fallback uses SimpleScriptRegion:EnableMouseWheel.
 --    Blizzard_UIPanels_Game/Mainline/QuestMapFrame.lua:1034,1379,1896 shows scroll offsets and measured wrapped text.
 --  * Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:1642 shows the native resize handle and mouse scripts.
 --    Shared/Button/CheckButtonTemplates.xml:42 defines the checkbox art, including active and highlight textures.
 --  * Blizzard_MainMenuBarBagButtons/Shared/MainMenuBarBagButtons.lua:187 uses solid native textures, and
---    Blizzard_FrameXMLUtil/Mainline/QuestUtils.lua:292–300 sets button state textures. Stock font objects follow
+--    Blizzard_FrameXMLUtil/Mainline/QuestUtils.lua:292-300 sets button state textures. Stock font objects follow
 --    the client's locale, including koKR.
+--  * Build 71139: SimpleButton, SimpleFontString and SimpleScrollFrame generated API docs cover disabled fonts,
+--    highlight textures, text wrapping and scroll child updates. UIParentPanelManager handles UISpecialFrames.
 
 local WINDOW = { width = 748, height = 562, minWidth = 610, minHeight = 420, maxWidth = 1700, maxHeight = 1300 }
-local PAD, ROW_HEIGHT, STATUS_X = 18, 40, 185
+local PAD, ROW_HEIGHT, STATUS_X = 18, 40, 200
+local DETAIL_WIDTH, DETAIL_RIGHT = 70, 77
+local WINDOW_NAME = "ForeverCharacterExportWindow"
 local COLOR = {
     window = { 0.088, 0.093, 0.102, 1 },
     header = { 0.118, 0.123, 0.132, 1 },
@@ -38,12 +43,7 @@ local LEVELS = {
     warn = { 0.91, 0.75, 0.46 }, error = { 0.94, 0.59, 0.56 }, unsupported = { 0.81, 0.69, 0.78 },
     stale = { 0.82, 0.73, 0.58 }, action = { 0.97, 0.8, 0.49 },
 }
-local TITLES = {
-    report = "내보내기 결과",
-    diag = "원본 진단 (Raw)",
-    last = "직전 보고서 (이전 수집본)",
-    help = "도움말",
-}
+local TITLES = { report = "title.report", diag = "title.diag", last = "title.last", help = "title.help" }
 local ANCHORS = {
     TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
     BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true,
@@ -73,9 +73,30 @@ local function makeButton(parent, label, width, height, onClick, primary)
     button:SetHighlightTexture(texture(button, COLOR.hover, "HIGHLIGHT", 1))
     button:SetPushedTexture(texture(button, COLOR.pressed, "ARTWORK", 1))
     button:SetNormalFontObject(height >= 27 and GameFontHighlight or GameFontHighlightSmall)
+    local disabledFont = height >= 27 and GameFontDisable or GameFontDisableSmall
+    if disabledFont then button:SetDisabledFontObject(disabledFont) end
     button:SetText(label)
     button:SetScript("OnClick", onClick)
     return button
+end
+
+local function setButtonEnabled(button, enabled)
+    button:SetEnabled(enabled)
+    button.fill:SetAlpha(enabled and 1 or 0.4)
+end
+
+local function hideTooltip(source)
+    if GameTooltip:IsOwned(source) then GameTooltip:Hide() end
+end
+
+local function setTooltip(widget, key)
+    widget:SetScript("OnEnter", function(source)
+        GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(Addon:L(key), 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    widget:SetScript("OnLeave", hideTooltip)
+    widget:SetScript("OnHide", hideTooltip)
 end
 
 local function makeLabel(parent, text, color, font)
@@ -177,16 +198,18 @@ local function buildHeader(self, frame, ui)
     rule:SetPoint("TOPRIGHT")
     rule:SetHeight(2)
 
-    local title = makeLabel(header, "포에버 캐릭터 내보내기", COLOR.text, "GameFontHighlightLarge")
+    local title = makeLabel(header, self:L("addon.title"), COLOR.text, "GameFontHighlightLarge")
     title:SetPoint("LEFT", PAD, 0)
-    local close = makeButton(header, "×", 28, 28, function() frame:Hide() end)
+    local version = makeLabel(header, self:L("addon.version", self.version), COLOR.muted)
+    version:SetPoint("LEFT", title, "RIGHT", 8, 0)
+    local close = makeButton(header, self:L("btn.close"), 28, 28, function() frame:Hide() end)
     close:SetPoint("RIGHT", -12, 0)
-    ui.settingsTab = makeButton(header, "설정", 64, 28, function()
+    ui.settingsTab = makeButton(header, self:L("tab.settings"), 82, 28, function()
         showView(ui, "settings")
         self:RefreshSettingsUI()
     end)
     ui.settingsTab:SetPoint("RIGHT", close, "LEFT", -10, 0)
-    ui.resultTab = makeButton(header, "결과", 64, 28, function() showView(ui, "result") end)
+    ui.resultTab = makeButton(header, self:L("tab.result"), 82, 28, function() showView(ui, "result") end)
     ui.resultTab:SetPoint("RIGHT", ui.settingsTab, "LEFT", -4, 0)
 
     local gesture
@@ -232,22 +255,24 @@ local function buildMain(self, frame, ui)
     main:SetPoint("BOTTOMRIGHT")
     ui.main = main
 
-    local export = makeButton(main, "내보내기", 112, 32, function() self:Run("report") end, true)
+    local export = makeButton(main, self:L("btn.export"), 112, 32, function() self:Run("report") end, true)
     export:SetPoint("TOPLEFT", PAD, -14)
-    ui.select = makeButton(main, "결과 선택", 100, 32, function() selectResult(ui.edit) end)
+    ui.select = makeButton(main, self:L("btn.select"), 100, 32, function() selectResult(ui.edit) end)
     ui.select:SetPoint("LEFT", export, "RIGHT", 8, 0)
     ui.updated = makeLabel(main, "", COLOR.muted)
     ui.updated:SetPoint("RIGHT", main, "TOPRIGHT", -PAD, -30)
     ui.updated:SetPoint("LEFT", ui.select, "RIGHT", 14, 0)
     ui.updated:SetJustifyH("RIGHT")
+    ui.updated:SetWordWrap(false)
+    ui.updated:SetMaxLines(1)
 
     local panel = CreateFrame("Frame", nil, main)
     panel:SetPoint("TOPLEFT", PAD, -60)
     ui.resultPanel = panel
     surface(panel, COLOR.panel)
-    ui.title = makeLabel(panel, TITLES.report, COLOR.accent, "GameFontHighlight")
+    ui.title = makeLabel(panel, self:L(TITLES.report), COLOR.accent, "GameFontHighlight")
     ui.title:SetPoint("TOPLEFT", 12, -10)
-    local copy = makeLabel(panel, "복사  Ctrl+C", COLOR.muted)
+    local copy = makeLabel(panel, self:L("ui.copy"), COLOR.muted)
     copy:SetPoint("TOPRIGHT", -12, -12)
 
     local scroll = makeScroll("ForeverCharacterExportResultScroll", panel)
@@ -260,12 +285,20 @@ local function buildMain(self, frame, ui)
     edit:SetAutoFocus(false)
     edit:SetMaxLetters(0)
     edit:SetScript("OnEscapePressed", function() frame:Hide() end)
+    edit:SetScript("OnTextChanged", function(source, userInput)
+        if userInput and ui.rawText ~= nil then
+            source:SetText(ui.rawText)
+            source:HighlightText()
+        end
+        if type(scroll.UpdateScrollChildRect) == "function" then scroll:UpdateScrollChildRect() end
+    end)
     scroll:SetScrollChild(edit)
     ui.scroll, ui.edit = scroll, edit
     frame.edit = edit
 
-    ui.empty = makeLabel(panel, "내보내기를 눌러 캐릭터 보고서를 만드세요.", COLOR.muted, "GameFontHighlight")
+    ui.empty = makeLabel(panel, self:L("ui.empty"), COLOR.muted, "GameFontHighlight")
     ui.empty:SetPoint("TOPLEFT", 14, -46)
+    ui.empty:SetPoint("TOPRIGHT", -14, -46)
 
     local notice = CreateFrame("Frame", nil, main)
     notice:SetPoint("BOTTOMLEFT", PAD, 16)
@@ -288,20 +321,18 @@ local function buildMain(self, frame, ui)
 end
 
 local function buildRows(self, settings, ui)
-    local heading = makeLabel(settings, "수집 구역", COLOR.accent, "GameFontHighlight")
+    local heading = makeLabel(settings, self:L("ui.sections"), COLOR.accent, "GameFontHighlight")
     heading:SetPoint("TOPLEFT", PAD, -19)
     local function setAll(enabled)
         self:SetAllSections(enabled)
         self:RefreshSettingsUI()
     end
-    local allOff = makeButton(settings, "모두 끄기", 78, 25, function() setAll(false) end)
+    local allOff = makeButton(settings, self:L("btn.all_off"), 92, 25, function() setAll(false) end)
     allOff:SetPoint("TOPRIGHT", -PAD, -12)
-    local allOn = makeButton(settings, "모두 켜기", 78, 25, function() setAll(true) end)
+    setTooltip(allOff, "tooltip.all_off")
+    local allOn = makeButton(settings, self:L("btn.all_on"), 92, 25, function() setAll(true) end)
     allOn:SetPoint("RIGHT", allOff, "LEFT", -6, 0)
-    local statusHeading = makeLabel(settings, "최근 수집 상태", COLOR.muted)
-    statusHeading:SetPoint("TOPLEFT", PAD + STATUS_X, -48)
-    local detailHeading = makeLabel(settings, "상세 수준", COLOR.muted)
-    detailHeading:SetPoint("TOPRIGHT", -PAD - 101, -48)
+    setTooltip(allOn, "tooltip.all_on")
 
     local panel = CreateFrame("Frame", nil, settings)
     panel:SetPoint("TOPLEFT", PAD, -66)
@@ -310,6 +341,10 @@ local function buildRows(self, settings, ui)
     local scroll = makeScroll("ForeverCharacterExportSettingsScroll", panel)
     scroll:SetPoint("TOPLEFT", 1, -1)
     scroll:SetPoint("BOTTOMRIGHT", -28, 1)
+    local statusHeading = makeLabel(settings, self:L("ui.recent_status"), COLOR.muted)
+    statusHeading:SetPoint("BOTTOMLEFT", scroll, "TOPLEFT", STATUS_X - 1, 6)
+    local detailHeading = makeLabel(settings, self:L("ui.detail_heading"), COLOR.muted)
+    detailHeading:SetPoint("BOTTOMLEFT", scroll, "TOPRIGHT", -DETAIL_RIGHT - DETAIL_WIDTH, 6)
     local list = CreateFrame("Frame", nil, scroll)
     list:SetSize(1, #self.order * ROW_HEIGHT)
     scroll:SetScrollChild(list)
@@ -318,7 +353,7 @@ local function buildRows(self, settings, ui)
     local detailSet = {}
     for _, name in ipairs(self.detailSections) do detailSet[name] = true end
     for index, name in ipairs(self.order) do
-        local row = { label = self.sectionLabels[name] or name }
+        local row = { label = self:SectionLabel(name) }
         local line = CreateFrame("Frame", nil, list)
         line:SetPoint("TOPLEFT", 0, -(index - 1) * ROW_HEIGHT)
         line:SetPoint("TOPRIGHT", 0, -(index - 1) * ROW_HEIGHT)
@@ -332,16 +367,22 @@ local function buildRows(self, settings, ui)
             self:SetSectionEnabled(name, source:GetChecked() and true or false)
             self:RefreshSettingsUI()
         end)
+        setTooltip(row.toggle, "tooltip.section_toggle")
         local label = makeLabel(line, row.label, COLOR.text, "GameFontHighlight")
         label:SetPoint("LEFT", row.toggle, "RIGHT", 7, 0)
         label:SetPoint("RIGHT", line, "LEFT", STATUS_X - 8, 0)
+        label:SetWordWrap(false)
+        label:SetMaxLines(1)
 
         local statusArea = CreateFrame("Frame", nil, line)
-        statusArea:SetPoint("TOPLEFT", STATUS_X - 1, -3)
-        statusArea:SetPoint("BOTTOMRIGHT", -148, 3)
+        statusArea:SetPoint("TOPLEFT", row.toggle, "TOPRIGHT", 5, 5)
+        statusArea:SetPoint("BOTTOMRIGHT", -DETAIL_RIGHT - DETAIL_WIDTH - 9, 3)
         statusArea:EnableMouse(true)
         row.status = makeLabel(statusArea, "", COLOR.muted)
-        row.status:SetAllPoints()
+        row.status:SetPoint("TOPLEFT", line, "TOPLEFT", STATUS_X - 1, -3)
+        row.status:SetPoint("BOTTOMRIGHT", statusArea, "BOTTOMRIGHT")
+        row.status:SetWordWrap(false)
+        row.status:SetMaxLines(1)
         statusArea:SetScript("OnEnter", function(source)
             if not row.statusText then return end
             GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
@@ -350,13 +391,11 @@ local function buildRows(self, settings, ui)
             if row.reason then GameTooltip:AddLine(row.reason, 0.82, 0.81, 0.76, true) end
             GameTooltip:Show()
         end)
-        statusArea:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        statusArea:SetScript("OnHide", function()
-            if GameTooltip:IsOwned(statusArea) then GameTooltip:Hide() end
-        end)
+        statusArea:SetScript("OnLeave", hideTooltip)
+        statusArea:SetScript("OnHide", hideTooltip)
 
         if detailSet[name] or name == "professions" then
-            row.detail = makeButton(line, "", 62, 26, function()
+            row.detail = makeButton(line, "", DETAIL_WIDTH, 26, function()
                 if name == "professions" then
                     local _, current = self:ProfessionSettings()
                     self:SetProfessionDetail(current == "reagents" and "summary" or "reagents")
@@ -365,7 +404,8 @@ local function buildRows(self, settings, ui)
                 end
                 self:RefreshSettingsUI()
             end)
-            row.detail:SetPoint("RIGHT", -77, 0)
+            row.detail:SetPoint("RIGHT", -DETAIL_RIGHT, 0)
+            setTooltip(row.detail, name == "professions" and "tooltip.profession_detail" or "tooltip.detail")
         end
         if name == "professions" then
             row.count = makeButton(line, "", 61, 26, function()
@@ -373,9 +413,28 @@ local function buildRows(self, settings, ui)
                 self:RefreshSettingsUI()
             end)
             row.count:SetPoint("LEFT", row.detail, "RIGHT", 6, 0)
+            setTooltip(row.count, "tooltip.recipe_count")
         end
         ui.rows[name] = row
     end
+end
+
+local function toggleLauncher(self)
+    local minimap = self.db and self.db.minimap
+    if type(minimap) ~= "table" then return end
+    minimap.hide = not minimap.hide
+    if minimap.hide then
+        if self.launcher then self.launcher:Hide() end
+    elseif self.launcher then
+        self.launcher:Show()
+    else
+        self:CreateLauncher()
+    end
+    self:RefreshSettingsUI()
+end
+
+local function requestPlayedTime(self)
+    if not self:RequestPlayedTime() then self:ShowText(self:L("slash.played_unavailable"), "help") end
 end
 
 local function buildSettings(self, frame, ui)
@@ -385,34 +444,29 @@ local function buildSettings(self, frame, ui)
     ui.settings = settings
     buildRows(self, settings, ui)
 
-    local tools = makeLabel(settings, "보고서 도구", COLOR.muted)
+    local tools = makeLabel(settings, self:L("ui.report_tools"), COLOR.muted)
     tools:SetPoint("BOTTOMLEFT", PAD, 68)
-    local raw = makeButton(settings, "원본 진단", 92, 26, function() self:Run("diag") end)
+    local raw = makeButton(settings, self:L("btn.raw"), 120, 26, function() self:Run("diag") end)
     raw:SetPoint("BOTTOMLEFT", PAD + 96, 61)
-    local last = makeButton(settings, "직전 보고서", 100, 26, function() self:Run("last") end)
+    setTooltip(raw, "tooltip.raw")
+    local last = makeButton(settings, self:L("btn.last"), 100, 26, function() self:Run("last") end)
     last:SetPoint("LEFT", raw, "RIGHT", 6, 0)
+    setTooltip(last, "tooltip.last")
+    local played = makeButton(settings, self:L("btn.played"), 100, 26, function() requestPlayedTime(self) end)
+    played:SetPoint("LEFT", last, "RIGHT", 6, 0)
+    setTooltip(played, "tooltip.played")
 
-    local minimap = makeLabel(settings, "미니맵", COLOR.muted)
+    local minimap = makeLabel(settings, self:L("minimap.heading"), COLOR.muted)
     minimap:SetPoint("BOTTOMLEFT", PAD, 29)
-    ui.clickMode = makeButton(settings, "", 178, 26, function()
+    ui.clickMode = makeButton(settings, "", 186, 26, function()
         self:ToggleLeftClickAction()
         self:RefreshSettingsUI()
     end)
     ui.clickMode:SetPoint("BOTTOMLEFT", PAD + 96, 22)
-    ui.launcherVisibility = makeButton(settings, "", 104, 26, function()
-        local db = self.db
-        if not db or not db.minimap then return end
-        db.minimap.hide = not db.minimap.hide
-        if db.minimap.hide then
-            if self.launcher then self.launcher:Hide() end
-        elseif self.launcher then
-            self.launcher:Show()
-        else
-            self:CreateLauncher()
-        end
-        self:RefreshSettingsUI()
-    end)
+    setTooltip(ui.clickMode, "tooltip.minimap_click")
+    ui.launcherVisibility = makeButton(settings, "", 104, 26, function() toggleLauncher(self) end)
     ui.launcherVisibility:SetPoint("LEFT", ui.clickMode, "RIGHT", 6, 0)
+    setTooltip(ui.launcherVisibility, "tooltip.minimap_visibility")
 end
 
 local function layoutResult(frame, ui)
@@ -432,7 +486,14 @@ end
 
 function Addon:BuildWindow()
     if self.window then return self.window end
-    local frame = CreateFrame("Frame", "ForeverCharacterExportWindow", UIParent)
+    local frame = CreateFrame("Frame", WINDOW_NAME, UIParent)
+    if type(UISpecialFrames) == "table" then
+        local found
+        for _, name in pairs(UISpecialFrames) do
+            if name == WINDOW_NAME then found = true break end
+        end
+        if not found then table.insert(UISpecialFrames, WINDOW_NAME) end
+    end
     frame:SetFrameStrata("DIALOG")
     frame:EnableMouse(true)
     frame:SetMovable(true)
@@ -448,22 +509,22 @@ function Addon:BuildWindow()
     buildHeader(self, frame, ui)
     frame:SetScript("OnSizeChanged", function() layoutResult(frame, ui) end)
     showView(ui, "result")
-    ui.select:SetEnabled(false)
+    setButtonEnabled(ui.select, false)
     self:RefreshSettingsUI()
     return frame
 end
 
-local function statusText(entry, enabled, hasReport)
+local function statusText(self, entry, enabled, hasReport)
     if not enabled then
         if hasReport and (not entry or entry.level ~= "off") then
-            return "off", "꺼짐 (다음 내보내기부터)", entry and entry.reason
+            return "off", self:L("status.off_next"), entry and entry.reason
         end
-        return "off", "꺼짐", entry and entry.reason
+        return "off", self:L("status.off"), entry and entry.reason
     end
-    if not hasReport then return "none", "수집 전" end
-    if not entry then return "none", "상태 없음" end
-    if entry.level == "off" then return "stale", "켜짐 (다음 내보내기부터)", entry.reason end
-    return entry.level, entry.text or "상태 없음", entry.reason
+    if not hasReport then return "none", self:L("status.pending") end
+    if not entry then return "none", self:L("status.missing") end
+    if entry.level == "off" then return "stale", self:L("status.on_next"), entry.reason end
+    return entry.level, entry.text or self:L("status.missing"), entry.reason
 end
 
 function Addon:RefreshSettingsUI()
@@ -479,30 +540,35 @@ function Addon:RefreshSettingsUI()
         local enabled = self:IsSectionEnabled(name)
         if enabled then enabledCount = enabledCount + 1 end
         row.toggle:SetChecked(enabled)
-        local level, status, reason = statusText(summary[name], enabled, report ~= nil)
+        local level, status, reason = statusText(self, summary[name], enabled, report ~= nil)
         row.statusText = status
-        row.reason = type(reason) == "string" and reason ~= "" and reason ~= status and reason or nil
-        row.status:SetText(row.reason and (status .. "  …") or status)
+        row.reason = type(reason) == "string" and self:Clean(reason) or nil
+        if row.reason == "" or row.reason == status then row.reason = nil end
+        row.status:SetText(row.reason and self:L("ui.status_more", status) or status)
         row.status:SetTextColor(unpack(LEVELS[level] or COLOR.muted))
         if row.count then
-            row.detail:SetText(detail == "reagents" and "재료" or "요약")
-            row.count:SetText(count .. "개")
+            row.detail:SetText(self:L(detail == "reagents" and "btn.reagents" or "btn.summary"))
+            row.count:SetText(self:L("btn.recipe_count", count))
         elseif row.detail then
-            row.detail:SetText(self:IsDetailFull(name) and "전체" or "요약")
+            row.detail:SetText(self:L(self:IsDetailFull(name) and "btn.full" or "btn.summary"))
         end
     end
-    ui.clickMode:SetText("좌클릭 · " .. (self:LeftClickAction() == "export" and "바로 내보내기" or "창 열기"))
+    local clickMode = self:LeftClickAction() == "export" and "minimap.click_export" or "minimap.click_window"
+    ui.clickMode:SetText(self:L(clickMode))
     local minimap = self.db and self.db.minimap
-    ui.launcherVisibility:SetText(minimap and minimap.hide and "버튼 표시" or "버튼 숨기기")
-    ui.launcherVisibility:SetEnabled(type(minimap) == "table")
+    ui.launcherVisibility:SetText(self:L(type(minimap) == "table" and minimap.hide
+        and "btn.show_launcher" or "btn.hide_launcher"))
+    setButtonEnabled(ui.launcherVisibility, type(minimap) == "table")
     local at = self:Val(report and report.startedAt)
-    local collected = at and self:Date(at) or "수집 전"
-    ui.updated:SetText(collected .. "   ·   켜진 구역 " .. enabledCount .. "/" .. #self.order)
+    local collected = report and self:UIDate(at) or self:L("status.pending")
+    ui.updated:SetText(self:L("ui.updated", collected, enabledCount, #self.order))
 
     local notices = {}
-    if report and (ui.kind == "report" or ui.kind == "diag") then
+    if report and (ui.kind == "report" or ui.kind == "diag" or ui.kind == "last") then
         for _, line in ipairs(self:NeedsAction(report)) do
-            if type(line) == "string" and line ~= "" then notices[#notices + 1] = "• " .. line end
+            if type(line) == "string" and line ~= "" then
+                notices[#notices + 1] = self:L("notice.item", line)
+            end
         end
     end
     local actions = table.concat(notices, "\n")
@@ -512,7 +578,7 @@ function Addon:RefreshSettingsUI()
         ui.noticeScroll:SetVerticalScroll(0)
     end
     if #notices > 0 then
-        ui.noticeTitle:SetText("수집 안내 · " .. #notices .. "건")
+        ui.noticeTitle:SetText(self:L("notice.title", #notices))
         ui.notice:Show()
     else
         ui.notice:Hide()
@@ -542,18 +608,19 @@ function Addon:ToggleWindow()
     end
 end
 
-function Addon:ShowText(text, kind, select)
+function Addon:ShowText(text, kind, autoSelect)
     local frame = openWindow(self)
     local ui = self.ui
     ui.kind = kind or "report"
-    ui.title:SetText(TITLES[ui.kind] or TITLES.report)
+    ui.rawText = text
+    ui.title:SetText(self:L(TITLES[ui.kind] or TITLES.report))
     ui.empty:Hide()
-    ui.select:SetEnabled(text ~= "")
+    setButtonEnabled(ui.select, text ~= "")
     frame.edit:ClearFocus()
     frame.edit:SetText(text)
     frame.edit:SetCursorPosition(0)
     self:RefreshSettingsUI()
-    if select then selectResult(frame.edit) end
+    if autoSelect then selectResult(frame.edit) end
     ui.scroll:SetVerticalScroll(0)
 end
 
@@ -564,7 +631,7 @@ function Addon:Run(mode)
         if self.lastReport then
             self:ShowText(self:Report(self.lastReport, true), "last", true)
         else
-            self:ShowText("이번 접속에서 수집한 스냅샷이 없습니다. 먼저 내보내기를 눌러 주세요.", "last")
+            self:ShowText(self:L("ui.no_snapshot"), "last")
         end
     else
         local report = self:Collect()
@@ -618,6 +685,7 @@ function Addon:CreateLauncher()
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT", 0, 0)
+    button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
     button:SetScript("OnClick", function(_, which) Addon:LauncherClick(which) end)
     button:SetScript("OnDragStart", function(source)
         source:SetScript("OnUpdate", function()
@@ -632,17 +700,15 @@ function Addon:CreateLauncher()
     button:SetScript("OnDragStop", function(source) source:SetScript("OnUpdate", nil) end)
     button:SetScript("OnEnter", function(source)
         GameTooltip:SetOwner(source, "ANCHOR_LEFT")
-        GameTooltip:AddLine("포에버 캐릭터 내보내기")
-        if Addon:LeftClickAction() == "export" then
-            GameTooltip:AddLine("왼쪽 클릭: 바로 내보내기 (Ctrl+C로 복사)", 1, 1, 1)
-        else
-            GameTooltip:AddLine("왼쪽 클릭: 창 열기/닫기", 1, 1, 1)
-        end
-        GameTooltip:AddLine("오른쪽 클릭: 설정 열기", 1, 1, 1)
-        GameTooltip:AddLine("드래그: 버튼 위치 옮기기", 0.7, 0.7, 0.7)
+        GameTooltip:AddLine(self:L("addon.title"))
+        local leftClick = self:LeftClickAction() == "export" and "minimap.left_export" or "minimap.left_window"
+        GameTooltip:AddLine(self:L(leftClick), 1, 1, 1)
+        GameTooltip:AddLine(self:L("minimap.right_settings"), 1, 1, 1)
+        GameTooltip:AddLine(self:L("minimap.drag"), 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
-    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    button:SetScript("OnLeave", hideTooltip)
+    button:SetScript("OnHide", hideTooltip)
     placeButton(button)
     self.launcher = button
 end
@@ -652,20 +718,6 @@ Addon:On("PLAYER_LOGIN", function(self) self:CreateLauncher() end)
 -- ---------------------------------------------------------------------------------------------------------------
 -- Slash command. Keep export immediate for macros.
 
-local HELP = [[
-/fce - 창 열기/닫기
-/fce export - 바로 내보내기 (Ctrl+C로 복사)
-/fce help - 명령어 도움말
-
-추가 명령어
-/fce played - 플레이 시간 요청 (채팅에 표시, 다음 내보내기에 반영)
-/fce diag - 원본(Raw) 진단
-/fce last - 이번 접속에서 마지막으로 수집한 스냅샷
-/fce button - 미니맵 버튼 표시/숨김
-/fce hide - 창 닫기
-
-별칭: /charexport, /fce all (export), /fce window, /fce toggle]]
-
 function Addon:HandleSlash(message)
     local command = string.lower(string.match(message or "", "^%s*(%S*)") or "")
     if command == "" or command == "window" or command == "toggle" then
@@ -673,29 +725,17 @@ function Addon:HandleSlash(message)
     elseif command == "hide" then
         if self.window then self.window:Hide() end
     elseif command == "button" then
-        local db = self.db
-        if db and db.minimap then
-            db.minimap.hide = not db.minimap.hide
-            if db.minimap.hide and self.launcher then
-                self.launcher:Hide()
-            elseif self.launcher then
-                self.launcher:Show()
-            else
-                self:CreateLauncher()
-            end
-        end
+        toggleLauncher(self)
     elseif command == "last" or command == "diag" then
         self:Run(command)
     elseif command == "export" or command == "all" then
         self:Run("report")
     elseif command == "help" then
-        self:ShowText(HELP, "help")
+        self:ShowText(self:L("slash.help"), "help")
     elseif command == "played" then
-        if not self:RequestPlayedTime() then
-            self:ShowText("플레이 시간을 요청할 수 없습니다. /played를 사용해 보세요.", "help")
-        end
+        requestPlayedTime(self)
     else
-        self:ShowText("알 수 없는 명령어입니다. /fce help로 명령어를 확인하세요.", "help")
+        self:ShowText(self:L("slash.unknown"), "help")
     end
 end
 
