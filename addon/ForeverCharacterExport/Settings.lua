@@ -107,92 +107,267 @@ function Addon:ToggleLeftClickAction()
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
--- Report-derived status (used by the window and by tests; no API calls)
+-- Status describes the exported report, including the saved data it actually carried.
+local STATUS = {
+    error = { "error", "수집 오류" },
+    unsupported = { "unsupported", "미지원" },
+    restricted = { "warn", "게임 읽기 제한" },
+    not_collected = { "warn", "미수집" },
+    empty = { "ok", "비어 있음" },
+}
+local UNREAD = { "error", "unsupported", "restricted", "not_collected" }
 
--- One entry per section in Addon.order: { name, level = off|ok|warn|unsupported|error, text }.
--- Rule: a disabled section is "off". A section that returned a bare non-ok state maps by that status. Otherwise
--- the Tally counts decide: no unread value = ok; unread values with at least one successful read = warn;
--- nothing read and every read unsupported = unsupported; nothing read and the rest failed = error.
-function Addon:SectionSummary(report)
-    local result = {}
-    for _, name in ipairs(self.order) do
-        local section = report and report.sections and report.sections[name]
-        local entry = { name = name }
-        if type(section) == "table" and section.disabled then
-            entry.level, entry.text = "off", "꺼짐"
-        elseif type(section) ~= "table" then
-            entry.level, entry.text = "warn", "아직 수집 안 함"
-        elseif self.knownStatus[section.status] and section.status ~= "ok" then
-            if section.status == "unsupported" then
-                entry.level, entry.text = "unsupported", "미지원"
-            elseif section.status == "empty" then
-                entry.level, entry.text = "ok", "비어 있음"
-            elseif section.status == "not_collected" then
-                entry.level, entry.text = "warn", "못 읽음"
-            else
-                entry.level, entry.text = "error", "오류/제한"
-            end
-        else
-            local counts = self:Tally(section)
-            local unread = counts.not_collected + counts.unsupported + counts.restricted + counts.error
-            if unread == 0 then
-                entry.level, entry.text = "ok", "정상"
-            elseif counts.ok == 0 and counts.empty == 0 then
-                if counts.unsupported > 0 and counts.unsupported >= unread then
-                    entry.level, entry.text = "unsupported", "미지원 " .. counts.unsupported
-                else
-                    entry.level, entry.text = "error", "읽기 실패 " .. unread
-                end
-            else
-                local parts = {}
-                if counts.not_collected > 0 then parts[#parts + 1] = "못 읽음 " .. counts.not_collected end
-                if counts.unsupported > 0 then parts[#parts + 1] = "미지원 " .. counts.unsupported end
-                if counts.restricted > 0 then parts[#parts + 1] = "제한 " .. counts.restricted end
-                if counts.error > 0 then parts[#parts + 1] = "오류 " .. counts.error end
-                entry.level, entry.text = "warn", "주의: " .. table.concat(parts, ", ")
+local function unreadStatus(counts)
+    for _, status in ipairs(UNREAD) do
+        if counts[status] > 0 then
+            local partial = counts.ok + counts.empty > 0
+            local level, text = unpack(STATUS[status])
+            if partial and status == "unsupported" then level = "warn" end
+            return level, (partial and "일부 " or "") .. text
+        end
+    end
+end
+
+local function age(capturedAt, reportTime)
+    if type(capturedAt) ~= "number" or type(reportTime) ~= "number" or capturedAt > reportTime then
+        return "시각 미상"
+    end
+    local seconds = math.floor(reportTime - capturedAt)
+    if seconds < 60 then return seconds .. "초 전" end
+    if seconds < 3600 then return math.floor(seconds / 60) .. "분 전" end
+    if seconds < 86400 then return math.floor(seconds / 3600) .. "시간 전" end
+    return math.floor(seconds / 86400) .. "일 전"
+end
+
+local function snapshotData(snapshot)
+    return type(snapshot) == "table" and type(snapshot.data) == "table" and snapshot.data
+end
+
+-- Exclude a recognized state only from the summary counts. The collector result remains in the diagnostics.
+local function explainState(counts, seen, result, status)
+    if type(result) ~= "table" or result.status ~= status or seen[result] then return false end
+    seen[result] = true
+    if not result.info and (result.api or result.reason or result.values) then
+        counts[status] = counts[status] - 1
+    end
+    return true
+end
+
+local function bankStatus(self, section, reportTime)
+    local live = section.open and section.live
+    if type(live) == "table" and type(live.readableBags) == "number" and live.readableBags > 0 then
+        local level, text = unreadStatus(self:Tally(live))
+        return level or "ok", text or "실시간 수집"
+    end
+    local snapshot = section.snapshot
+    local data = snapshotData(snapshot)
+    if data then
+        if type(data.types) ~= "table" or #data.types == 0 then return "error", "은행 저장본 오류" end
+        local _, issue = unreadStatus(self:Tally(section))
+        local text = "은행 저장본 (" .. age(snapshot.capturedAt, reportTime) .. ")"
+        if issue then text = text .. " · " .. issue end
+        return "stale", text, live and "현재 읽기에서 은행 가방을 가져오지 못했습니다." or nil
+    end
+    if type(live) == "table" then
+        local level, text = unreadStatus(self:Tally(live))
+        if level then return level, text end
+        if live.tabListOk then return "ok", "읽은 은행 탭 없음" end
+        return "warn", "은행 탭 미수집"
+    end
+    if section.snapshotNote then return "warn", "은행 저장 미완료", section.snapshotNote end
+    if section.open == false and section.snapshotState and section.snapshotState.status == "not_collected" then
+        return "action", "은행 미수집", nil, "은행을 열고 다시 내보내세요."
+    end
+end
+
+local function flightStatus(self, section, reportTime)
+    local snapshot = section.snapshot
+    local data = snapshotData(snapshot)
+    if data then
+        if type(data.maps) ~= "table" or #data.maps == 0 then return "error", "비행 경로 저장본 오류" end
+        local _, issue = unreadStatus(self:Tally(section.lastAttempt))
+        local text = "비행 경로 저장본 (" .. age(snapshot.capturedAt, reportTime) .. ")"
+        if issue then text = text .. " · " .. issue end
+        return "stale", text, "지도마다 저장 시각이 다를 수 있습니다."
+    end
+    if section.lastAttempt then
+        local level, text = unreadStatus(self:Tally(section.lastAttempt))
+        if level then return level, text, section.lastAttempt.reason end
+    elseif type(snapshot) == "table" and snapshot.status == "not_collected" then
+        return "action", "비행 경로 미수집", nil, "비행 조련사 지도를 열고 다시 내보내세요."
+    end
+end
+
+local function recipeAction(self, learned, captured)
+    if (learned.expectedCoverage ~= "confirmed" and learned.expectedCoverage ~= "partial")
+        or type(learned.expected) ~= "table" then return end
+    local open, filtered = {}, {}
+    local scan = learned.lastScan
+    for _, line in ipairs(learned.expected) do
+        if line.capture == "missing" and not captured[line.professionID]
+            and type(line.name) == "string" and line.name ~= "" then
+            local name = self:Clean(line.name)
+            local attempt = scan and scan.professionID == line.professionID and scan.result
+            if not attempt or attempt == "external_source" or attempt == "source_not_ready" then
+                open[#open + 1] = name
+            elseif attempt == "active_filter" then
+                filtered[#filtered + 1] = name
             end
         end
-        result[#result + 1] = entry
+    end
+    local actions = {}
+    if #open > 0 then actions[#actions + 1] = table.concat(open, ", ") .. " 제작 목록을 열고 다시 내보내세요." end
+    if #filtered > 0 then
+        actions[#actions + 1] = table.concat(filtered, ", ") .. " 제작 목록의 필터를 해제하고 다시 내보내세요."
+    end
+    if #actions > 0 then return table.concat(actions, " ") end
+end
+
+local function professionStatus(self, section, reportTime)
+    local learned = section.learnedRecipes
+    local entries = type(learned) == "table" and learned.entries
+    local captured, latest = {}, nil
+    if type(entries) == "table" then
+        for _, entry in ipairs(entries) do
+            if type(entry) == "table" and type(entry.professionID) == "number" and type(entry.recipes) == "table" then
+                captured[entry.professionID] = true
+                local capturedAt = entry.capturedAt
+                if type(capturedAt) == "number" and (not latest or capturedAt > latest) then latest = capturedAt end
+            end
+        end
+    end
+    local verdict = section.window and section.window.verdict
+    local list = section.list
+    local hasLiveList = type(list) == "table" and type(list.shown) == "number"
+    local counts = self:Tally(section)
+    local closed = verdict == "closed" and not hasLiveList
+    if closed then
+        explainState(counts, {}, section.state, "not_collected")
+    end
+    local level, issue = unreadStatus(counts)
+    local action = closed and type(entries) == "table" and not level and recipeAction(self, learned, captured) or nil
+    if type(learned) == "table" and learned.lastScan and learned.lastScan.result == "save_failed" then
+        level, issue = "error", "제작법 저장 오류"
+    end
+    if next(captured) then
+        local text = "제작법 저장본 (" .. age(latest, reportTime) .. ")"
+        return "stale", issue and (text .. " · " .. issue) or text, nil, action
+    end
+    if closed then
+        if level then return level, issue, nil, action end
+        if action then return "action", "제작법 미수집", nil, action end
+        if type(entries) == "table" then
+            if learned.expectedCoverage == "confirmed" and type(learned.expected) == "table"
+                and #learned.expected == 0 then
+                return "info", "제작 가능 전문기술 없음"
+            end
+            return "info", "제작법 저장본 없음"
+        end
+        return "info", "제작 목록 닫힘", "이 보고서에는 배운 제작법 저장 상태가 없습니다."
+    end
+    if verdict == "conflict" then return "warn", "제작 창 상태 충돌", section.state and section.state.reason end
+    if level then return level, issue end
+    if hasLiveList and list.shown == 0 then
+        return "info", "표시된 제작법 없음", "선택한 전문기술 창의 필터가 적용된 결과입니다."
+    end
+end
+
+local function knownGaps(self, name, section, counts)
+    local seen = {}
+    local vitals = name == "character" and section.vitals or name == "pet" and section
+    local note, detail
+    if type(vitals) == "table" then
+        local health = explainState(counts, seen, vitals.health, "restricted")
+        local power = explainState(counts, seen, vitals.power, "restricted")
+        if health or power then
+            local field = health and power and "현재 생명력·자원" or health and "현재 생명력" or "현재 자원"
+            note, detail = field .. " 제한", "게임이 이 현재값을 애드온에 공개하지 않았습니다."
+        end
+    end
+    if name == "character" and type(section.played) == "table" and section.played.api == "event TIME_PLAYED_MSG"
+        and explainState(counts, seen, section.played, "not_collected") then
+        if snapshotData(section.playedStale) then
+            return note or "플레이 시간 저장본", (detail and (detail .. " ") or "")
+                .. "플레이 시간은 이전에 저장한 값입니다."
+        end
+        return note or "플레이 시간 미수집 (선택)", (detail and (detail .. " ") or "")
+            .. "플레이 시간은 /fce played 또는 /played로 요청할 수 있습니다."
+    elseif name == "classstate" and type(section.power) == "table" then
+        local power = section.power
+        if explainState(counts, seen, power.mana, "restricted") then
+            if type(power.manaType) == "number" and self:Val(power.primary) == power.manaType then
+                return "현재 마나 제한 (주 자원)", "마나는 캐릭터 구역의 주 자원과 같은 값입니다."
+            end
+            return "현재 마나 제한", "게임이 이 현재값을 애드온에 공개하지 않았습니다."
+        end
+    elseif name == "planning" and type(section.trainer) == "table" and section.trainer.open == false then
+        explainState(counts, seen, section.trainer.state, "not_collected")
+        return "교관 목록 미수집 (선택)", "교관 목록은 창을 연 상태에서만 관측하는 선택 데이터입니다."
+    elseif name == "spelldetails" then
+        local missing, blank
+        local function check(description)
+            if type(description) ~= "table" or description.api ~= "C_Spell.GetSpellDescription" then return end
+            local reason = description.reason or ""
+            local wasBlank = reason:find("API returned an empty string", 1, true)
+            if (wasBlank or reason:find("documented: spell not found", 1, true))
+                and explainState(counts, seen, description, "not_collected") then
+                missing, blank = true, blank or wasBlank
+            end
+        end
+        for _, spell in ipairs(section.spells or {}) do check(spell.description) end
+        for _, item in ipairs(section.items or {}) do check(item.spellDescription) end
+        if missing then
+            return "일부 주문 설명 없음", blank and "API가 빈 설명을 반환했습니다. 이후에도 비어 있을 수 있습니다."
+                or "API가 해당 주문 설명을 반환하지 않았습니다."
+        end
+    end
+    return note, detail
+end
+
+local WINDOW_STATUS = { bank = bankStatus, flightpaths = flightStatus, professions = professionStatus }
+
+local function sectionStatus(self, name, section, reportTime)
+    if type(section) ~= "table" then return "warn", "아직 수집 안 함" end
+    if section.disabled then return "off", "꺼짐" end
+    local bareStatus = STATUS[section.status]
+    if bareStatus then return bareStatus[1], bareStatus[2], section.reason end
+    local windowStatus = WINDOW_STATUS[name]
+    if windowStatus then
+        local level, text, reason, action = windowStatus(self, section, reportTime)
+        if level then return level, text, reason, action end
+    end
+    local counts = self:Tally(section)
+    local note, reason = knownGaps(self, name, section, counts)
+    local level, text = unreadStatus(counts)
+    if level then
+        -- Keep a real failure visible even when the same section has an expected gap.
+        return level, text, note and (note .. ". " .. reason) or nil
+    end
+    if note then return "info", note, reason end
+    if counts.ok == 0 and counts.empty > 0 then return "ok", "비어 있음" end
+    return "ok", "정상"
+end
+
+-- One entry per section in Addon.order, with an optional explanation for the report.
+function Addon:SectionSummary(report)
+    local result = {}
+    local sections = report and report.sections or {}
+    local reportTime = report and (self:Val(report.finishedAt) or self:Val(report.startedAt))
+    for _, name in ipairs(self.order) do
+        local level, text, reason = sectionStatus(self, name, sections[name], reportTime)
+        result[#result + 1] = { name = name, level = level, text = text, reason = reason }
     end
     return result
 end
 
--- Player actions that would fill or complete sections, derived from the report. Strings are Korean UI text.
 function Addon:NeedsAction(report)
-    local list = {}
+    local result = {}
     local sections = report and report.sections or {}
-    local function on(name)
-        return type(sections[name]) == "table" and not sections[name].disabled
-    end
-    if on("professions") then
-        local window = sections.professions.window
-        if type(window) == "table" and window.verdict ~= "open" then
-            list[#list + 1] = "전문기술 창을 열고 다시 내보내세요 (제작 목록은 창이 열려 있을 때만 읽힘)"
+    for _, name in ipairs(self.order) do
+        if WINDOW_STATUS[name] and self:IsSectionEnabled(name) then
+            local _, _, _, action = sectionStatus(self, name, sections[name])
+            if action then result[#result + 1] = action end
         end
     end
-    if on("planning") then
-        local trainer = sections.planning.trainer
-        if type(trainer) == "table" and trainer.open == false then
-            list[#list + 1] = "직업 상급자(교관) 창을 연 채로 내보내세요 (상급자 목록 수집. 이 빌드에 상급자 API가 "
-                .. "있는지 확인하는 방법이기도 함)"
-        end
-    end
-    if on("bank") and not self:Persisted("bank") then
-        list[#list + 1] = "은행을 한 번 열어 두세요 (내용이 저장돼 다음부터 '저장본'으로 표시됨)"
-    end
-    if on("flightpaths") and not self:Persisted("flightpaths") then
-        list[#list + 1] = "비행 조련사 지도를 한 번 열어 두세요 (알려진 비행 경로가 저장됨)"
-    end
-    if on("spelldetails") and type(sections.spelldetails.spells) == "table" then
-        for _, spell in ipairs(sections.spelldetails.spells) do
-            local description = spell.description
-            if type(description) == "table" and description.status == "not_collected"
-                and type(description.reason) == "string"
-                and string.find(description.reason, "not loaded yet", 1, true) then
-                list[#list + 1] = "일부 주문 설명이 아직 로딩되지 않았습니다. 잠시 뒤 다시 내보내세요"
-                break
-            end
-        end
-    end
-    return list
+    return result
 end

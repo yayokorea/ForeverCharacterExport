@@ -19,8 +19,8 @@ function Addon:RegisterCollector(name, collector, formatter)
     self.formatters[name] = formatter
 end
 
--- Event registration. handler(self, event, ...) runs under pcall. Failures are recorded and shown in the
--- coverage footer; an unknown event name never breaks loading.
+-- Event registration. handler(self, event, ...) runs under pcall. Failures are kept in the raw diagnostics.
+-- An unknown event name never breaks loading.
 local frame = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
 Addon.eventFrame = frame
 
@@ -79,7 +79,6 @@ function Addon:Collect()
         schema = 2,
         addonVersion = self.version,
         sourceCommit = "eac30af597e5aaa43a60f6675ef5fdcea100375f",
-        runtimeVerified = false,
         mode = "snapshot",
         startedAt = self:Timestamp(),
         conditions = "manual command; player only; no UI expansion or data requests",
