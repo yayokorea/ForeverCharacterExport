@@ -71,14 +71,14 @@ local function fullApis(overrides)
 end
 
 local function render(apis)
-    local text
+    local text, section
     WithGlobals(apis, function()
-        local section = Addon.collectors.character(Addon)
+        section = Addon.collectors.character(Addon)
         local out = Addon:NewWriter()
         Addon.formatters.character(Addon, section, out)
         text = out:Output()
     end)
-    return text
+    return text, section
 end
 
 local function has(text, needle)
@@ -147,6 +147,31 @@ Tests["collector.character.normal"] = function()
         has(text, "mana regen: base=4 casting=2")
         assert(not string.find(text, "main stat", 1, true), "no main stat label may be printed")
     end)
+end
+
+Tests["collector.character.realm_fields_preserve_independent_states"] = function()
+    local text, section = render(fullApis({
+        UnitName = function() return "Yayo", "Different Realm" end,
+        GetRealmName = function() return "" end,
+        GetNormalizedRealmName = function() return "" end,
+    }))
+    has(text, "realm: <empty>\nrealm (normalized): <empty>\n")
+    assert(section.id.realm.status == "empty" and section.id.realm.values[1] == "")
+    assert(section.id.realmNormalized.status == "empty" and section.id.realmNormalized.values[1] == "")
+    assert(not text:find("Different Realm", 1, true))
+
+    text = render(fullApis({ GetRealmName = function() end, GetNormalizedRealmName = false }))
+    has(text, "realm: <not_collected:")
+    has(text, "realm (normalized): <unsupported:")
+
+    text = render(fullApis({ GetRealmName = function() return FCE_SECRET end,
+        GetNormalizedRealmName = function() return "NormalizedRealm" end }))
+    has(text, "realm: <restricted:")
+    has(text, "realm (normalized): NormalizedRealm\n")
+
+    text = render(fullApis({ GetNormalizedRealmName = function() return false end }))
+    has(text, "realm: Forever\n")
+    has(text, "realm (normalized): <error:")
 end
 
 Tests["collector.character.empty_values"] = function()

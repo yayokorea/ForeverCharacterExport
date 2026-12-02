@@ -4,7 +4,8 @@ local _, Addon = ...
 -- Evidence:
 --   C_SkillInfo.GetNumSkillLines / GetSkillLineInfo(index) / GetSkillLineInfoByID(id):
 --     SkillInfoDocumentation.lua:41,59,74 (SkillLineAttributes struct :113-133),
---     UI loop Camelot/SkillsFrame.lua:153-154,176-177.
+--     Blizzard_UIPanels_Game.toc loads Camelot/SkillsFrame.lua for Forever. Its list uses
+--     parentSkillLineID == 0 (:175-186) and displays that row's own rank and modifier (:429-449).
 --   GetSkillLineInfoByID(skillID) in the paper doll: Camelot/PaperDollFrame.lua:730.
 --   UnitDefenseSkill(unit) -> base, modifier: UnitDocumentation.lua:1069; the skills UI replaces the defense row
 --     modifier with it: Camelot/SkillsFrame.lua:181-183.
@@ -29,37 +30,57 @@ local function infoOf(self, result)
     return info
 end
 
-local function newGroup(index, header)
-    return { index = index, header = header, entries = {} }
+local function parentID(info)
+    local id = info and info.parentSkillLineID
+    if type(id) == "number" and id > 0 then return id end
 end
 
--- Groups the flat rows under their header row. Pure function of the raw section (also used by the formatter).
+-- A category header has a category ID, which can collide with a skill ID. Only skill rows
+-- and child headers can be parents. Resolve explicit links after reading all rows.
 local function scan(self, section)
     local model = { groups = {}, collapsed = {}, unknownCollapse = {}, unreadable = {}, ids = {} }
     local current
+    local candidates = {}
     for index = 1, type(section.read) == "number" and section.read or 0 do
         local row = type(section.rows) == "table" and section.rows[index] or nil
         local info, tag = infoOf(self, row)
-        if info and info.isHeader == true then
-            current = newGroup(index, info)
+        local isHeader = info and info.isHeader == true
+        local isCategory = isHeader and not parentID(info)
+        if isCategory or not current then
+            current = { header = isCategory and info or nil, entries = {} }
             model.groups[#model.groups + 1] = current
+        end
+        if isHeader then
             if info.isCollapsed == true then
-                model.collapsed[#model.collapsed + 1] = current
+                model.collapsed[#model.collapsed + 1] = info
             elseif info.isCollapsed ~= false then
-                model.unknownCollapse[#model.unknownCollapse + 1] = current
-            end
-        else
-            if not current then
-                current = newGroup(nil, nil)
-                model.groups[#model.groups + 1] = current
-            end
-            current.entries[#current.entries + 1] = { index = index, info = info, tag = tag }
-            if tag then
-                model.unreadable[#model.unreadable + 1] = { index = index, tag = tag }
+                model.unknownCollapse[#model.unknownCollapse + 1] = info
             end
         end
-        if info and type(info.skillID) == "number" then
-            model.ids[info.skillID] = true
+        if not isCategory then
+            local entry = { index = index, info = info, tag = tag, children = {} }
+            current.entries[#current.entries + 1] = entry
+            if tag then
+                model.unreadable[#model.unreadable + 1] = entry
+            elseif type(info.skillID) == "number" and info.skillID > 0 then
+                model.ids[info.skillID] = true
+                if candidates[info.skillID] == nil then
+                    candidates[info.skillID] = entry
+                else
+                    candidates[info.skillID] = false -- Multiple rows claim this skill ID.
+                end
+            end
+        end
+    end
+    for _, group in ipairs(model.groups) do
+        for _, entry in ipairs(group.entries) do
+            local parent = candidates[parentID(entry.info)]
+            local ancestor = parent
+            while ancestor and ancestor ~= entry do ancestor = ancestor.parent end
+            if parent and not ancestor then
+                entry.parent = parent
+                parent.children[#parent.children + 1] = entry
+            end
         end
     end
     return model
@@ -134,16 +155,35 @@ end, function(self, section, out)
         end
         return text .. " [" .. meta .. "]"
     end
-    local function collapsedTag(group)
-        return "<not_collected: header " .. nameOf(group.header) .. " collapsed, children not listed>"
+    local function collapsedTag(header)
+        return "<not_collected: header " .. nameOf(header) .. " collapsed, children not listed>"
+    end
+    local function renderEntry(entry, indent, detail)
+        local info = entry.info
+        if not info then
+            out:Add(indent .. "- line " .. entry.index .. ": " .. entry.tag)
+            return
+        end
+        out:Add(indent .. "- " .. (detail or "") .. describe(info))
+        if info.skillID == DEFENSE_SKILL_ID and section.defense then
+            local modifier = self:Val(section.defense, 2)
+            if modifier ~= nil then
+                out:Add(indent .. "  defense modifier shown by the UI (UnitDefenseSkill): " .. signed(modifier))
+            else
+                out:Result(indent .. "  defense modifier (UnitDefenseSkill)", section.defense)
+            end
+        end
+        for _, child in ipairs(entry.children) do
+            renderEntry(child, indent .. "  ", "child skill: ")
+        end
     end
 
     -- Coverage first: the reader must know whether this list can be trusted before reading it.
     local read = section.read or 0
     local incomplete = {}
-    for _, group in ipairs(model.collapsed) do incomplete[#incomplete + 1] = collapsedTag(group) end
-    for _, group in ipairs(model.unknownCollapse) do
-        incomplete[#incomplete + 1] = "<not_collected: header " .. nameOf(group.header)
+    for _, header in ipairs(model.collapsed) do incomplete[#incomplete + 1] = collapsedTag(header) end
+    for _, header in ipairs(model.unknownCollapse) do
+        incomplete[#incomplete + 1] = "<not_collected: header " .. nameOf(header)
             .. " collapse state unreadable, children may be missing>"
     end
     for _, bad in ipairs(model.unreadable) do
@@ -170,22 +210,14 @@ end, function(self, section, out)
             out:Add("### (rows before the first header)")
         end
         for _, entry in ipairs(group.entries) do
-            if entry.info then
-                out:Add("- " .. describe(entry.info))
-                if entry.info.skillID == DEFENSE_SKILL_ID and section.defense then
-                    local modifier = self:Val(section.defense, 2)
-                    if modifier ~= nil then
-                        out:Add("  defense modifier shown by the UI (UnitDefenseSkill): " .. signed(modifier))
-                    else
-                        out:Result("  defense modifier (UnitDefenseSkill)", section.defense)
-                    end
-                end
-            else
-                out:Add("- line " .. entry.index .. ": " .. entry.tag)
+            if not entry.parent then
+                local detail = parentID(entry.info)
+                    and "child skill (<not_collected: parent row could not be identified>): " or nil
+                renderEntry(entry, "", detail)
             end
         end
         if group.header and group.header.isCollapsed == true then
-            out:Add("- " .. collapsedTag(group))
+            out:Add("- " .. collapsedTag(group.header))
         elseif group.header and #group.entries == 0 and group.header.isCollapsed == false then
             out:Add("- <empty: no rows listed under this expanded header>")
         end
