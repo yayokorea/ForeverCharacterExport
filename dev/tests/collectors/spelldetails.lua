@@ -106,16 +106,16 @@ Tests["collector.spelldetails.compact_default_has_no_description_text"] = functi
     WithGlobals(fixture(), function()
         local text, section = run(false)
         assert(section.detail == "compact")
-        has(text, "상세 수준: 요약")
-        has(text, "설정 창의 '상세 수준'")
+        has(text, "Detail level: summary")
+        has(text, "Enable full detail for Spell Details in Settings")
         -- Unique spell IDs 1, 2, 3 (ID 3 repeated once, flyout / future / off-spec only counted).
-        has(text, "고유 주문 3개")
-        has(text, "중복 ID 1")
-        has(text, "미습득 1")
-        has(text, "주문 아님(전문화창/소환수 등) 1")
-        has(text, "비활성 특성 1")
-        has(text, "표시 3 / 전체 3 — 완전(complete)")
-        has(text, "설명=읽음(")
+        has(text, "Unique spells: 3")
+        has(text, "duplicate IDs: 1")
+        has(text, "unlearned: 1")
+        has(text, "non-spell entries: 1")
+        has(text, "off-spec: 1")
+        has(text, "Shown: 3 / 3 (complete)")
+        has(text, "description=loaded (")
         lacks(text, "Summons a mount")
         lacks(text, "Future Shot")
         lacks(text, "Other Spec")
@@ -137,20 +137,20 @@ Tests["collector.spelldetails.empty_description_is_not_loaded_but_nil_is_not_fou
         assert(string.find(byId[2].description.reason, "not loaded", 1, true))
         assert(byId[3].description.status == "not_collected")
         assert(string.find(byId[3].description.reason, "spell not found", 1, true))
-        has(text, "설명: Summons a mount.")
-        has(text, "설명: <not_collected: description not loaded yet")
+        has(text, "Description: Summons a mount.")
+        has(text, "Description: <not_collected: description not loaded yet")
         has(text, "SPELL_TEXT_UPDATE")
-        has(text, "설명: <not_collected: API returned nothing (documented: spell not found)")
+        has(text, "Description: <not_collected: API returned nothing (documented: spell not found)")
     end)
 end
 
 Tests["collector.spelldetails.nil_cost_is_ambiguous_never_free_or_zero"] = function()
     WithGlobals(fixture(), function()
         local text, section = run(true)
-        has(text, "소모=보고 없음(무료이거나 주문 미확인, API는 구분 불가)")
-        has(text, "소모={{amount=30,kind=x}}")
-        lacks(text, "소모=0")
-        lacks(text, "무료입니다")
+        has(text, "cost=unavailable (could be free or unknown)")
+        has(text, "cost={{amount=30,kind=x}}")
+        lacks(text, "cost=0")
+        lacks(text, "cost=free")
         for _, entry in ipairs(section.spells) do
             if entry.spellID == 1 then assert(entry.cost.info == true, "ambiguous cost must not count as unread") end
         end
@@ -160,12 +160,12 @@ end
 Tests["collector.spelldetails.full_mode_prints_cleaned_description_and_fields"] = function()
     WithGlobals(fixture(), function()
         local text = run(true)
-        has(text, "상세 수준: 전체")
-        has(text, "- Mount Up (id=1, General) 시전=1500 사거리=0~40")
-        has(text, "습득레벨=2")
-        has(text, "설명: Summons a mount. Second line.")
+        has(text, "Detail level: full")
+        has(text, "- Mount Up (id=1, General) cast time=1500 range=0~40")
+        has(text, "learned at level=2")
+        has(text, "Description: Summons a mount. Second line.")
         has(text, "Shoots an arrow.")
-        has(text, "패시브")
+        has(text, "passive")
         -- Same spell ID is detailed once.
         assert(select(2, string.gsub(text, "%(id=3", "")) == 1, "spell ID 3 repeated")
     end)
@@ -180,7 +180,7 @@ Tests["collector.spelldetails.truncates_at_the_cap_with_a_marker"] = function()
     WithGlobals(mocks, function()
         local text, section = run(false)
         assert(#section.spells == 10 and section.spellsTruncated == true)
-        has(text, "표시 10 / 전체 40 — 잘림(truncated)")
+        has(text, "Shown: 10 / 40 (truncated)")
         lacks(text, "Spell 11 ")
     end)
     -- full mode cap
@@ -191,7 +191,7 @@ Tests["collector.spelldetails.truncates_at_the_cap_with_a_marker"] = function()
     mocks.C_SpellBook.GetSpellBookItemInfo = function(slot) return items[slot] end
     WithGlobals(mocks, function()
         local text = run(true)
-        has(text, "표시 250 / 전체 300 — 잘림(truncated)")
+        has(text, "Shown: 250 / 300 (truncated)")
     end)
 end
 
@@ -199,8 +199,8 @@ Tests["collector.spelldetails.long_description_is_clipped_on_a_utf8_boundary"] =
     local long = string.rep("\234\176\128", 400) -- U+AC00 x 400 = 1200 bytes
     WithGlobals(fixture({ descriptions = { [1] = long } }), function()
         local text = run(true)
-        has(text, "잘림, 전체 1200바이트")
-        local body = string.match(text, "설명: (.-)%.%.%.%(잘림")
+        has(text, "truncated, original length 1200 bytes")
+        local body = string.match(text, "Description: (.-)%.%.%. %(truncated")
         assert(body and #body % 3 == 0 and #body <= 500, "cut inside a multibyte character")
     end)
 end
@@ -210,13 +210,13 @@ Tests["collector.spelldetails.missing_c_spell_is_unsupported_but_spell_list_surv
     mocks.C_Spell = false
     WithGlobals(mocks, function()
         local text, section = run(true)
-        has(text, "미지원 API (아래 항목에서 생략): C_Spell.GetSpellDescription, C_Spell.GetSpellInfo, "
+        has(text, "Unsupported APIs (omitted below): C_Spell.GetSpellDescription, C_Spell.GetSpellInfo, "
             .. "C_Spell.GetSpellLevelLearned, C_Spell.GetSpellPowerCost")
         has(text, "- Mount Up (id=1, General)")
         has(text, "- Shot (id=3, Hunter)") -- listed under its first skill line
         assert(section.spells[1].description.status == "unsupported")
-        lacks(text, "소모=")
-        lacks(text, "습득레벨=")
+        lacks(text, "cost=")
+        lacks(text, "learned at level=")
     end)
 end
 
@@ -229,9 +229,9 @@ Tests["collector.spelldetails.restricted_description_does_not_erase_others"] = f
     end
     WithGlobals(mocks, function()
         local text = run(true)
-        has(text, "설명: <restricted")
-        has(text, "설명: <error: desc boom [C_Spell.GetSpellDescription]>")
-        has(text, "설명: ok text")
+        has(text, "Description: <restricted")
+        has(text, "Description: <error: desc boom [C_Spell.GetSpellDescription]>")
+        has(text, "Description: ok text")
     end)
 end
 
@@ -239,20 +239,20 @@ Tests["collector.spelldetails.missing_bank_enum_is_unsupported_but_equipment_sur
     WithGlobals(fixture({ enum = {} }), function()
         local text, section = run(false)
         assert(section.spells == nil)
-        has(text, "주문서: <unsupported: Enum.SpellBookSpellBank.Player unavailable at runtime>")
-        has(text, "- 머리: Hunter Helm (id=100)")
+        has(text, "Spellbook: <unsupported: Enum.SpellBookSpellBank.Player unavailable at runtime>")
+        has(text, "- Head: Hunter Helm (id=100)")
     end)
 end
 
 Tests["collector.spelldetails.equipment_compact_counts_stats_and_keeps_item_spell"] = function()
     WithGlobals(fixture(), function()
         local text = run(false)
-        has(text, "장비: 착용 2, 빈 슬롯 1, 확인 불가 16 — 전체 슬롯 19개 중 확인 불가 16개(불완전)")
-        lacks(text, "모두 확인(완전)")
-        has(text, "- 머리: Hunter Helm (id=100), 능력치 2종, 아이템 주문=보고 없음(없거나 미로딩, API는 구분 불가)")
-        has(text, "- 장신구 1: Whistle (id=200), 능력치=보고 없음(능력치가 없거나 미로딩, API는 구분 불가), "
-            .. "아이템 주문=Call Pet (id=883)")
-        has(text, "- 주무기: <empty slot: 링크·ID 모두 보고 없음>")
+        has(text, "Equipped: 2, empty slots: 1, unresolved: 16 / total slots: 19 (incomplete)")
+        lacks(text, "total slots: 19 (complete)")
+        has(text, "- Head: Hunter Helm (id=100), Stat count: 2, item spell=unavailable (none reported or still loading)")
+        has(text, "- Trinket 1: Whistle (id=200), stats=unavailable (none reported or still loading), "
+            .. "item spell=Call Pet (id=883)")
+        has(text, "- Main hand: <empty slot: no link or item ID reported>")
         lacks(text, "STAT_A")
         lacks(text, "item:200:5")
     end)
@@ -262,10 +262,10 @@ Tests["collector.spelldetails.equipment_full_keeps_link_and_dumps_stats_unmodifi
     local mocks = fixture()
     WithGlobals(mocks, function()
         local text = run(true)
-        has(text, "링크: item:200:5:0:0")
-        has(text, "링크: item:100:0:0:0")
-        has(text, "능력치: {STAT_A=7,STAT_B=3}")
-        has(text, "아이템 주문 설명: <not_collected: API returned nothing (documented: spell not found)")
+        has(text, "Link: item:200:5:0:0")
+        has(text, "Link: item:100:0:0:0")
+        has(text, "Stats: {STAT_A=7,STAT_B=3}")
+        has(text, "Item spell description: <not_collected: API returned nothing (documented: spell not found)")
     end)
 end
 
@@ -279,7 +279,7 @@ Tests["collector.spelldetails.item_spell_description_not_repeated_for_known_spel
         local text = run(true)
         local _, count = string.gsub(text, "Summons a mount%.", "")
         assert(count == 1, "description repeated " .. count .. " times")
-        has(text, "같은 주문 ID 설명은 위 '주문서' 항목 참조")
+        has(text, "see 'Spellbook' for this spell ID")
     end)
 end
 
@@ -291,8 +291,8 @@ Tests["collector.spelldetails.restricted_or_failed_item_apis_are_tagged"] = func
     }
     WithGlobals(mocks, function()
         local text = run(false)
-        has(text, "능력치=<restricted")
-        has(text, "아이템 주문=<error: spell boom [C_Item.GetItemSpell]>")
+        has(text, "stats=<restricted")
+        has(text, "item spell=<error: spell boom [C_Item.GetItemSpell]>")
     end)
 end
 
@@ -322,9 +322,9 @@ Tests["collector.spelldetails.unreadable_slot_makes_the_spell_list_incomplete"] 
     end
     WithGlobals(mocks, function()
         local text = run(false)
-        has(text, "읽기 실패 1")
-        has(text, "불완전(incomplete): 읽지 못한 슬롯/분류 1개")
-        lacks(text, "— 완전(complete)")
+        has(text, "unreadable slots: 1")
+        has(text, "incomplete, unreadable slots or skill lines: 1")
+        lacks(text, "(complete)")
     end)
 end
 
@@ -335,9 +335,9 @@ Tests["collector.spelldetails.unusable_skill_line_count_is_an_error_not_zero_spe
         WithGlobals(mocks, function()
             local text, section = run(false)
             assert(section.spells == nil and section.spellTotal == nil)
-            has(text, "주문서: <error: unexpected skill line count")
-            lacks(text, "고유 주문 0개")
-            lacks(text, "완전(complete)")
+            has(text, "Spellbook: <error: unexpected skill line count")
+            lacks(text, "Unique spells: 0")
+            lacks(text, " (complete)")
         end)
     end
 end
@@ -367,7 +367,7 @@ Tests["collector.spelldetails.compact_picks_active_spells_before_passives"] = fu
         local first = string.find(text, "Active A", 1, true)
         local firstPassive = string.find(text, "Passive 1", 1, true)
         assert(first and firstPassive and first < firstPassive, text)
-        has(text, "능동 2개 / 패시브 8개 중 표시한 능동 2개, 패시브 8개")
+        has(text, "Active spells: 2 / passive spells: 8. Shown: 2 active, 8 passive")
     end)
 end
 
@@ -378,8 +378,8 @@ Tests["collector.spelldetails.compact_truncation_prefers_active"] = function()
     WithGlobals(bigBook(items, 13), function()
         local text = run(false)
         has(text, "Last Active")
-        has(text, "표시 10 / 전체 13")
-        has(text, "패시브 9개")
+        has(text, "Shown: 10 / 13")
+        has(text, "9 passive")
     end)
 end
 

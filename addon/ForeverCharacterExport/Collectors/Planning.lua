@@ -609,16 +609,16 @@ Addon:RegisterCollector("planning", function(self)
     guard(self, section, "pvp", readPvp, now)
     return section
 end, function(self, section, out)
-    out:Add("(스냅샷: 읽기 전용. 특성 전환/장비 착용/창 열기/서버 요청 없음. 각 블록은 독립 상태와 완전성을 가짐)")
-    out:Result("관측 시각", section.capturedAt, function(epoch) return self:Date(epoch) end)
+    out:Add("Read-only snapshot. Exporting makes no server requests or changes to your character.")
+    out:Result("Captured at", section.capturedAt, function(epoch) return self:Date(epoch) end)
     out:Result("GetTime", section.time)
     for _, item in ipairs({
-        { "trainer", "상급자 가르침 목록 (12)" },
-        { "specGroups", "특성 그룹 (13a)" },
-        { "equipmentSets", "장비 세트 (13b)" },
-        { "flyouts", "주문 flyout (14)" },
-        { "cooldowns", "재사용 대기시간/충전 (15)" },
-        { "pvp", "PvP 주간 상한/시즌/다음 보상 (16)" },
+        { "trainer", "Trainer services" },
+        { "specGroups", "Talent groups" },
+        { "equipmentSets", "Equipment sets" },
+        { "flyouts", "Spellbook flyouts" },
+        { "cooldowns", "Cooldowns and charges" },
+        { "pvp", "PvP weekly cap, season, and next reward" },
     }) do
         local key, title = item[1], item[2]
         local block = section[key]
@@ -627,8 +627,8 @@ end, function(self, section, out)
                 out:Add("### " .. title .. ": <not_collected: block missing>")
             elseif block.state and block.open == nil then
                 -- The block reader itself failed (guard); nothing else to format.
-                out:Add("### " .. title .. " [완전성: 불완전]")
-                out:Add("  상태: " .. (self:Describe(block.state) or "ok"))
+                out:Add("### " .. title .. " [Completeness: incomplete]")
+                out:Add("  Status: " .. (self:Describe(block.state) or "ok"))
             else
                 F[key](self, block, out, title, section)
             end
@@ -661,18 +661,19 @@ local function coin(copper)
 end
 
 local function completeness(block)
-    if block.complete == true then return "완전" end
-    if block.complete == false then return "불완전" end
-    return "미확인"
+    if block.complete == true then return "complete" end
+    if block.complete == false then return "incomplete" end
+    return "unknown"
 end
 
 local function head(self, out, title, block, extra)
     -- Titles that start with spaces are sub-blocks and get no "###" marker.
     local marker = string.sub(title, 1, 2) == "  " and "" or "### "
-    local text = marker .. title .. " [완전성: " .. completeness(block) .. (extra and (" - " .. extra) or "") .. "]"
+    local text = marker .. title .. " [Completeness: " .. completeness(block)
+        .. (extra and (" - " .. extra) or "") .. "]"
     out:Add(text)
     if block.state then
-        out:Add("  상태: " .. (self:Describe(block.state) or "ok"))
+        out:Add("  Status: " .. (self:Describe(block.state) or "ok"))
     end
 end
 
@@ -684,29 +685,29 @@ end
 
 function F.trainer(self, block, out, title)
     if block.open == false then
-        head(self, out, title, block, "창 안 열림")
-        out:Add("  안내: 상급자(직업 교관) 창을 연 채로 내보내면 이 블록이 채워짐. 이 블록이 쓰는 GetNumTrainerServices/"
-            .. "C_Trainer.GetTrainerType/TRAINER_SHOW는 upstream에 없어 이 빌드에 있는지 게임에서 확인 필요")
+        head(self, out, title, block, "trainer window closed")
+        out:Add("  Open a trainer window and export again to capture its services. "
+            .. "Trainer API availability still needs in-game confirmation.")
         return
     end
-    local unit = "금액 단위 미확인"
+    local unit = "cost unit unknown"
     local pet
     local kind = self:Val(block.trainerType)
     if isNumber(kind) then
         if type(Enum) == "table" and type(Enum.TrainerType) == "table" and isNumber(Enum.TrainerType.Pet) then
             pet = kind == Enum.TrainerType.Pet
-            unit = pet and "비용=훈련 포인트" or "비용=구리(copper)"
+            unit = pet and "cost in training points" or "cost in copper"
         end
     end
     head(self, out, title, block, block.note)
     if isNumber(block.openedAt) then
-        out:Add("  창 열림(TRAINER_SHOW) 감지: " .. self:Date(block.openedAt) .. " (이후 이 창의 현재 목록을 읽음)")
+        out:Add("  Trainer window opened: " .. self:Date(block.openedAt))
     end
-    out:Result("  교관 종류 (C_Trainer.GetTrainerType)", block.trainerType)
-    out:Result("  서비스 수", block.count)
+    out:Result("  Trainer type", block.trainerType)
+    out:Result("  Service count", block.count)
     if not block.services then return end
-    out:Add("  표시 " .. block.listed .. "개" .. (block.truncated and " (상한 도달: 일부만 표시, truncated)" or "")
-        .. " / " .. unit .. " / 종류(type)는 원문 그대로")
+    out:Add("  Services shown: " .. block.listed .. (block.truncated and " (truncated at the limit)" or "")
+        .. " / " .. unit .. " / service types shown as returned")
     for _, entry in ipairs(block.services) do
         local tag = self:Describe(entry.info)
         local line = "  - #" .. entry.index .. " "
@@ -726,18 +727,19 @@ function F.trainer(self, block, out, title)
             if isNumber(cost) and pet == false then
                 line = line .. " | cost=" .. coin(cost) .. " (" .. cost .. "c)"
             elseif isNumber(cost) and pet then
-                line = line .. " | cost=" .. cost .. " 훈련 포인트"
+                line = line .. " | cost=" .. cost .. " training points"
             else
-                line = line .. " | cost=" .. self:Fmt(cost) .. " (단위 미확인)"
+                line = line .. " | cost=" .. self:Fmt(cost) .. " (unit unknown)"
             end
             if entry.cost.values[2] ~= nil then line = line .. " | isProfession=" .. self:Fmt(entry.cost.values[2]) end
         end
         local skillTag = self:Describe(entry.skillReq)
         if entry.skillReq.status == "ok" then
             local s = entry.skillReq.values
-            line = line .. " | skillReq=" .. self:Fmt(s[1]) .. " " .. self:Fmt(s[2]) .. " (충족=" .. self:Fmt(s[3]) .. ")"
+            line = line .. " | skillReq=" .. self:Fmt(s[1]) .. " " .. self:Fmt(s[2])
+                .. " (met=" .. self:Fmt(s[3]) .. ")"
         elseif returnedNothing(entry.skillReq) then
-            line = line .. " | skillReq=없음"
+            line = line .. " | skillReq=none"
         else
             line = line .. " | skillReq=" .. skillTag
         end
@@ -746,15 +748,15 @@ function F.trainer(self, block, out, title)
 end
 
 function F.specGroups(self, block, out, title)
-    head(self, out, title, block, block.truncated and "그룹 수 상한 도달" or nil)
-    out:Result("  그룹 수 (GetNumSpecGroups)", block.numGroups)
-    out:Result("  활성 그룹", block.activeGroup)
+    head(self, out, title, block, block.truncated and "truncated at the group limit" or nil)
+    out:Result("  Group count", block.numGroups)
+    out:Result("  Active group", block.activeGroup)
     for _, group in ipairs(block.groups) do
-        local label = "  그룹 " .. group.group .. (group.isActive and " (활성: 상세는 talents 구역)" or
-            (group.isActive == false and " (비활성)" or " (활성 여부 미확인)")) .. ": "
+        local label = "  Group " .. group.group .. (group.isActive and " (active, see Talents)" or
+            (group.isActive == false and " (inactive)" or " (active status unknown)")) .. ": "
         local tag = self:Describe(group.configID)
         if tag then
-            out:Add(label .. "config ID " .. tag .. " (없음/미준비일 수 있음; 특성 0개의 증거 아님)")
+            out:Add(label .. "config ID " .. tag .. " (group may be absent or its data may still be loading)")
         else
             local config = self:Val(group.config)
             local text = label .. "config " .. group.configIDValue
@@ -770,7 +772,7 @@ function F.specGroups(self, block, out, title)
                     local parts = {}
                     for _, c in ipairs(currencies) do
                         if type(c) == "table" and isNumber(c.spent) and isNumber(c.quantity) then
-                            parts[#parts + 1] = "사용 " .. c.spent .. " / 남음 " .. c.quantity
+                            parts[#parts + 1] = "spent " .. c.spent .. " / remaining " .. c.quantity
                         end
                     end
                     out:Add("    tree " .. tostring(tree.treeID) .. ": " .. (#parts > 0 and table.concat(parts, "; ")
@@ -780,20 +782,20 @@ function F.specGroups(self, block, out, title)
                         or "<error: currency shape>"))
                 end
             end
-            if group.treesTruncated then out:Add("    ... tree 목록 상한 도달 (truncated)") end
+            if group.treesTruncated then out:Add("    ... tree list truncated") end
         end
     end
 end
 
 function F.equipmentSets(self, block, out, title)
-    head(self, out, title, block, block.truncated and "세트 수 상한 도달" or nil)
+    head(self, out, title, block, block.truncated and "truncated at the set limit" or nil)
     local tag = self:Describe(block.idList)
     if tag then
-        out:Add("  세트 목록: " .. tag)
+        out:Add("  Set list: " .. tag)
         return
     end
-    out:Add("  세트 " .. block.total .. "개 (읽기만 함; 착용 안 함; 구성품 목록은 근거 부족으로 미조사)"
-        .. (block.truncated and ", 표시는 상한까지" or ""))
+    out:Add("  Sets: " .. block.total .. (block.truncated and " (truncated)" or "")
+        .. ". Set contents are not collected.")
     for _, set in ipairs(block.sets) do
         local infoTag = set.info and self:Describe(set.info)
         if not set.info then
@@ -802,26 +804,26 @@ function F.equipmentSets(self, block, out, title)
             out:Add("  - set " .. tostring(set.setID) .. ": " .. infoTag)
         else
             local v = set.info.values
-            out:Add("  - " .. nameOf(self, v[1]) .. " (setID " .. self:Fmt(v[3]) .. ") 착용중=" .. self:Fmt(v[4])
+            out:Add("  - " .. nameOf(self, v[1]) .. " (setID " .. self:Fmt(v[3]) .. ") setEquipped=" .. self:Fmt(v[4])
                 .. " items=" .. self:Fmt(v[5]) .. " equipped=" .. self:Fmt(v[6]) .. " inBags=" .. self:Fmt(v[7])
                 .. " lost=" .. self:Fmt(v[8]) .. " ignored=" .. self:Fmt(v[9]))
             if set.spec.status == "ok" then
-                out:Add("      배정된 특성 그룹 index: " .. self:Fmt(set.spec.values[1]))
+                out:Add("      Assigned talent group index: " .. self:Fmt(set.spec.values[1]))
             elseif returnedNothing(set.spec) then
-                out:Add("      배정된 특성 그룹: 없음")
+                out:Add("      Assigned talent group: none")
             else
-                out:Add("      배정된 특성 그룹: " .. self:Describe(set.spec))
+                out:Add("      Assigned talent group: " .. self:Describe(set.spec))
             end
             local ignoredTag = self:Describe(set.ignored)
             if ignoredTag then
-                if not returnedNothing(set.ignored) then out:Add("      무시 슬롯: " .. ignoredTag) end
+                if not returnedNothing(set.ignored) then out:Add("      Ignored slots: " .. ignoredTag) end
             else
                 local ignored = {}
                 for slot, flag in pairs(set.ignored.values[1] or {}) do
                     if flag == true and isNumber(slot) then ignored[#ignored + 1] = slot end
                 end
                 table.sort(ignored)
-                if #ignored > 0 then out:Add("      무시 슬롯: " .. table.concat(ignored, ",")) end
+                if #ignored > 0 then out:Add("      Ignored slots: " .. table.concat(ignored, ",")) end
             end
         end
     end
@@ -829,24 +831,26 @@ end
 
 function F.flyouts(self, block, out, title)
     local full = isFull(self)
-    head(self, out, title, block, "주문서에서 찾은 flyout만. 행동 단축바 flyout은 근거 부족으로 미조사")
+    head(self, out, title, block, "spellbook only")
     if block.spellbookState then
-        out:Add("  주문서 읽기: " .. (self:Describe(block.spellbookState) or "ok"))
+        out:Add("  Spellbook read: " .. (self:Describe(block.spellbookState) or "ok"))
     end
     local book = block.spellbook or {}
     if book.numSkillLines and self:Describe(book.numSkillLines) then
-        out:Add("  주문서 기술 계열 수: " .. self:Describe(book.numSkillLines))
+        out:Add("  Spellbook skill line count: " .. self:Describe(book.numSkillLines))
     end
     if book.slotsRead then
-        out:Add("  주문서 " .. book.slotsRead .. "칸 읽음" .. ((book.unreadable or 0) > 0
-            and (", 읽기 실패 " .. book.unreadable) or "") .. (book.truncated and ", 칸 상한 도달 (truncated)" or ""))
+        out:Add("  Spellbook slots read: " .. book.slotsRead
+            .. ((book.unreadable or 0) > 0 and (", unreadable " .. book.unreadable) or "")
+            .. (book.truncated and ", truncated at the slot limit" or ""))
     end
     if not block.total then return end
     if block.total == 0 then
-        out:Add("  주문서의 flyout 0개" .. (block.spellbookComplete and "" or " (주문서 읽기가 불완전하므로 없다는 증거 아님)"))
+        out:Add("  Spellbook flyouts found: 0"
+            .. (block.spellbookComplete and "" or " (spellbook read was incomplete)"))
         return
     end
-    out:Add("  flyout " .. block.total .. "개" .. (block.truncated and ", 표시는 상한까지 (truncated)" or ""))
+    out:Add("  Flyouts found: " .. block.total .. (block.truncated and " (truncated)" or ""))
     for _, flyout in ipairs(block.flyouts) do
         local tag = self:Describe(flyout.info)
         local line = "  - " .. nameOf(self, flyout.name) .. " (flyoutID " .. flyout.flyoutID .. ", book slot "
@@ -854,8 +858,8 @@ function F.flyouts(self, block, out, title)
         if tag then
             out:Add(line .. ": " .. tag)
         else
-            out:Add(line .. " 알려짐(isKnown)=" .. self:Fmt(flyout.isKnown) .. " 칸=" .. self:Fmt(flyout.numSlots)
-                .. (flyout.slotsTruncated and " (칸 상한 도달, truncated)" or ""))
+            out:Add(line .. " known=" .. self:Fmt(flyout.isKnown) .. " slots=" .. self:Fmt(flyout.numSlots)
+                .. (flyout.slotsTruncated and " (truncated at the slot limit)" or ""))
             local hidden = 0
             for _, slot in ipairs(flyout.slots) do
                 local slotTag = self:Describe(slot.info)
@@ -868,13 +872,13 @@ function F.flyouts(self, block, out, title)
                     local v = slot.info.values
                     local text = "      " .. slot.index .. ": " .. nameOf(self, v[4]) .. " spellID=" .. self:Fmt(v[1])
                     if v[2] ~= nil and v[2] ~= v[1] then text = text .. " overrideSpellID=" .. self:Fmt(v[2]) end
-                    text = text .. " 배움(isKnownSlot)=" .. self:Fmt(v[3])
+                    text = text .. " learned=" .. self:Fmt(v[3])
                     if v[5] ~= nil and v[5] ~= 0 then text = text .. " specID=" .. self:Fmt(v[5]) end
                     out:Add(text)
                 end
             end
             if hidden > 0 then
-                out:Add("      (배우지 않은 칸 " .. hidden .. "개는 요약에서 개수만 표시; 전체 모드에서 나열)")
+                out:Add("      (Summary hides " .. hidden .. " unlearned slots. Enable full detail to list them.)")
             end
         end
     end
@@ -897,72 +901,74 @@ end
 local function cooldownText(self, info, remaining, nowTag)
     local parts = {}
     if remaining ~= nil then
-        parts[#parts + 1] = "남음 " .. seconds(remaining)
+        parts[#parts + 1] = "remaining " .. seconds(remaining)
     else
-        parts[#parts + 1] = "남음 " .. (nowTag or "<not_collected: start/GetTime missing>")
+        parts[#parts + 1] = "remaining " .. (nowTag or "<not_collected: start/GetTime missing>")
     end
-    parts[#parts + 1] = "총 " .. seconds(info.duration) .. " (start " .. self:Fmt(info.startTime) .. ")"
+    parts[#parts + 1] = "total " .. seconds(info.duration) .. " (start " .. self:Fmt(info.startTime) .. ")"
     parts[#parts + 1] = "isEnabled=" .. self:Fmt(info.isEnabled)
-    if info.modRate ~= nil then parts[#parts + 1] = "modRate=" .. self:Fmt(info.modRate) .. " (적용 안 함)" end
+    if info.modRate ~= nil then parts[#parts + 1] = "modRate=" .. self:Fmt(info.modRate) .. " (not applied)" end
     return table.concat(parts, " | ")
 end
 
 local function formatSpellCooldowns(self, block, out, nowTag)
-    head(self, out, "  주문", block)
+    head(self, out, "  Spells", block)
     if block.spellbookState then
-        out:Add("    주문서 읽기: " .. (self:Describe(block.spellbookState) or "ok"))
+        out:Add("    Spellbook read: " .. (self:Describe(block.spellbookState) or "ok"))
     end
     if block.unsupported then
         out:Add("    " .. self:Describe(block.unsupported))
     end
     local c = block.counts
-    out:Add("    확인 " .. c.checked .. "개: 사용 가능(대기 없음) " .. c.ready .. ", 대기 중 " .. c.active
-        .. ", 반환 없음(nil) " .. c.noValue .. ", 제한(restricted) " .. c.restricted .. ", 오류 " .. c.errors
-        .. (c.badShape > 0 and (", 예상 밖 형태 " .. c.badShape) or ""))
-    out:Add("    충전형 " .. c.chargeSpells .. "개 (충전 제한 " .. c.chargesRestricted .. ", 오류 " .. c.chargesErrors .. ")")
+    out:Add("    Spells checked: " .. c.checked .. " | ready: " .. c.ready .. ", on cooldown: " .. c.active
+        .. ", no value: " .. c.noValue .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors
+        .. (c.badShape > 0 and (", unexpected results: " .. c.badShape) or ""))
+    out:Add("    Spells with charges: " .. c.chargeSpells .. " (charge data restricted: " .. c.chargesRestricted
+        .. ", errors: " .. c.chargesErrors .. ")")
     if c.restricted > 0 or c.chargesRestricted > 0 then
-        out:Add("    <restricted: 쿨다운 값이 제한됨 (전투/인스턴스 등); 대기 없음의 증거 아님>")
+        out:Add("    <restricted: cooldown data is restricted in some contexts. Readiness is unknown>")
     end
-    out:Add("    GCD와 고유 쿨다운 구분: 문서화된 필드가 없어 판정 안 함 (같은 start/duration은 '공유 타이머'로만 표시)")
+    out:Add("    Matching start times and durations are shown as shared timers. Global cooldowns cannot be identified.")
     for _, entry in ipairs(block.entries) do
         local info = self:Val(entry.cd)
         local text = "    - " .. nameOf(self, entry.name) .. " (spellID " .. entry.spellID .. ") "
         if entry.active and type(info) == "table" then
             text = text .. cooldownText(self, info, entry.remaining, nowTag)
             if entry.timerShared and entry.timerShared > 1 then
-                text = text .. " | 같은 타이머 " .. entry.timerShared .. "개 (GCD 여부 미확인)"
+                text = text .. " | shared timer: " .. entry.timerShared .. " spells"
             end
             local extra = extraFields(self, info)
-            if #extra > 0 then text = text .. " | 기타 필드: " .. table.concat(extra, ",") end
+            if #extra > 0 then text = text .. " | Other fields: " .. table.concat(extra, ",") end
         else
-            text = text .. "대기 없음"
+            text = text .. "ready"
         end
         if entry.charges then
-            text = text .. " | 충전 정보(필드 미검증, 원문): " .. self:Fmt(self:Val(entry.charges))
+            text = text .. " | Charges (raw, fields unconfirmed): " .. self:Fmt(self:Val(entry.charges))
         end
         out:Add(text)
     end
     if block.entriesTruncated then
-        out:Add("    ... " .. block.entriesTruncated .. "개 더 있음 (목록 상한 " .. CAP.cooldownList .. ", truncated)")
+        out:Add("    ... " .. block.entriesTruncated .. " more (list limit " .. CAP.cooldownList .. ", truncated)")
     end
     for name, sample in pairs(block.samples or {}) do
-        out:Add("    예시 문제(" .. name .. "): " .. (self:Describe(sample) or "ok"))
+        out:Add("    Example issue (" .. name .. "): " .. (self:Describe(sample) or "ok"))
     end
 end
 
 local function formatItemCooldowns(self, block, out, nowTag)
-    head(self, out, "  착용 아이템", block, "가방 아이템은 미조사")
+    head(self, out, "  Equipped items", block)
     local c = block.counts
-    out:Add("    슬롯 " .. c.slots .. "개: 빈 슬롯 " .. c.empty .. ", 미확인 " .. c.unresolved .. ", 확인 " .. c.checked
-        .. " (대기 없음 " .. c.ready .. ", 대기 중 " .. c.active .. ", 제한 " .. c.restricted .. ", 오류 " .. c.errors .. ")")
+    out:Add("    Slots: " .. c.slots .. " | empty: " .. c.empty .. ", unresolved: " .. c.unresolved
+        .. ", checked: " .. c.checked .. " (ready: " .. c.ready .. ", on cooldown: " .. c.active
+        .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors .. ")")
     for _, entry in ipairs(block.entries) do
         local v = entry.cd.values
-        local remaining = entry.remaining ~= nil and ("남음 " .. seconds(entry.remaining))
-            or ("남음 " .. (nowTag or "<not_collected: start/GetTime missing>"))
-        out:Add("    - " .. entry.slotName .. " item " .. entry.itemID .. " " .. remaining .. " | 총 "
+        local remaining = entry.remaining ~= nil and ("remaining " .. seconds(entry.remaining))
+            or ("remaining " .. (nowTag or "<not_collected: start/GetTime missing>"))
+        out:Add("    - " .. entry.slotName .. " item " .. entry.itemID .. " " .. remaining .. " | total "
             .. seconds(v[2]) .. " (start " .. self:Fmt(v[1]) .. ") enableCooldownTimer=" .. self:Fmt(v[3]))
     end
-    if block.sample then out:Add("    예시 문제: " .. (self:Describe(block.sample) or "ok")) end
+    if block.sample then out:Add("    Example issue: " .. (self:Describe(block.sample) or "ok")) end
 end
 
 function F.cooldowns(self, block, out, title, section)
@@ -973,9 +979,9 @@ function F.cooldowns(self, block, out, title, section)
     end
     local complete = type(block.spells) == "table" and block.spells.complete == true
         and type(block.items) == "table" and block.items.complete == true
-    out:Add("### " .. title .. " [스냅샷: " .. self:Date(self:Val(section.capturedAt)) .. ", GetTime="
-        .. self:Fmt(self:Val(section.time)) .. "; 값은 이 시각 기준이며 계속 변함] [완전성: "
-        .. (complete and "완전" or "불완전/일부") .. "]")
+    out:Add("### " .. title .. " [Captured at: " .. self:Date(self:Val(section.capturedAt)) .. ", GetTime="
+        .. self:Fmt(self:Val(section.time)) .. ". Values change over time] [Completeness: "
+        .. (complete and "complete" or "partial") .. "]")
     for _, part in ipairs({ { "spells", formatSpellCooldowns }, { "items", formatItemCooldowns } }) do
         local sub = block[part[1]]
         if type(sub) ~= "table" then
@@ -989,70 +995,71 @@ function F.cooldowns(self, block, out, title, section)
 end
 
 function F.pvp(self, block, out, title)
-    head(self, out, title, block, "랭크 원본 구조체는 currency 구역에 있음")
+    head(self, out, title, block, "see Currency for raw rank data")
     local progress = self:Val(block.progression)
     if type(progress) ~= "table" then
-        out:Result("  진행 정보 (C_MajorFactions.GetMajorFactionProgressionInfo " .. block.factionID .. ")",
+        out:Result("  Progression data (faction ID " .. block.factionID .. ")",
             block.progression)
     else
-        out:Add("  랭크 " .. self:Fmt(progress.renownLevel) .. " / 시즌 최대 " .. self:Fmt(progress.maxLevel)
-            .. " | 현재 단계 점수 " .. self:Fmt(progress.renownReputationEarned) .. " / "
-            .. self:Fmt(progress.renownLevelThreshold) .. " (평생 누적치로 해석하지 않음) | weekNumber="
+        out:Add("  Rank " .. self:Fmt(progress.renownLevel) .. " / season max " .. self:Fmt(progress.maxLevel)
+            .. " | points at current rank: " .. self:Fmt(progress.renownReputationEarned) .. " / "
+            .. self:Fmt(progress.renownLevelThreshold) .. " | weekNumber="
             .. self:Fmt(progress.weekNumber))
-        out:Add("  이번 주 상한 단계 " .. self:Fmt(progress.currentWeekProgressiveMaxLevel) .. " / 지난 주 "
+        out:Add("  Weekly rank cap: " .. self:Fmt(progress.currentWeekProgressiveMaxLevel) .. " / last week: "
             .. self:Fmt(progress.previousWeekProgressiveMaxLevel))
-        local names = { current = "현재 단계", currentWeekMax = "이번 주 상한 단계", previousWeekMax = "지난 주 상한 단계",
-            seasonMax = "시즌 최대 단계" }
+        local names = { current = "Current rank", currentWeekMax = "This week's rank cap",
+            previousWeekMax = "Last week's rank cap", seasonMax = "Season max rank" }
         for _, key in ipairs({ "current", "currentWeekMax", "previousWeekMax", "seasonMax" }) do
             local result = block.totals and block.totals[key]
             if result then
                 local tag = self:Describe(result)
-                out:Add("  " .. names[key] .. " 도달 누적 점수 (GetTotalReputationForRenownLevel): "
+                out:Add("  " .. names[key] .. " total points required: "
                     .. (tag or self:Fmt(result.values[1])))
             end
         end
         local capTotal = block.totals and self:Val(block.totals.currentWeekMax)
         if isNumber(block.totalEarned) then
             if capTotal == 0 then
-                out:Add("  누적 점수(UI 계산식: 현재 단계 총합 + 단계 점수) " .. block.totalEarned
-                    .. " | 이번 주 상한: 표시 없음 (UI의 '상한 없음' 분기와 같은 0)")
+                out:Add("  Season points: " .. block.totalEarned
+                    .. " | weekly cap: none displayed")
             else
-                out:Add("  누적 점수(UI 계산식: 현재 단계 총합 + 단계 점수) " .. block.totalEarned
-                    .. " | 이번 주 상한 누적 " .. self:Fmt(capTotal))
+                out:Add("  Season points: " .. block.totalEarned
+                    .. " | weekly cap total: " .. self:Fmt(capTotal))
             end
         else
-            out:Add("  누적 점수: <not_collected: 단계 총합 또는 단계 점수를 읽지 못함>")
+            out:Add("  Season points: <not_collected: rank total or current rank points unavailable>")
         end
         if isNumber(block.weeklyIncrease) then
-            out:Add("  이번 주 상한 증가분 " .. block.weeklyIncrease)
+            out:Add("  Weekly cap increase: " .. block.weeklyIncrease)
         end
     end
     local seasonTag = self:Describe(block.seasonEnd)
     if seasonTag then
-        out:Add("  시즌 종료까지: " .. seasonTag)
+        out:Add("  Season ends in: " .. seasonTag)
     else
         local secs = block.seasonEnd.values[1]
         if secs == 0 then
-            out:Add("  시즌 종료까지: <not_collected: API가 0 반환 = 종료 시점 모름 (UI도 타이머를 숨김)>")
+            out:Add("  Season ends in: <not_collected: end time unknown (no season timer reported)>")
         elseif isNumber(secs) then
-            out:Add("  시즌 종료까지: " .. seconds(secs) .. " (관측 시각 기준)"
-                .. (block.seasonEndsAtServerTime and (", 약 " .. self:Date(block.seasonEndsAtServerTime)) or ""))
+            out:Add("  Season ends in: " .. seconds(secs) .. " (at capture)"
+                .. (block.seasonEndsAtServerTime
+                    and (", estimated from server time: " .. self:Date(block.seasonEndsAtServerTime)) or ""))
         else
-            out:Add("  시즌 종료까지: <error: 예상 밖 값 " .. self:Fmt(secs) .. ">")
+            out:Add("  Season ends in: <error: unexpected value " .. self:Fmt(secs) .. ">")
         end
     end
     local seasonNumberTag = self:Describe(block.season)
     if seasonNumberTag then
-        out:Add("  현재 시즌 번호: " .. seasonNumberTag)
+        out:Add("  Current season: " .. seasonNumberTag)
     elseif block.season.values[1] == 0 then
-        out:Add("  현재 시즌 번호: 0 (UI는 0이면 시즌 표시를 숨김)")
+        out:Add("  Current season: 0 (no season displayed in game)")
     else
-        out:Add("  현재 시즌 번호: " .. self:Fmt(block.season.values[1]))
+        out:Add("  Current season: " .. self:Fmt(block.season.values[1]))
     end
     local reward = block.reward
     if reward then
         if reward.level then
-            out:Add("  다음 보상: 랭크 " .. reward.level .. " (현재 랭크 위에서 처음으로 보상이 있는 단계)")
+            out:Add("  Next reward: rank " .. reward.level)
             for _, item in ipairs(reward.items or {}) do
                 local label = type(item.name) == "string" and item.name ~= "" and self:Clean(item.name) or nil
                 local text = "    - " .. (label or "<not_collected: name missing>")
@@ -1062,19 +1069,22 @@ function F.pvp(self, block, out, title)
                 for _, key in ipairs({ "itemID", "spellID", "mountID", "titleMaskID", "renownRewardID" }) do
                     if item[key] ~= nil then text = text .. " " .. key .. "=" .. self:Fmt(item[key]) end
                 end
-                if item.isAccountUnlock ~= nil then text = text .. " 계정해금=" .. self:Fmt(item.isAccountUnlock) end
+                if item.isAccountUnlock ~= nil then
+                    text = text .. " account unlock=" .. self:Fmt(item.isAccountUnlock)
+                end
                 out:Add(text)
             end
-            if reward.itemsTruncated then out:Add("    ... 보상 목록 상한 도달 (truncated)") end
+            if reward.itemsTruncated then out:Add("    ... reward list truncated") end
         elseif reward.truncated then
-            out:Add("  다음 보상: <not_collected: " .. reward.scanned .. "단계 확인 후 상한 도달 (truncated)>")
+            out:Add("  Next reward: <not_collected: " .. reward.scanned .. " ranks checked, scan limit reached>")
         elseif reward.failures > 0 then
-            out:Add("  다음 보상: <not_collected: " .. reward.failures .. "단계 읽기 실패; 없다는 증거 아님: "
+            out:Add("  Next reward: <not_collected: " .. reward.failures .. " ranks unreadable. "
+                .. "Further rewards may exist: "
                 .. (self:Describe(reward.firstFailure) or "ok") .. ">")
         elseif reward.scanFrom > reward.scanTo then
-            out:Add("  다음 보상: 현재 랭크가 시즌 최대 단계 (더 위 단계 없음)")
+            out:Add("  Next reward: already at the season's maximum rank")
         else
-            out:Add("  다음 보상: 랭크 " .. reward.scanFrom .. "~" .. reward.scanTo .. " 모두 보상 없음")
+            out:Add("  Next reward: ranks " .. reward.scanFrom .. "-" .. reward.scanTo .. " have no rewards")
         end
     end
 end

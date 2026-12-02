@@ -1,5 +1,5 @@
 local _, Addon = ...
--- luacheck: read globals Enum
+-- luacheck: read globals Enum PET_ACTION_SUBTEXT PET_MODE_SUBTEXT
 
 -- Pet section. Evidence (all paths under references/upstream/Interface/AddOns/):
 --   Blizzard_APIDocumentationGenerated/UnitDocumentation.lua: UnitExists :1192, UnitName :2489, UnitLevel :2474,
@@ -26,7 +26,7 @@ local function interpretStableSlot(info, atMaster)
         and string.find(info.reason or "", NO_VALUE, 1, true) then
         if atMaster == true then
             return { status = "empty", api = info.api,
-                reason = "no pet in this slot (stable master open; Blizzard_StableUI.lua:361-363)" }
+                reason = "no pet in this slot (stable master open)" }
         end
         info.reason = "no PetInfo returned: empty slot or stable data not loaded (not at a stable master)"
     end
@@ -108,16 +108,39 @@ end
 -- ---------------------------------------------------------------------------------------------------------------
 -- Formatting
 
-local KO_COMMAND, KO_STANCE = "소환수 명령", "소환수 태세" -- subName texts observed on the koKR client
+-- Fallback spellbook subtexts from Blizzard GlobalStrings.lua client extracts:
+-- https://github.com/tekkub/wow-globalstrings/tree/master/GlobalStrings
+local PET_ACTION_KIND = {
+    ["Pet Command"] = "command",
+    ["Pet Stance"] = "stance",
+    ["소환수 명령"] = "command",
+    ["소환수 태세"] = "stance",
+    ["宠物命令"] = "command",
+    ["宠物姿态"] = "stance",
+    ["寵物指令"] = "command",
+    ["寵物姿態"] = "stance",
+    ["Begleiterbefehl"] = "command",
+    ["Begleiterhaltung"] = "stance",
+    ["Commande du familier"] = "command",
+    ["Posture de familier"] = "stance",
+    ["Comando de mascota"] = "command",
+    ["Actitud de mascota"] = "stance",
+    ["Comando do ajudante"] = "command",
+    ["Postura do ajudante"] = "stance",
+    ["Управление питомцем/прислужником"] = "command",
+    ["Поведение питомца/прислужника"] = "stance",
+    ["Comando del famiglio"] = "command",
+    ["Postura del famiglio"] = "stance",
+}
 
--- passive: SpellBookItemInfo.isPassive. ability: spellID is documented nil for non-spells. Remaining pet actions
--- split into command/stance only by exact koKR subName text; anything else stays a plain pet_action.
 local function classify(item)
     if item.isPassive == true then return "passive" end
     if item.spellID ~= nil then return "ability" end
-    if item.subName == KO_COMMAND then return "command" end
-    if item.subName == KO_STANCE then return "stance" end
-    return "pet_action"
+    local subName = item.subName
+    if type(subName) ~= "string" or subName == "" then return "pet_action" end
+    if subName == PET_ACTION_SUBTEXT then return "command" end
+    if subName == PET_MODE_SUBTEXT then return "stance" end
+    return PET_ACTION_KIND[subName] or "pet_action"
 end
 
 local KIND_ORDER = { "command", "stance", "ability", "passive", "pet_action" }
@@ -164,10 +187,8 @@ local function formatSpells(self, section, out)
     if unreadable > 0 then parts[#parts + 1] = "unreadable " .. unreadable end
     out:Add("entries: " .. #spells .. " (" .. table.concat(parts, ", ") .. ")")
     for _, line in ipairs(lines) do out:Add(line) end
-    out:Add("note: kind = passive if isPassive; ability if spellID present; command/stance by exact koKR subName "
-        .. "(" .. KO_COMMAND .. " / " .. KO_STANCE .. "); else pet_action. subName is printed as returned "
-        .. "(rank text such as '1 레벨'); it may be empty when spell data is not loaded yet, so empty is not proof "
-        .. "of 'no rank'.")
+    out:Add("Commands and stances are identified by localized spellbook subtext. Unrecognized actions use pet_action.")
+    out:Add("Subtext is shown as returned, including ranks such as 'Rank 1'. It may be blank while spell data loads.")
 end
 
 local function pair(self, out, label, cur, max)

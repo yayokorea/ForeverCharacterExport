@@ -170,7 +170,7 @@ Tests["collector.legacy.challenges_account_vs_character"] = function()
         has(text, "2: Visit | not done")
         lacks(text, "raw count")
         has(text, "7100")
-        has(text, "상세 수준: 전체")
+        has(text, "Detail level: full")
     end) end)
 end
 
@@ -312,12 +312,12 @@ Tests["collector.legacy.summary_details_only_class_and_my_skills"] = function()
     }
     withDetail(nil, function() WithGlobals(mocks, function()
         local text = run()
-        has(text, "상세 수준: 요약")
+        has(text, "Detail level: summary")
         has(text, "category 503 \"General\"")
         has(text, "[my skill]")
         has(text, "[7001]")
         has(text, "[7100]")
-        has(text, "내 전문기술/기술 이름과 일치한 카테고리: 1개")
+        has(text, "Categories matching your profession or skill names: 1 (exact name matches only)")
         lacks(text, "category 502 \"Hunter\" parent=500 total=3 complete=1 incomplete=2 listed=3 [class default tree] [counts only]")
     end) end)
 end
