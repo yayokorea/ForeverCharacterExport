@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Added a per-character list of learned recipes with names and recipe IDs, including Cooking and First Aid. Open each profession's crafting window to capture its list for later exports.
+- Redesigned the export window with a wider report area, a drag-to-resize corner, and a separate settings panel for section selection, detail levels, and diagnostics.
+- Added class state, combat details, Legacy progress, spell and equipment details, and planning data to the export. Reports now identify saved snapshots and explain why some data is unavailable.
+- `/fce` opens or closes the window, `/fce export` runs a fresh export, and `/fce help` lists commands. Use `/fce played` or `/played` to refresh play time on demand.
+
 ## 0.3.0
 
 - Removed the build check and `/fce force`. The export now always runs, whatever the game build is, so a client update no longer blocks it. The real build number is still printed in the report header.
