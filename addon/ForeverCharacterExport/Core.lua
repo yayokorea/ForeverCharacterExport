@@ -1,7 +1,8 @@
 local addonName, Addon = ...
 -- luacheck: globals ForeverCharacterExportAccountDB
+local UNKNOWN_VERSION = "unknown"
 Addon.name = addonName
-Addon.version = "0.5.0"
+Addon.version = UNKNOWN_VERSION
 Addon.collectors = {}
 Addon.formatters = {}
 Addon.handlers = {}
@@ -59,6 +60,10 @@ Addon.Dispatch = dispatch -- exposed for the mocked tests
 -- Keep the old character variable name so existing snapshots and window/launcher state load in place.
 Addon:On("ADDON_LOADED", function(self, _, loaded)
     if loaded ~= addonName then return end
+    local version = self:Val(self:Probe("C_AddOns.GetAddOnMetadata", addonName, "Version"))
+    local trimmed = type(version) == "string" and version:match("^%s*(.-)%s*$")
+    self.version = trimmed and trimmed ~= "" and trimmed or UNKNOWN_VERSION
+
     local character = type(ForeverCharacterExportDB) == "table" and ForeverCharacterExportDB or {}
     local legacyCharacter = next(character) ~= nil
     local account = type(ForeverCharacterExportAccountDB) == "table" and ForeverCharacterExportAccountDB or {}
