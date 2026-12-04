@@ -2,21 +2,25 @@
 
 Export your character as readable plain text in **WoW Forever 1.60.1** (Interface **16001**).
 
-Open the window with `/fce` or the minimap button, then click **Export** to capture a snapshot of your character.
+Open the window with `/fce` or the minimap button, then click **Export**. You can also run `/fce export` directly. Press `Ctrl+C` to copy the selected report for sharing or keeping a record.
 
 ## What gets exported
 
-The 21 sections cover character and combat stats, equipped gear, bags and bank, quests, talents and spells, professions and skills, pet and action bars, reputations, currencies, active auras, flight paths, installed add-ons, Legacy, class state, spell details, and planning data.
+The 21 configurable sections cover character and combat stats, equipped gear, bags and bank, quests, talents and spells, professions and skills, pet and action bars, reputations, currencies, active auras, flight paths, installed add-ons, Legacy, class state, spell details, and planning data. The report reflects your selected sections, detail settings, and the data available from the game.
+
+Open the bank, a flight master's map, or a profession window to capture bank contents, flight path data, or learned recipes for later exports. Saved records used in later exports are marked as stale and show when they were captured. Open the relevant profession window when exporting live crafting details such as reagents or cooldowns.
 
 ## Usage
 
-The header shows the add-on version and the **Results** and **Settings** tabs. Drag the header to move the window or the bottom-right grip to resize it. Press `Esc` to close the window. Scroll with the wheel, click the track to move a page, or drag the thumb.
+The window has three tabs. Drag the header to move the window or the bottom-right grip to resize it. Double-click the header to reset the position and size, or press `Esc` to close the window. Scroll with the wheel, click the track to move a page, or drag the thumb.
 
-- Click **Export** to collect a fresh report. The result shows its line and character counts. Use **Select Text** and `Ctrl+C` to copy the read-only text. The notice below it tells you when to open the bank, a flight map, or a crafting window for more data.
-- In **Settings**, hover over a section's status for details. **Report Tools** includes **Raw Diagnostics** for a fresh Lua dump, **Last Report** for the latest in-session capture, and **Played Time** to request updated play time. Last Report reuses the captured options and shows a stale readable report after Export or stale raw diagnostics after Raw Diagnostics. Reloading the UI or restarting the client clears Last Report.
-- The **minimap button** opens or closes the window on left-click by default. Change **Left-click** to **Export Now** for immediate collection. Right-click opens **Settings**, and left-drag moves the button. Use **Hide Button** or **Show Button** to change visibility.
-- The **AddOn Compartment** toggles the window with left-click or primary activation and opens **Settings** on right-click. It works when the minimap button is hidden and uses its own click behavior.
-- In WoW, open **Esc → Options → AddOns → Forever Character Export → Open Export Settings** for the same Settings tab. Under **Esc → Options → Keybindings**, you can assign the two initially unassigned actions for toggling the window and exporting immediately.
+- **Result** shows the read-only output and its line and character counts. Use **Select & Copy** to select the text again, then press `Ctrl+C`. Switch between **Report** and **Raw Diagnostics** to view the captured data in either format. **Last Snapshot** replays the latest capture with its original collection settings until you reload or log out. **Refresh /played** requests updated played time. Click the collection status summary to open **Sections**.
+- **Sections** lets you choose a preset, enable or disable sections, and configure supported detail options. Hover over a section's status for details.
+- **Preferences** lets you change the UI language, show or hide the minimap button, choose the left-click action, and reset the window position and size.
+
+The **minimap button** and **AddOn Compartment** share the same left-click action. They toggle the window by default and can be set to **Export Now** in **Preferences**. Right-click either launcher to open **Sections**. Drag the minimap button to move it. The compartment remains available when the minimap button is hidden.
+
+Under **Esc → Options → AddOns → Forever Character Export**, choose **Open Window** or **Open Sections**. Use **Esc → Options → Keybindings** to assign **Toggle Export Window** or **Export Now**. Both bindings are unassigned by default.
 
 `/charexport` is an alias for `/fce`.
 
@@ -32,25 +36,25 @@ The header shows the add-on version and the **Results** and **Settings** tabs. D
 | `/fce locale`, `/fce locale <code>`, `/fce locale auto` | Open the language picker, choose a language, or follow WoW |
 | `/fce help` | Show command help |
 
-To refresh played time, click **Played Time** or run `/fce played` or WoW's `/played`. Wait for the chat response, then export again. Until the first response of the session, exports show the last saved played-time snapshot as stale when available.
+To refresh played time, click **Refresh /played** or run `/fce played` or WoW's `/played`. Wait for the chat response, then export again. Until the first response of the session, exports show the last saved played-time snapshot as stale when available.
 
 ## Report settings
 
-Choose **Account Defaults** to set options for characters that inherit them. Choose **This Character** to set explicit choices for the current character. Use the section's inherit control to return to the relevant defaults. For an equipment-only export, choose the scope you want, click **Disable All**, then enable **Equipment**.
+In **Sections**, choose **Account Defaults** to set options for characters that inherit them, or **This Character** to set explicit choices for the current character. Use the section's inherit control to restore its defaults, **Sync to Account** to clear all character overrides, or **Reset to Preset** to clear account overrides. For an equipment-only export, use the header checkbox to turn off all sections in the selected scope, then enable **Equipment**. If some sections are already off, the first click enables all sections.
 
 | Preset | Enabled sections and detail |
 | --- | --- |
 | **Compact** | Character, Equipment, Bags, Quests, Talents, Spells, Pet, and Skills. Configurable sections use Summary. |
-| **Standard** | All sections. Configurable sections use Summary, with Professions set to Reagents and 15 recipes, and Legacy set to Relevant. |
-| **Full** | All sections. Configurable sections use Full, with Professions set to Reagents and 200 recipes, and Legacy set to All. |
+| **Standard** | All sections. Configurable sections use Summary, with Professions set to +Reagents and a 15-recipe limit, and Legacy set to Relevant. |
+| **Full** | All sections. Configurable sections use Full, with Professions set to +Reagents and a 200-recipe limit, and Legacy set to All. |
 
-**Relevant** Legacy challenges use the IDs Blizzard's current search results expose and include their ancestors. These results can be partial, unavailable, or affected by an active search. Raw Diagnostics retains all unfiltered Legacy rows the collector observed. Completed criteria are grouped generically because the verified source identifies no independent Exploration category IDs.
+The **Relevant** Legacy filter shows earned challenges, challenges in progress, and entries whose progress is unknown. **All** includes confirmed unstarted challenges within the collection limits. Both views use Blizzard's current search results, which can be partial or affected by an active search. Raw Diagnostics retains the observed challenge rows before the Relevant filter is applied.
 
 Reports distinguish confirmed empty results, unread data, unsupported APIs, restricted values, errors, saved snapshots, and disabled sections. Scope labels identify Summary, filters, and caps separately from read status. Raw Diagnostics includes the captured options and scope, API counts, event registration status, and handler errors.
 
 ## Localization
 
-By default the add-on follows WoW for `enUS`, `enGB`, `koKR`, `zhCN`, `zhTW`, `deDE`, `frFR`, `esES`, `esMX`, `ptBR`, `ruRU`, and `itIT`, with English for other locales. Choose **UI Language** in Settings or run `/fce locale <code>` with any capitalization. This updates the account-wide add-on UI immediately without `/reload`. Use `/fce locale auto` to follow the client again. To change WoW's own display language, change it in Battle.net and restart WoW. Reports use English headings and wording, and game-supplied names keep their original text.
+By default the add-on follows WoW for `enUS`, `enGB`, `koKR`, `zhCN`, `zhTW`, `deDE`, `frFR`, `esES`, `esMX`, `ptBR`, `ruRU`, and `itIT`, with English for other locales. Choose **UI Language** in **Preferences** or run `/fce locale <code>` with any capitalization. This updates the account-wide add-on UI immediately without `/reload`. Use `/fce locale auto` to follow the client again. To change WoW's own display language, change it in Battle.net and restart WoW. Reports use English headings and wording, and game-supplied names keep their original text.
 
 ## Install
 
