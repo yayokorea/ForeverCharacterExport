@@ -284,3 +284,59 @@ Tests["collector.talents.zero_available_points_labels_unlocked_not_purchasable"]
     addon.collectionOptions = savedOptions
     if not ok then error(err, 0) end
 end
+
+Tests["collector.talents.off_canvas_and_hidden_nodes_are_annotated_not_dropped"] = function()
+    local addon = AddonUnderTest
+    local savedOptions = addon.collectionOptions
+    addon.collectionOptions = { preset = "full", sections = {} }
+    local nodes = {
+        [30] = { ID = 30, currentRank = 2, ranksPurchased = 2, maxRanks = 5, posX = 1620, posY = 2130,
+            isVisible = true, activeEntry = { entryID = 50, rank = 2 }, entryIDs = { 50 },
+            entryIDsWithCommittedRanks = { 50 } },
+        [31] = { ID = 31, currentRank = 0, ranksPurchased = 0, maxRanks = 5, posX = 10280, posY = 5130,
+            isVisible = true, entryIDs = { 51 }, entryIDsWithCommittedRanks = {} },
+        [32] = { ID = 32, currentRank = 0, ranksPurchased = 0, maxRanks = 3, posX = 5020, posY = 2730,
+            isVisible = true, entryIDs = { 52 }, entryIDsWithCommittedRanks = {} },
+        [33] = { ID = 33, currentRank = 0, ranksPurchased = 0, maxRanks = 1, posX = 5620, posY = 3330,
+            isVisible = false, entryIDs = { 53 }, entryIDsWithCommittedRanks = {} },
+        [104982] = { ID = 104982, currentRank = 0, ranksPurchased = 0, maxRanks = 5, posX = 102800, posY = 5740,
+            isVisible = true, entryIDs = { 54 }, entryIDsWithCommittedRanks = {} },
+        [105003] = { ID = 105003, currentRank = 0, ranksPurchased = 0, maxRanks = 5, posX = 6820, posY = 39300,
+            isVisible = true, entryIDs = { 55 }, entryIDsWithCommittedRanks = {} },
+    }
+    local entries = {
+        [50] = { definitionID = 60 }, [51] = { definitionID = 61 }, [52] = { definitionID = 62 },
+        [53] = { definitionID = 63 }, [54] = { definitionID = 64 }, [55] = { definitionID = 65 },
+    }
+    local definitions = {
+        [60] = { spellID = 100 }, [61] = { spellID = 101 }, [62] = { spellID = 102 },
+        [63] = { spellID = 103 }, [64] = { spellID = 101 }, [65] = { spellID = 104 },
+    }
+    local names = { [100] = "Bite", [101] = "Lightning Reflexes", [102] = "Improved Stings",
+        [103] = "Hidden Talent", [104] = "Deprecated Serpent" }
+    local mocks = fixture({
+        nodes = nodes,
+        order = { 30, 31, 32, 33, 104982, 105003 },
+        entries = entries,
+        definitions = definitions,
+        names = names,
+    })
+    local ok, err = pcall(function()
+        WithGlobals(mocks, function()
+            local text, section = run()
+            assert(#section.trees[1].nodes == 6, "all nodes kept for auditability")
+            has(text, "uninvested talents: 5 nodes")
+            has(text, "uninvested node 31 (0/5): Lightning Reflexes (spellID 101)\n")
+            has(text, "uninvested node 32 (0/3): Improved Stings (spellID 102)\n")
+            has(text, "uninvested node 33 (0/1): Hidden Talent (spellID 103) [hidden]")
+            lacks(text, "node 33 (0/1): Hidden Talent (spellID 103) [hidden] [off-canvas")
+            has(text, "uninvested node 104982 (0/5): Lightning Reflexes (spellID 101) "
+                .. "[off-canvas posX=102800 posY=5740; likely hidden/deprecated in UI]")
+            has(text, "uninvested node 105003 (0/5): Deprecated Serpent (spellID 104) "
+                .. "[off-canvas posX=6820 posY=39300; likely hidden/deprecated in UI]")
+            lacks(text, "node 30 rank 2/5: Bite (spellID 100) [entry 50] [off-canvas")
+        end)
+    end)
+    addon.collectionOptions = savedOptions
+    if not ok then error(err, 0) end
+end

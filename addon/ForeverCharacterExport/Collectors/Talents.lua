@@ -15,6 +15,37 @@ local function isNumber(v)
     return type(v) == "number"
 end
 
+-- Off-canvas outlier detection. Blizzard_SharedTalentUtil.lua:512-514 maps posX/10 and -posY/10 to UI pixels, and
+-- Blizzard_SharedTalentFrame.lua:872 checks only isVisible, so Forever parks deprecated nodes far off-canvas
+-- (10x normal coordinates) without flipping isVisible. Detect per-tree IQR outliers with a generous pixel floor.
+local function axisBounds(values, fallbackLow, fallbackHigh)
+    local n = #values
+    if n < 4 then return fallbackLow, fallbackHigh end
+    table.sort(values)
+    local trim = math.floor(n / 4)
+    local q1 = values[trim + 1]
+    local q3 = values[n - trim]
+    local margin = math.max((q3 - q1) * 3, 15000)
+    return q1 - margin, q3 + margin
+end
+
+local function markOffCanvasNodes(nodes)
+    local xs, ys = {}, {}
+    for _, node in ipairs(nodes) do
+        if isNumber(node.posX) then xs[#xs + 1] = node.posX end
+        if isNumber(node.posY) then ys[#ys + 1] = node.posY end
+    end
+    if #xs == 0 and #ys == 0 then return end
+    local lowX, highX = axisBounds(xs, -15000, 30000)
+    local lowY, highY = axisBounds(ys, -15000, 25000)
+    for _, node in ipairs(nodes) do
+        if (isNumber(node.posX) and (node.posX < lowX or node.posX > highX))
+            or (isNumber(node.posY) and (node.posY < lowY or node.posY > highY)) then
+            node.offCanvas = true
+        end
+    end
+end
+
 -- Rank of a node info table (the larger of currentRank / ranksPurchased), or nil when neither is a number.
 local function nodeRank(info)
     if type(info) ~= "table" then return nil end
@@ -148,6 +179,9 @@ Addon:RegisterCollector("talents", function(self)
                     node.rank = rank
                     node.maxRanks = isNumber(info.maxRanks) and info.maxRanks or nil
                     node.ranksPurchased = isNumber(info.ranksPurchased) and info.ranksPurchased or nil
+                    if isNumber(info.posX) then node.posX = info.posX end
+                    if isNumber(info.posY) then node.posY = info.posY end
+                    if info.isVisible == false then node.hidden = true end
                     if rank > 0 then
                         resolveNode(self, configID, node, info)
                     elseif section.includeUninvested then
@@ -158,6 +192,7 @@ Addon:RegisterCollector("talents", function(self)
                     node.info.api = "C_Traits.GetNodeInfo"
                 end
             end
+            markOffCanvasNodes(tree.nodes)
         end
     end
     return section
@@ -277,6 +312,11 @@ end, function(self, section, out)
             if node.spellID then text = text .. " (spellID " .. node.spellID .. ")" end
             if node.subTreeID then text = text .. " (subTreeID " .. node.subTreeID .. ")" end
             if node.entryID then text = text .. " [entry " .. node.entryID .. "]" end
+            if node.hidden then text = text .. " [hidden]" end
+            if node.offCanvas then
+                text = text .. " [off-canvas posX=" .. tostring(node.posX) .. " posY=" .. tostring(node.posY)
+                    .. "; likely hidden/deprecated in UI]"
+            end
             out:Add(text)
         end
     end
@@ -327,6 +367,11 @@ end, function(self, section, out)
                 local targets = {}
                 for _, target in ipairs(node.edgeTargets) do targets[#targets + 1] = tostring(target) end
                 text = text .. " [edges -> " .. table.concat(targets, ",") .. "]"
+            end
+            if node.hidden then text = text .. " [hidden]" end
+            if node.offCanvas then
+                text = text .. " [off-canvas posX=" .. tostring(node.posX) .. " posY=" .. tostring(node.posY)
+                    .. "; likely hidden/deprecated in UI]"
             end
             out:Add(text)
         end
