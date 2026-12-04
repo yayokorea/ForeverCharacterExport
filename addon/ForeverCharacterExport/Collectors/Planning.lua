@@ -21,10 +21,12 @@ local _, Addon = ...
 --     the cost is training points, not money (:709-:717, TRAINING_POINTS_ABBREV). C_Trainer.GetTrainerType() ->
 --     Enum.TrainerType (:444; Blizzard_APIDocumentationGenerated/TrainerDocumentation.lua:20,
 --     TrainerConstantsDocumentation.lua:13-16: General 0, TalentsObsolete 1, Tradeskills 2, Pet 3).
---   * Window state: events TRAINER_SHOW / TRAINER_CLOSED (TrainerDocumentation.lua:43,61). Blizzard_TrainerUI is
---     LoadOnDemand, so no frame global is touched; the open state comes from the events. The /fce window is a plain
---     CreateFrame frame (UI.lua), not a UIPanel, and Collect() runs before it is shown, so opening it does not
---     close a trainer. Not persisted (live only).
+--   * Window state: events TRAINER_SHOW / TRAINER_CLOSED (TrainerDocumentation.lua:43,61) plus
+--     PLAYER_INTERACTION_MANAGER_FRAME_HIDE for Enum.PlayerInteractionType.Trainer
+--     (Blizzard_TrainerUI_Bootstrap.lua:32; PlayerInteractionManagerDocumentation.lua:99-120). Blizzard_TrainerUI is
+--     LoadOnDemand, so it is never loaded; if ClassTrainerFrame already exists in _G, IsShown() == false also resets
+--     a stale open flag. The /fce window is a plain CreateFrame frame (UI.lua), not a UIPanel, and Collect() runs
+--     before it is shown, so opening it does not close a trainer. Not persisted (live only).
 --   * The list the UI shows can be narrowed by the trainer filters (SavedVariables TRAINER_FILTER_*, TrainerUI.toc:3),
 --     so completeness is reported as unknown. Filters are never changed.
 -- (13) Spec groups and equipment sets.
@@ -116,6 +118,36 @@ end
 -- ---------------------------------------------------------------------------------------------------------------
 -- (12) Trainer
 
+local function isTrainerInteraction(interactionType)
+    local kinds = type(Enum) == "table" and Enum.PlayerInteractionType
+    return type(kinds) == "table" and isNumber(kinds.Trainer) and interactionType == kinds.Trainer
+end
+
+-- Check an already-loaded ClassTrainerFrame without loading Blizzard_TrainerUI.
+local function trainerFrameClosed()
+    local frame = _G.ClassTrainerFrame
+    if type(frame) ~= "table" and type(frame) ~= "userdata" then return false end
+    local okFn, isShown = pcall(function() return frame.IsShown end)
+    if not okFn or type(isShown) ~= "function" then return false end
+    local ok, shown = pcall(isShown, frame)
+    if not ok then return false end
+    if type(issecretvalue) == "function" and issecretvalue(shown) then return false end
+    if type(canaccessvalue) == "function" and not canaccessvalue(shown) then return false end
+    return shown == false
+end
+
+local function trainerTypeName(value)
+    local enum = type(Enum) == "table" and Enum.TrainerType
+    if type(enum) ~= "table" or not isNumber(value) then return nil end
+    local match
+    for name, member in pairs(enum) do
+        if member == value and type(name) == "string" and (not match or name < match) then
+            match = name
+        end
+    end
+    return match
+end
+
 Addon:On("TRAINER_SHOW", function(self)
     self.planningTrainerOpen = true
     self.planningTrainerSeenAt = self:Now()
@@ -123,10 +155,19 @@ end)
 Addon:On("TRAINER_CLOSED", function(self)
     self.planningTrainerOpen = false
 end)
+Addon:On("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(self, _, interactionType)
+    if isTrainerInteraction(interactionType) then
+        self.planningTrainerOpen = false
+    end
+end)
 
 local function readTrainer(self)
     local block = {}
     local open = self.planningTrainerOpen
+    if open == true and trainerFrameClosed() then
+        self.planningTrainerOpen = false
+        open = false
+    end
     if open ~= true then
         block.open = false
         block.state = self:State("not_collected", open == false
@@ -694,7 +735,10 @@ function F.trainer(self, block, out, title)
     if isNumber(block.openedAt) then
         out:Add("  Trainer window opened: " .. self:Date(block.openedAt))
     end
-    out:Result("  Trainer type", block.trainerType)
+    out:Result("  Trainer type", block.trainerType, function(value)
+        local name = trainerTypeName(value)
+        return name and (self:Fmt(value) .. " (" .. name .. ")") or self:Fmt(value)
+    end)
     out:Result("  Service count", block.count)
     if not block.services then return end
     out:Add("  Services shown: " .. block.listed .. (block.truncated and " (truncated at the limit)" or "")

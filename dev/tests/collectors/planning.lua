@@ -145,6 +145,7 @@ Tests["collector.planning.normal"] = function()
             local text, section = run(true)
             -- trainer
             has(text, "### Trainer services [Completeness: unknown - list may be narrowed")
+            has(text, "Trainer type: 0 (General)")
             has(text, "Spell 1 | type=available | reqLevel=10 | sub=Rank 1 | category=Category")
             has(text, "cost=1g 23s 45c (12345c)")
             has(text, "skillReq=none")
@@ -212,6 +213,7 @@ Tests["collector.planning.trainer_pet_cost_unit_and_truncation"] = function()
     }), function()
         withTrainer(true, function()
             local text, section = run()
+            has(text, "Trainer type: 3 (Pet)")
             has(text, "cost in training points")
             has(text, "cost=12345 training points")
             lacks(text, "cost=1g")
@@ -227,6 +229,60 @@ Tests["collector.planning.trainer_unknown_type_does_not_guess_the_unit"] = funct
             local text = run()
             has(text, "Trainer type: <unsupported")
             has(text, "cost=12345 (unit unknown)")
+        end)
+    end)
+    WithGlobals(mock({ C_Trainer = { GetTrainerType = function() return 99 end } }), function()
+        withTrainer(true, function()
+            local text = run()
+            has(text, "Trainer type: 99\n")
+            lacks(text, "Trainer type: 99 (")
+        end)
+    end)
+end
+
+Tests["collector.planning.trainer_closes_on_interaction_hide_and_hidden_frame"] = function()
+    local enums = {
+        SpellBookSpellBank = { Player = 0 },
+        TrainerType = { General = 0, Tradeskills = 2, Pet = 3 },
+        PlayerInteractionType = { Trainer = 7, Banker = 8 },
+    }
+    WithGlobals(mock({ Enum = enums }), function()
+        withTrainer(true, function()
+            -- Unrelated interaction hide must not close the trainer state.
+            Addon.Dispatch(nil, "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 8)
+            assert(Addon.planningTrainerOpen == true)
+            -- Matching Trainer interaction hide resets open state.
+            Addon.Dispatch(nil, "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 7)
+            assert(Addon.planningTrainerOpen == false)
+            local text, section = run()
+            assert(section.trainer.open == false)
+            has(text, "### Trainer services [Completeness: unknown - trainer window closed]")
+            has(text, "trainer window not open")
+        end)
+    end)
+    -- If ClassTrainerFrame is already loaded and reports IsShown() == false, reset a stuck open flag.
+    WithGlobals(mock({
+        Enum = enums,
+        ClassTrainerFrame = { IsShown = function() return false end },
+    }), function()
+        withTrainer(true, function()
+            local text, section = run()
+            assert(section.trainer.open == false and Addon.planningTrainerOpen == false)
+            has(text, "trainer window not open")
+            lacks(text, "Service count:")
+        end)
+    end)
+    -- If ClassTrainerFrame is loaded and shown, trainer remains open.
+    WithGlobals(mock({
+        Enum = enums,
+        C_Trainer = { GetTrainerType = function() return 2 end },
+        ClassTrainerFrame = { IsShown = function() return true end },
+    }), function()
+        withTrainer(true, function()
+            local text, section = run()
+            assert(section.trainer.open == true)
+            has(text, "Trainer type: 2 (Tradeskills)")
+            has(text, "Service count: 2")
         end)
     end)
 end
