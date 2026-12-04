@@ -443,7 +443,8 @@ local function writeLearnedRecipes(self, learned, out)
             out:Add("- [recipeID " .. recipe.id .. "] " .. self:Fmt(recipe.name))
         end
     end
-    out:Add("Crafting window coverage: " .. learned.expectedCoverage)
+    out:Add("Craftable profession slot check: " .. learned.expectedCoverage
+        .. " (checks which professions have crafting windows, not recipe completeness)")
     for _, line in ipairs(learned.expected) do
         if line.capture == "missing" then
             out:Add("- " .. self:Fmt(line.name) .. " (professionID " .. line.professionID

@@ -1001,6 +1001,9 @@ Tests["collector.professions.camelot_craft_tabs_identify_expected_secondary_prof
         assert(summary.expectedCoverage == "confirmed" and #summary.expected == 2)
         assert(summary.expected[1].name == "First Aid" and summary.expected[1].capture == "missing")
         assert(summary.expected[2].name == "Cooking" and summary.expected[2].capture == "captured")
+        has(text, "Craftable profession slot check: confirmed "
+            .. "(checks which professions have crafting windows, not recipe completeness)")
+        hasNot(text, "Crafting window coverage:")
         has(text, "First Aid (professionID 129): <not_collected")
         hasNot(text, "Fishing")
 
@@ -1011,8 +1014,11 @@ Tests["collector.professions.camelot_craft_tabs_identify_expected_secondary_prof
         assert(summary.entries[1].recipes[1].id == 629 and summary.entries[2].recipes[1].id == 685)
 
         o.api.CanTradeSkillShowCraftingUI = function() return nil end
-        summary = learned()
+        local partialText, partialSection = run()
+        summary = partialSection.learnedRecipes
         assert(summary.expectedCoverage == "partial" and #summary.expected == 0 and #summary.entries == 2)
+        has(partialText, "Craftable profession slot check: partial "
+            .. "(checks which professions have crafting windows, not recipe completeness)")
     end)
     reset()
 end
