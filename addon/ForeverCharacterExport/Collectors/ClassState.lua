@@ -51,8 +51,8 @@ local _, Addon = ...
 --     MinimapScriptTrackingInfo / MinimapScriptTrackingFilter structs:
 --     CACHE Blizzard_APIDocumentationGenerated/MinimapDocumentation.lua:61,88,103,299-319.
 --
--- Class is recorded as context only. Every API is still called for every class (Forever reworked classes, and a
--- Hunter has aspects as forms); only a real zero / haveTotem=false / empty list becomes <empty>.
+-- Class is recorded as context only. Every API is still called for every class (Forever reworked classes);
+-- only a real zero / haveTotem=false / empty list becomes <empty>. Buff-based aspects/auras appear under Auras.
 
 local MAX_FORMS, MAX_TOTEM_SLOTS, MAX_TRACKING, MAX_WEAPON_SLOTS, MAX_ENCHANTS = 20, 12, 60, 8, 10
 
@@ -94,7 +94,8 @@ local function collectForms(self, section)
     elseif not isCount(count) then
         forms.traversal = self:State("error", "unexpected form count; forms not listed")
     elseif count == 0 then
-        forms.traversal = self:State("empty", "GetNumShapeshiftForms returned 0: no stance/form/aspect entry now")
+        forms.traversal = self:State("empty",
+            "GetNumShapeshiftForms returned 0: no stance/form entry now (buff-based aspects/auras appear under Auras)")
     else
         forms.total = count
         forms.complete = count <= MAX_FORMS
@@ -287,7 +288,7 @@ end, function(self, section, out, report)
     -- Forms ---------------------------------------------------------------------------------------------------
     local forms = section.forms
     -- Form index 0 means no active form (PaperDollFrameStats.lua:683).
-    out:Add("### Stances, forms, and aspects")
+    out:Add("### Stances and forms")
     out:Result("Form count", forms.count)
     out:Result("Current form index (0 = no active form)", forms.current)
     if forms.traversal then

@@ -177,7 +177,11 @@ Tests["collector.classstate.forms_none_and_partial"] = function()
         GetShapeshiftFormInfo = function() error("must not be called") end }), function()
         local text, section = run()
         assert(section.forms.traversal.status == "empty")
-        has(text, "<empty: GetNumShapeshiftForms returned 0")
+        has(text, "### Stances and forms")
+        hasNot(text, "### Stances, forms, and aspects")
+        has(text, "<empty: GetNumShapeshiftForms returned 0: no stance/form entry now "
+            .. "(buff-based aspects/auras appear under Auras)>")
+        hasNot(text, "no stance/form/aspect")
     end)
     -- a failing entry does not erase the others, and a missing spell name keeps the spellID
     WithGlobals(hunter({
