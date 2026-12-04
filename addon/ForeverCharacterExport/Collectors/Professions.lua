@@ -741,19 +741,25 @@ end, function(self, section, out)
     out:Add("Window status: " .. verdictText[window.verdict] .. " | API signal=" .. window.api
         .. " | event signal=" .. window.events
         .. (window.eventAt and (" (" .. self:Date(window.eventAt) .. ")") or ""))
-    out:Result("Selected profession (child skill line)", prof.child, function(value)
-        if type(value) ~= "table" then return self:Fmt(value) end
-        return self:Fmt(value.professionName) .. " (id " .. self:Fmt(value.professionID) .. ")"
-    end)
-    out:Result("Selected profession (base skill line)", prof.base, function(value)
-        if type(value) ~= "table" then return self:Fmt(value) end
-        return self:Fmt(value.professionName) .. " (id " .. self:Fmt(value.professionID) .. ")"
-    end)
-    if prof.source then
-        out:Add("Profession used: " .. self:Fmt(prof.name) .. " (skill line ID " .. self:Fmt(prof.skillLineId)
-            .. ", effective ID " .. self:Fmt(prof.effectiveId) .. ", parent " .. self:Fmt(prof.parentName)
-            .. " " .. self:Fmt(prof.parentId)
-            .. ", source=" .. prof.source .. ")")
+    local showSelected = window.verdict ~= "closed" or prof.child.status ~= "ok" or prof.base.status ~= "ok"
+    if showSelected then
+        out:Result("Selected profession (child skill line)", prof.child, function(value)
+            if type(value) ~= "table" then return self:Fmt(value) end
+            return self:Fmt(value.professionName) .. " (id " .. self:Fmt(value.professionID) .. ")"
+        end)
+        out:Result("Selected profession (base skill line)", prof.base, function(value)
+            if type(value) ~= "table" then return self:Fmt(value) end
+            return self:Fmt(value.professionName) .. " (id " .. self:Fmt(value.professionID) .. ")"
+        end)
+        if prof.source then
+            local parentPart = ""
+            if prof.parentId ~= nil or prof.parentName ~= nil then
+                parentPart = ", parent " .. self:Fmt(prof.parentName) .. " " .. self:Fmt(prof.parentId)
+            end
+            out:Add("Profession used: " .. self:Fmt(prof.name) .. " (skill line ID " .. self:Fmt(prof.skillLineId)
+                .. ", effective ID " .. self:Fmt(prof.effectiveId) .. parentPart
+                .. ", source=" .. prof.source .. ")")
+        end
     end
     if section.state then
         out:State("Recipe list", section.state)
