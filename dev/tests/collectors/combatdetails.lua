@@ -377,9 +377,10 @@ Tests["collector.combatdetails.player_details"] = function()
         check(p.shieldBlock.values[1] == 37 and p.offhandHasShield.values[1] == true, "shield")
         check(has(text, "Off-hand hit modifier: 4.00%"), text)
         check(has(text, "Shield block"), text)
-        check(has(text, "healthRegen=2.50 combatHealthRegen=1.50"), text)
-        check(has(text, "Health regeneration from spirit: healthRegen=1.50 combatHealthRegen=0.50"), text)
-        check(has(text, "powerRegen=3 combatPowerRegen=1"), text)
+        check(has(text, "healthRegen=2.50 combatHealthRegen=1.50 per sec (UI per 5s: 12.50 / combat 7.50)"), text)
+        check(has(text, "Health regeneration from spirit: healthRegen=1.50 combatHealthRegen=0.50 per sec "
+            .. "(UI standing x0.75 per 5s: 5.62 / combat 1.88; sitting per 5s: 7.50 / combat 2.50)"), text)
+        check(has(text, "powerRegen=3 combatPowerRegen=1 per sec (UI per 5s: 15 / combat 5)"), text)
         check(has(text, "Additional player combat stats"), text)
     end)
 end

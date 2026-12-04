@@ -1,18 +1,20 @@
 local _, Addon = ...
 -- luacheck: read globals Enum PET_ACTION_SUBTEXT PET_MODE_SUBTEXT
 
--- Pet section. Evidence (all paths under references/upstream/Interface/AddOns/):
+-- Pet section. Evidence (all paths under references/upstream-71139/Interface/AddOns/):
 --   Blizzard_APIDocumentationGenerated/UnitDocumentation.lua: UnitExists :1192, UnitName :2489, UnitLevel :2474,
 --     UnitIsDeadOrGhost :1931, UnitCreatureFamily :996, UnitCreatureType :1030, UnitHealth :1526,
 --     UnitHealthMax :1472, UnitPowerType :2859, UnitPower :2732, UnitPowerMax :2801, UnitClassBase :930
 --   .../PetInfoDocumentation.lua: C_PetInfo.GetPetFoodTypes :26, GetPetHappiness :35, GetPetLoyalty :47,
---     GetPetTrainingPoints :82
+--     GetPetTrainingPoints :82-90 (returns totalPoints, usedPoints)
 --   Blizzard_UIPanels_Game/Camelot/PaperDollFrame.lua: GetPetExperience() -> exp, expNeeded :527 and :3706,
 --     C_PetInfo.GetPetLoyalty :536
---   .../SpellBookDocumentation.lua: HasPetSpells, GetSpellBookItemInfo, SpellBookItemInfo struct :1012-1026
+--   .../SpellBookDocumentation.lua: HasPetSpells, GetSpellBookItemInfo, GetSpellBookItemAutoCast :161-178,
+--     SpellBookItemInfo struct :1012-1026
 --   Blizzard_StableUI/Camelot/Blizzard_StableUI.lua: C_StableInfo.GetStablePetInfo(index) :86 :223 :268 :351,
 --     GetNumStableSlots :97 :354 :383; slot 1 is the current pet (CURRENT_PET_SLOT :2), unlocked stable slots are
---     2..numSlots+1 (:354); a nil PetInfo is shown as an empty slot (:361-363)
+--     2..numSlots+1 (:354); a nil PetInfo is shown as an empty slot (:361-363). Camelot StableUI does not render
+--     PetInfo.petAbilities, which in Forever lists all learnable family spell ranks rather than trained spells.
 --   .../StableInfoDocumentation.lua: GetNumStablePets, IsAtStableMaster :112, PetInfo struct (ability IDs).
 --   StableUI refreshes the slots on PET_STABLE_UPDATE. PetInfo has no timestamp or freshness flag.
 local NO_VALUE = "returned no value"
@@ -76,9 +78,16 @@ local function collectSpells(self, section)
         section.spellTraversal = self:State("unsupported", "Enum.SpellBookSpellBank.Pet unavailable")
     else
         for slot = 1, count do
+            local info = self:Probe("C_SpellBook.GetSpellBookItemInfo", slot, Enum.SpellBookSpellBank.Pet)
+            local item = self:Val(info)
+            local autoCast
+            if type(item) == "table" and item.spellID ~= nil and item.isPassive ~= true then
+                autoCast = self:Probe("C_SpellBook.GetSpellBookItemAutoCast", slot, Enum.SpellBookSpellBank.Pet)
+            end
             section.spells[#section.spells + 1] = {
                 slot = slot,
-                info = self:Probe("C_SpellBook.GetSpellBookItemInfo", slot, Enum.SpellBookSpellBank.Pet),
+                info = info,
+                autoCast = autoCast,
             }
         end
     end
@@ -164,7 +173,18 @@ local function quoted(self, text)
     return '"' .. self:Fmt(text) .. '"'
 end
 
-local function spellLine(self, slot, info)
+local function autoCastSuffix(self, autoCast)
+    if type(autoCast) ~= "table" then return "" end
+    local tag = self:Describe(autoCast)
+    if tag then return " autoCast=" .. tag end
+    local allowed, enabled = autoCast.values[1], autoCast.values[2]
+    if allowed == false then return " autoCast=not allowed" end
+    if allowed == true and enabled == true then return " autoCast=on" end
+    if allowed == true and enabled == false then return " autoCast=off" end
+    return " autoCast=allowed:" .. self:Fmt(allowed) .. "/enabled:" .. self:Fmt(enabled)
+end
+
+local function spellLine(self, slot, info, autoCast)
     local tag = self:Describe(info)
     if tag then return "slot " .. slot .. ": " .. tag, nil end
     local item = info.values[1]
@@ -179,6 +199,7 @@ local function spellLine(self, slot, info)
     local line = "slot " .. slot .. ": [" .. kind .. "] " .. self:Fmt(item.name) .. " (" .. table.concat(ids, ", ")
         .. ") subName=" .. quoted(self, item.subName) .. " itemType=" .. self:Fmt(item.itemType)
     if item.isOffSpec == true then line = line .. " offSpec" end
+    line = line .. autoCastSuffix(self, autoCast)
     return line, kind
 end
 
@@ -190,7 +211,7 @@ local function formatSpells(self, section, out)
     if #spells == 0 then return end
     local lines, counts, unreadable = {}, {}, 0
     for _, entry in ipairs(spells) do
-        local line, kind = spellLine(self, entry.slot, entry.info)
+        local line, kind = spellLine(self, entry.slot, entry.info, entry.autoCast)
         lines[#lines + 1] = line
         if kind then counts[kind] = (counts[kind] or 0) + 1 else unreadable = unreadable + 1 end
     end
@@ -251,7 +272,12 @@ local function formatUnit(self, section, out)
         return self:Fmt(value)
     end)
     out:Result("training points (total, used)", section.trainingPoints, function(value, values)
-        return "total=" .. self:Fmt(value) .. " used=" .. self:Fmt(values[2])
+        local used = values[2]
+        local remaining = type(value) == "number" and type(used) == "number" and (value - used) or nil
+        if remaining ~= nil then
+            return "total=" .. self:Fmt(value) .. " used=" .. self:Fmt(used) .. " remaining=" .. self:Fmt(remaining)
+        end
+        return "total=" .. self:Fmt(value) .. " used=" .. self:Fmt(used)
     end)
     out:Result("happiness (GetPetHappiness raw)", section.happiness, function(value, values)
         return "happiness=" .. self:Fmt(value) .. " damagePercentage=" .. self:Fmt(values[2])
@@ -271,14 +297,24 @@ end
 
 local function abilityList(self, ids, results)
     if type(ids) ~= "table" or #ids == 0 then return nil end
-    local names, unresolved = {}, 0
+    local order, counts, unresolved = {}, {}, 0
     for _, id in ipairs(ids) do
         local name = self:Val(results and results[id])
         if type(name) == "string" and name ~= "" then
-            names[#names + 1] = self:Clean(name)
+            local clean = self:Clean(name)
+            if not counts[clean] then
+                order[#order + 1] = clean
+                counts[clean] = 0
+            end
+            counts[clean] = counts[clean] + 1
         else
             unresolved = unresolved + 1
         end
+    end
+    local names = {}
+    for _, clean in ipairs(order) do
+        local n = counts[clean]
+        names[#names + 1] = n > 1 and (clean .. " x" .. n) or clean
     end
     if unresolved > 0 then names[#names + 1] = "<not_collected: " .. unresolved .. " names unavailable>" end
     return table.concat(names, ", ")
@@ -323,7 +359,7 @@ local function stableLine(self, entry, section, stable)
     if pet.isExotic == true then parts[#parts + 1] = "exotic" end
     local abilities = abilityList(self, pet.petAbilities, stable.abilityNames)
     local specAbilities = abilityList(self, pet.specAbilities, stable.abilityNames)
-    if abilities then parts[#parts + 1] = "abilities: " .. abilities end
+    if abilities then parts[#parts + 1] = "family/learnable abilities (not necessarily trained): " .. abilities end
     if specAbilities then parts[#parts + 1] = "specialization abilities: " .. specAbilities end
     if #parts == 0 then parts[1] = "see live pet above" end
     return label .. ": " .. table.concat(parts, " | ")

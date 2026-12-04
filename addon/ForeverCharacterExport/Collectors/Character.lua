@@ -148,7 +148,8 @@ local function collect(self)
     local id = s.id
     self:Read(id, "name", "UnitName", PLAYER)
     -- ConnectionDocumentation.GetRealmName and PlayerScriptDocumentation.GetNormalizedRealmName
-    -- each declare a string. UnitName's unitServer has no documented equivalence to either.
+    -- each declare a string. Forever 1.60.1 returns "" for both while UnitName("player") carries the realm
+    -- in its second return value; preserve both raw probes and fall back only in formatting with attribution.
     id.realm = readRealm(self, "GetRealmName")
     id.realmNormalized = readRealm(self, "GetNormalizedRealmName")
     self:Read(id, "race", "UnitRace", PLAYER)
@@ -314,7 +315,13 @@ local function format(self, s, out)
 
     out:Add("-- identity")
     out:Result("name", id.name)
-    realm("realm", id.realm)
+    local unitServer = self:Val(id.name, 2)
+    if id.realm and id.realm.status == "empty" and type(unitServer) == "string" and unitServer ~= "" then
+        out:Add("realm: " .. self:Fmt(unitServer)
+            .. ' (from UnitName("player"); GetRealmName returned empty string)')
+    else
+        realm("realm", id.realm)
+    end
     realm("realm (normalized)", id.realmNormalized)
     out:Result("race", id.race, function(_, values)
         return string.format("%s (token %s, id %s)", self:Fmt(values[1]), self:Fmt(values[2]), self:Fmt(values[3]))
@@ -428,11 +435,16 @@ local function format(self, s, out)
 
     out:Add("-- primary stats")
     local st = s.stats
+    -- UnitStat returns (stat, effectiveStat, posBuff, negBuff) per Camelot/PaperDollFrame.lua:688;
+    -- unbuffed base is (stat - posBuff - negBuff) per Vanilla/PaperDollFrameStats.lua:10.
     for _, stat in ipairs(PRIMARY) do
         out:Result(stat.key, st[stat.key], function(_, values)
-            local base, actual = values[1], values[2]
-            local delta = type(actual) == "number" and type(base) == "number" and actual - base or nil
-            return string.format("actual=%s base=%s delta=%s", num(actual), num(base), num(delta))
+            local statVal, effective, posBuff, negBuff = values[1], values[2], values[3], values[4]
+            local base = type(statVal) == "number" and type(posBuff) == "number" and type(negBuff) == "number"
+                and (statVal - posBuff - negBuff) or nil
+            local posText = type(posBuff) == "number" and posBuff > 0 and ("+" .. num(posBuff)) or num(posBuff)
+            return string.format("effective=%s base=%s posBuff=%s negBuff=%s (raw stat=%s)",
+                num(effective), num(base), posText, num(negBuff), num(statVal))
         end)
     end
 
@@ -476,9 +488,15 @@ local function format(self, s, out)
     hitLine(self, out, "hit ranged", h.rangedRating, h.rangedModifier)
     hitLine(self, out, "hit spell", h.spellRating, h.spellModifier)
     out:Result("haste melee", st.hasteMelee, pct)
+    -- Camelot/PaperDollFrameStats.lua:193-194 displays baseRangedHaste + ammoHaste, whereas ranged attack
+    -- speed multiplies (1 + base/100) * (1 + quiver/100); report both so readers have exact UI and combat values.
     out:Result("haste ranged", st.hasteRanged, function(_, values)
-        return string.format("%s (base %s + quiver %s)", pct(type(values[1]) == "number" and type(values[2]) == "number"
-            and values[1] + values[2] or nil), pct(values[1]), pct(values[2]))
+        local base, quiver = values[1], values[2]
+        local uiSum = type(base) == "number" and type(quiver) == "number" and (base + quiver) or nil
+        local effective = type(base) == "number" and type(quiver) == "number"
+            and (((1 + base / 100) * (1 + quiver / 100) - 1) * 100) or nil
+        return string.format("UI sum %s / effective multiplicative %s (base %s, quiver %s)",
+            pct(uiSum), pct(effective), pct(base), pct(quiver))
     end)
     out:Result("haste spell", st.hasteSpell, pct)
     out:Result("expertise", st.expertise, function(_, values)
@@ -511,8 +529,13 @@ local function format(self, s, out)
     end
     out:Result("spell healing", st.spellHealing, num)
     out:Result("spell penetration", st.spellPenetration, num)
+    -- Camelot/PaperDollFrameStats.lua:302-308 displays GetManaRegen() * 5 (per 5 seconds).
     out:Result("mana regen", st.manaRegen, function(_, values)
-        return string.format("base=%s casting=%s (per second)", num(values[1]), num(values[2]))
+        local base, casting = values[1], values[2]
+        local base5 = type(base) == "number" and num(base * 5) or self:Fmt(base)
+        local casting5 = type(casting) == "number" and num(casting * 5) or self:Fmt(casting)
+        return string.format("base=%s casting=%s per sec (UI per 5s: %s / casting %s)",
+            num(base), num(casting), base5, casting5)
     end)
 end
 

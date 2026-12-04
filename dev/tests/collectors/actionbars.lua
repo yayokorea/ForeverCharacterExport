@@ -102,19 +102,25 @@ end
 Tests["collector.actionbars.pet_bar"] = function()
     local pet = {
         [1] = { "PET_ACTION_ATTACK", "Interface\\Icons\\x", true, false, false, false },
+        [3] = { "PET_ACTION_FOLLOW", "Interface\\Icons\\f", true, true, false, false },
         [4] = { "Growl", "Interface\\Icons\\y", false, false, true, true, 2649 },
+        [8] = { "PET_MODE_ASSIST", "Interface\\Icons\\a", true, true, false, false },
     }
     WithGlobals(barGlobals({}, {
         UnitExists = function() return true end,
         PET_ACTION_ATTACK = "Attack",
+        PET_ACTION_FOLLOW = "Follow",
+        PET_MODE_ASSIST = "Assist",
         GetPetActionInfo = function(slot)
             local row = pet[slot]
             if row then return unpack(row, 1, 7) end
         end,
     }), function()
         local text = run()
-        has(text, "pet slot 1: Attack token=true")
+        has(text, "pet slot 1: Attack token=true\n")
+        has(text, "pet slot 3: Follow token=true active")
         has(text, "pet slot 4: Growl (spellID 2649) autocast=on")
+        has(text, "pet slot 8: Assist token=true active")
         hasNot(text, "pet slot 2:")
     end)
 end

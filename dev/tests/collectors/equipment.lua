@@ -280,3 +280,48 @@ Tests["collector.equipment.stats_effects_and_item_string_survive_summary_and_ful
         assert(string.find(full, "Set: Adds a set benefit.", 1, true))
     end)
 end
+
+Tests["collector.equipment.forever_tooltip_binding_reqlevel_ammo_and_slot_breakdown"] = function()
+    local items = {
+        [5] = { id = 101, name = "Chest of Test", tex = 2, quality = 3, dur = { 45, 100 }, ilvl = 20 },
+        [6] = { id = 102, name = "Starter Shirt", tex = 3, quality = 1, ilvl = 1 },
+        [21] = { id = 200, name = "Big Polearm", tex = 4, quality = 2, dur = { 50, 50 }, ilvl = 20 },
+        [0] = { id = 2515, name = "Sharp Arrow", tex = 6, quality = 1, count = 1363 },
+    }
+    local env = world(items)
+    env.GetInventoryItemLink = function(_, slot)
+        if slot == 0 then return nil end -- Forever AmmoSlot has no item link
+        local item = items[slot]
+        return item and link(item.id, item.name) or nil
+    end
+    env.C_Item.GetItemNameByID = function(id) if id == 2515 then return "Sharp Arrow" end end
+    env.C_Item.GetItemInfoInstant = function(id)
+        if id == 200 then return id, "Weapon", "Polearms", "INVTYPE_2HWEAPON", 1, 2, 6 end
+        return id, "Armor", "Leather", "INVTYPE_CHEST", 1, 4, 2
+    end
+    env.C_Item.GetItemSpell = function() return nil end
+    env.C_Item.GetItemStats = function() return { ITEM_MOD_AGILITY_SHORT = 4 } end
+    env.C_TooltipInfo = { GetInventoryItem = function(_, slot)
+        if slot == 5 then
+            return { lines = {
+                { type = 22, leftText = "Chest of Test" },
+                { type = 20, leftText = "Soulbound" },
+                { type = 43, leftText = "Requires Level 14" },
+            } }
+        end
+        return { lines = { { type = 22, leftText = "Item" } } }
+    end }
+    WithGlobals(env, function()
+        local section, text = run()
+        assert(string.find(text, "Slot breakdown: combat 2/16, cosmetic (Shirt/Tabard) 1/2 "
+            .. "(off-hand unavailable with 2H weapon)", 1, true), text)
+        assert(string.find(text, "Soulbound", 1, true), text)
+        assert(string.find(text, "Requires Level 14", 1, true), text)
+        assert(string.find(text, "Ammo: Sharp Arrow (2515)  quality=1 (Common)  count=1363 (shared with bag ammo stock)",
+            1, true), text)
+        assert(not string.find(text, "Item spell: <not_collected", 1, true), text)
+        assert(not string.find(text, "Stats: <not_collected: item link unavailable>", 1, true), text)
+        assert(section.slots[5].spell.status == "empty")
+        assert(section.ammo.stats.status == "empty" and section.ammo.stats.info == true)
+    end)
+end

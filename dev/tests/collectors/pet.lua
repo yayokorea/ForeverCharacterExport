@@ -28,7 +28,7 @@ local function petBook()
     }
 end
 
-local function spellApis(book)
+local function spellApis(book, autoCast)
     return {
         Enum = PET_BANK,
         C_SpellBook = {
@@ -36,6 +36,11 @@ local function spellApis(book)
             GetSpellBookItemInfo = function(slot, bank)
                 check(bank == 1, "pet bank expected")
                 return book[slot]
+            end,
+            GetSpellBookItemAutoCast = autoCast or function(slot, bank)
+                check(bank == 1, "pet bank expected")
+                if slot == 4 then return true, true end
+                return false, false
             end,
         },
     }
@@ -113,14 +118,14 @@ Tests["collector.pet.normal"] = function()
         check(has(text, "dead or ghost: false"), text)
         check(has(text, "experience (GetPetExperience): 40 / 120"), text)
         check(has(text, "loyalty (GetPetLoyalty): 충성"), text)
-        check(has(text, "total=5 used=2"), text)
+        check(has(text, "total=5 used=2 remaining=3"), text)
         check(has(text, "happiness=3 damagePercentage=100 loyaltyRate=1"), text)
         check(has(text, "food types (GetPetFoodTypes): 고기, 생선"), text)
         check(has(text, "entries: 4 (command 1, stance 1, ability 1, passive 1)"), text)
         check(has(text, 'slot 1: [command] 공격 (actionID 117440514) subName="소환수 명령" itemType=3'), text)
         check(has(text, "slot 2: [passive] 공격 속도 증가 IV (spellID 1263104, actionID 18040320) subName=\"\""), text)
         check(has(text, "slot 3: [stance] 공격적"), text)
-        check(has(text, 'slot 4: [ability] 포효 (spellID 2649, actionID 3238005337) subName="1 레벨"'), text)
+        check(has(text, 'slot 4: [ability] 포효 (spellID 2649, actionID 3238005337) subName="1 레벨" itemType=3 autoCast=on'), text)
         check(not has(text, "stable level 9"), text)
         check(has(text, "slot 2: 곰 (곰) | stable level 12"), text)
         check(has(text, "stable slots (GetNumStableSlots): 2"), text)
@@ -139,10 +144,50 @@ Tests["collector.pet.stable_level_and_named_abilities_keep_their_stable_source"]
     }, function(section, text)
         check(has(text, "level (live pet): 9") and has(text, "stable level 8"), text)
         check(has(text, "Stable source: stable data, freshness unknown"), text)
-        check(has(text, "abilities: Claw, <not_collected: 1 names unavailable>"), text)
+        check(has(text, "family/learnable abilities (not necessarily trained): Claw, <not_collected: 1 names unavailable>"), text)
         check(not has(text, "45671") and not has(text, "45672"), text)
         check(section.stable.pets[1].info.values[1].petAbilities[1] == 45671, "raw stable ability ID")
         check(section.stable.abilityNames[45671].values[1] == "Claw", "raw name lookup")
+    end)
+end
+
+Tests["collector.pet.forever_stable_rank_grouping_autocast_and_training_points"] = function()
+    local book = {
+        row({ actionID = 1, name = "물기", spellID = 17255, subName = "2 레벨" }),
+        row({ actionID = 2, name = "할퀴기", spellID = 16829, subName = "3 레벨" }),
+        row({ actionID = 3, name = "포효", spellID = 2649, subName = "1 레벨" }),
+    }
+    local api = spellApis(book, function(slot)
+        if slot == 1 then return true, false end
+        if slot == 2 then return true, true end
+        return false, false
+    end)
+    api.C_PetInfo = {
+        GetPetLoyalty = function() return "충성" end,
+        GetPetHappiness = function() return 3, 125, 1 end,
+        GetPetTrainingPoints = function() return 95, 33 end,
+        GetPetFoodTypes = function() return { "고기" } end,
+    }
+    api.C_Spell = { GetSpellName = function(id)
+        if id <= 108 then return "물기" end
+        return "할퀴기"
+    end }
+    api.C_StableInfo = {
+        IsAtStableMaster = function() return false end,
+        GetNumStableSlots = function() return 1 end,
+        GetNumStablePets = function() return 0 end,
+        GetStablePetInfo = function(index)
+            if index == 1 then
+                return stablePet({ petAbilities = { 101, 102, 103, 201, 202 } })
+            end
+        end,
+    }
+    run(api, function(_, text)
+        check(has(text, "total=95 used=33 remaining=62"), text)
+        check(has(text, "물기 (spellID 17255") and has(text, "autoCast=off"), text)
+        check(has(text, "할퀴기 (spellID 16829") and has(text, "autoCast=on"), text)
+        check(has(text, "포효 (spellID 2649") and has(text, "autoCast=not allowed"), text)
+        check(has(text, "family/learnable abilities (not necessarily trained): 물기 x3, 할퀴기 x2"), text)
     end)
 end
 

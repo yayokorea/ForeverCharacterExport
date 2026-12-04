@@ -132,34 +132,54 @@ local function readIdentity(self, entry, isAmmo)
     return slot
 end
 
+local function tooltipHasUseSpell(self, tooltip)
+    local data = self:Val(tooltip)
+    if type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+    for _, row in ipairs(data.lines) do
+        -- TooltipInfoSharedDocumentation.lua: ItemSpellTriggerLearn=38, ItemSpellTriggerOnUse=44.
+        if type(row) == "table" and (row.type == 38 or row.type == 44) then return true end
+    end
+    return false
+end
+
 local function readDetails(self, slot, previous)
     local function needs(key)
         local prior = previous and previous[key]
-        if prior and (prior.status == "ok" or prior.status == "unsupported") then
+        if prior and (prior.status == "ok" or prior.status == "unsupported" or prior.status == "empty") then
             slot[key] = prior
             return false
         end
         return true
     end
     local link = self:Val(slot.link)
+    if needs("tooltip") then
+        slot.tooltip = self:ReadTooltipLines("C_TooltipInfo.GetInventoryItem", "player", slot.slotID)
+    end
     if needs("stats") then
-        slot.stats = type(link) == "string" and self:Probe("C_Item.GetItemStats", link)
-            or self:State("not_collected", "item link unavailable")
-        if returnedNothing(slot.stats) then
-            slot.stats = resultState(self, slot.stats, "not_collected", "item stats unavailable")
-        elseif slot.stats.status == "ok" and type(self:Val(slot.stats)) ~= "table" then
-            slot.stats = resultState(self, slot.stats, "error", "unexpected item stats")
+        if slot.isAmmo and returnedNothing(slot.link) then
+            slot.stats = self:State("empty", "ammo slot has no item link; see tooltip")
+            slot.stats.info = true
+        else
+            slot.stats = type(link) == "string" and self:Probe("C_Item.GetItemStats", link)
+                or self:State("not_collected", "item link unavailable")
+            if returnedNothing(slot.stats) then
+                slot.stats = resultState(self, slot.stats, "not_collected", "item stats unavailable")
+            elseif slot.stats.status == "ok" and type(self:Val(slot.stats)) ~= "table" then
+                slot.stats = resultState(self, slot.stats, "error", "unexpected item stats")
+            end
         end
     end
     if needs("spell") then
         slot.spell = slot.itemID and self:Probe("C_Item.GetItemSpell", slot.itemID)
             or self:State("not_collected", "item ID unavailable")
         if returnedNothing(slot.spell) then
-            slot.spell = resultState(self, slot.spell, "not_collected", "item spell unavailable")
+            if tooltipHasUseSpell(self, slot.tooltip) == false then
+                slot.spell = resultState(self, slot.spell, "empty",
+                    "no on-use item spell returned; tooltip has no Use/Learn trigger")
+            else
+                slot.spell = resultState(self, slot.spell, "not_collected", "item spell unavailable")
+            end
         end
-    end
-    if needs("tooltip") then
-        slot.tooltip = self:ReadTooltipLines("C_TooltipInfo.GetInventoryItem", "player", slot.slotID)
     end
     local spellID = self:Val(slot.spell, 2)
     if type(spellID) == "number" and spellID > 0 and needs("spellDescription") then
@@ -247,7 +267,7 @@ local function sameItem(self, first, second)
 end
 
 local function needsRetry(result)
-    return not result or (result.status ~= "ok" and result.status ~= "unsupported")
+    return not result or (result.status ~= "ok" and result.status ~= "unsupported" and result.status ~= "empty")
 end
 
 local function capturedEquipment(report)
@@ -373,10 +393,10 @@ local function statsText(stats)
     return table.concat(parts, ", ")
 end
 
--- TooltipInfoSharedDocumentation.lua, pinned TooltipDataLineType values.
+-- TooltipInfoSharedDocumentation.lua:54,77 (ItemBinding=20, UsageRequirement=43) and pinned TooltipDataLineType values.
 local ITEM_LINES = {
-    [3] = true, [9] = true, [10] = true, [15] = true, [30] = true,
-    [38] = true, [44] = true, [45] = true, [46] = true,
+    [3] = true, [9] = true, [10] = true, [15] = true, [20] = true, [30] = true,
+    [38] = true, [43] = true, [44] = true, [45] = true, [46] = true,
 }
 
 local function itemName(slot)
@@ -433,10 +453,14 @@ local function itemDetailLines(slot, full, fields, seenDescriptions)
         local modifiers = modifierText(slot.itemString)
         if modifiers then lines[#lines + 1] = "Modifiers: " .. modifiers end
     end
-    add("stats", "Stats: ", function(values) return statsText(values[1]) end)
-    add("spell", "Item spell: ", function(values)
-        return Addon:Fmt(values[1]) .. " (" .. Addon:Fmt(values[2]) .. ")"
-    end)
+    if not (slot.isAmmo and slot.stats and slot.stats.info) then
+        add("stats", "Stats: ", function(values) return statsText(values[1]) end)
+    end
+    if not (slot.spell and slot.spell.status == "empty") then
+        add("spell", "Item spell: ", function(values)
+            return Addon:Fmt(values[1]) .. " (" .. Addon:Fmt(values[2]) .. ")"
+        end)
+    end
     add("spellDescription", "Effect: ", function(values)
         local spellID = Addon:Val(slot.spell, 2)
         local prior = seenDescriptions and seenDescriptions[spellID]
@@ -464,7 +488,9 @@ local function itemDetailLines(slot, full, fields, seenDescriptions)
         end
     end
     if full and not fields then
-        local raw = slot.itemString or Addon:Describe(slot.link) or "<not_collected: item string unavailable>"
+        local raw = slot.itemString
+            or (slot.isAmmo and returnedNothing(slot.link) and "<empty: ammo slot has no item link>")
+            or Addon:Describe(slot.link) or "<not_collected: item string unavailable>"
         lines[#lines + 1] = "Item string: " .. raw
     end
     return lines
@@ -479,7 +505,7 @@ local function slotLine(slot)
         parts[#parts + 1] = field("link", slot.link)
     end
     if slot.isAmmo then
-        parts[#parts + 1] = field("count", slot.count)
+        parts[#parts + 1] = field("count", slot.count) .. " (shared with bag ammo stock)"
         return header .. ": " .. table.concat(parts, "  ")
     end
     parts[#parts + 1] = field("ilvl", slot.itemLevel)
@@ -513,6 +539,26 @@ local function render(_, section, out, report)
     local s = section.summary or {}
     out:Add(string.format("Equipped %d/%d slots, empty %d, unresolved %d",
         s.equipped or 0, s.total or 0, s.empty or 0, s.unresolved or 0))
+    local combatEquipped, cosmeticEquipped, mainHand2H, offHandEmpty = 0, 0, false, false
+    for _, slot in ipairs(section.slots or {}) do
+        if slot.slotName == "ShirtSlot" or slot.slotName == "TabardSlot" then
+            if slot.occupied == true then cosmeticEquipped = cosmeticEquipped + 1 end
+        else
+            if slot.occupied == true then combatEquipped = combatEquipped + 1 end
+            if slot.slotName == "MainHandSlot" and slot.occupied == true
+                and Addon:Val(slot.itemType, 4) == "INVTYPE_2HWEAPON" then
+                mainHand2H = true
+            elseif slot.slotName == "SecondaryHandSlot" and slot.occupied == false then
+                offHandEmpty = true
+            end
+        end
+    end
+    local combatTotal = (mainHand2H and offHandEmpty) and 16 or 17
+    if (s.total or 0) > 0 then
+        out:Add(string.format("Slot breakdown: combat %d/%d, cosmetic (Shirt/Tabard) %d/2%s",
+            combatEquipped, combatTotal, cosmeticEquipped,
+            (mainHand2H and offHandEmpty) and " (off-hand unavailable with 2H weapon)" or ""))
+    end
     if s.lowestPct then
         out:Add(string.format("Lowest durability %d%% (%s), broken items %d",
             math.floor(s.lowestPct), s.lowestSlot, s.broken))

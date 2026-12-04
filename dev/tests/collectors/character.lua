@@ -123,12 +123,12 @@ Tests["collector.character.normal"] = function()
         has(text, "primary power max: 1000")
         has(text, "guild: Guild | rank Officer (rank index 1")
         has(text, "in combat (lockdown): false")
-        -- Every primary stat is printed by name with its actual, base, and delta values, and the ranged stats are present.
-        has(text, "strength: actual=121 base=101 delta=20")
-        has(text, "agility: actual=122 base=102")
-        has(text, "stamina: actual=123")
-        has(text, "intellect: actual=124")
-        has(text, "spirit: actual=125")
+        -- Every primary stat prints effective, unbuffed base (stat - posBuff - negBuff), posBuff, negBuff, raw stat.
+        has(text, "strength: effective=121 base=82 posBuff=+20 negBuff=-1 (raw stat=101)")
+        has(text, "agility: effective=122 base=83 posBuff=+20 negBuff=-1 (raw stat=102)")
+        has(text, "stamina: effective=123")
+        has(text, "intellect: effective=124")
+        has(text, "spirit: effective=125")
         has(text, "armor: effective=900 baseline=100 real=800 bonus=100")
         has(text, "melee attack power: effective=108 base=100 posBuff=10 negBuff=-2")
         has(text, "ranged attack power: effective=315 base=300 posBuff=20 negBuff=-5")
@@ -140,25 +140,33 @@ Tests["collector.character.normal"] = function()
         has(text, "hit melee: 7.00% (rating bonus 6.00% + modifier 1.00%)")
         has(text, "hit ranged: 9.00% (rating bonus 7.00% + modifier 2.00%)")
         has(text, "hit spell: 11.00% (rating bonus 8.00% + modifier 3.00%)")
-        has(text, "haste ranged: 5.00% (base 2.00% + quiver 3.00%)")
+        has(text, "haste ranged: UI sum 5.00% / effective multiplicative 5.06% (base 2.00%, quiver 3.00%)")
         has(text, "expertise: mainhand=1.00% offhand=2.00% ranged=3.00%")
         has(text, "dodge: 6.50%")
         has(text, "spell power by school: school 2=20, school 3=30, school 4=40, school 5=50, school 6=60, school 7=70")
-        has(text, "mana regen: base=4 casting=2")
+        has(text, "mana regen: base=4 casting=2 per sec (UI per 5s: 20 / casting 10)")
         assert(not string.find(text, "main stat", 1, true), "no main stat label may be printed")
     end)
 end
 
 Tests["collector.character.realm_fields_preserve_independent_states"] = function()
+    -- Forever 1.60.1 returns "" for GetRealmName/GetNormalizedRealmName while UnitName("player") carries the realm.
     local text, section = render(fullApis({
         UnitName = function() return "Yayo", "Different Realm" end,
         GetRealmName = function() return "" end,
         GetNormalizedRealmName = function() return "" end,
     }))
-    has(text, "realm: <empty>\nrealm (normalized): <empty>\n")
+    has(text, 'realm: Different Realm (from UnitName("player"); GetRealmName returned empty string)\n'
+        .. "realm (normalized): <empty>\n")
     assert(section.id.realm.status == "empty" and section.id.realm.values[1] == "")
     assert(section.id.realmNormalized.status == "empty" and section.id.realmNormalized.values[1] == "")
-    assert(not text:find("Different Realm", 1, true))
+
+    text = render(fullApis({
+        UnitName = function() return "Yayo", "" end,
+        GetRealmName = function() return "" end,
+        GetNormalizedRealmName = function() return "" end,
+    }))
+    has(text, "realm: <empty>\nrealm (normalized): <empty>\n")
 
     text = render(fullApis({ GetRealmName = function() end, GetNormalizedRealmName = false }))
     has(text, "realm: <not_collected:")
@@ -217,7 +225,7 @@ Tests["collector.character.restricted_value_keeps_other_stats"] = function()
         has(text, "health: <restricted: API returned a secret or inaccessible value [UnitHealth]>")
         has(text, "agility: <restricted")
         has(text, "crit ranged: <restricted")
-        has(text, "strength: actual=11 base=10")
+        has(text, "strength: effective=11 base=10 posBuff=0 negBuff=0 (raw stat=10)")
         has(text, "crit melee: 5.50%")
         has(text, "armor: effective=900")
     end)
@@ -283,7 +291,7 @@ Tests["collector.character.stat_index_fallback"] = function()
             UnitStat = function(_, index) seen[#seen + 1] = index return 1, 1, 0, 0 end,
         }))
         assert(table.concat(seen, ",") == "1,2,3,4,5", table.concat(seen, ","))
-        has(text, "agility: actual=1 base=1 delta=0")
+        has(text, "agility: effective=1 base=1 posBuff=0 negBuff=0 (raw stat=1)")
         assert(section.statIndex.agility.index == 2 and section.statIndex.agility.source == "UI stat list order")
     end)
 end
@@ -396,5 +404,20 @@ Tests["collector.character.in_combat_note"] = function()
         local text = render(fullApis({ InCombatLockdown = function() return true end }))
         has(text, "in combat (lockdown): true")
         has(text, "note: in combat, so secret-value restrictions may hide stats below")
+    end)
+end
+
+Tests["collector.character.forever_unit_stat_posbuff_and_ranged_haste"] = function()
+    isolated(function()
+        -- Live Forever 1.60.1 Hunter fixture: Agility = (62, 62, 10, 0), GetRangedHaste = (15, 10).
+        local text = render(fullApis({
+            UnitStat = function(_, index)
+                if index == 2 then return 62, 62, 10, 0 end
+                return 36, 36, 3, 0
+            end,
+            GetRangedHaste = function() return 15, 10 end,
+        }))
+        has(text, "agility: effective=62 base=52 posBuff=+10 negBuff=0 (raw stat=62)")
+        has(text, "haste ranged: UI sum 25.00% / effective multiplicative 26.50% (base 15.00%, quiver 10.00%)")
     end)
 end

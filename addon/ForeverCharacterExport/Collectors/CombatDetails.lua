@@ -490,16 +490,26 @@ local function formatPlayer(self, section, out)
     out:Result("Shield block", p.shieldBlock, num)
     out:Result("Shield in off hand", p.offhandHasShield)
     resistLines(self, out, p.resistances)
+    -- Camelot/PaperDollFrameStats.lua:296-308: all four regen APIs return per-second rates; the game UI displays
+    -- them per 5 seconds (* 5), applying a 0.75 standing penalty to GetHealthRegenFromSpirit().
+    local function per5(v)
+        return type(v) == "number" and num(v * 5) or Addon:Fmt(v)
+    end
     out:Result("Health regeneration", p.healthRegen, function(value, values)
-        return string.format("healthRegen=%s combatHealthRegen=%s (raw rates, displayed in game per 5 seconds)",
-            num(value), num(values[2]))
+        return string.format("healthRegen=%s combatHealthRegen=%s per sec (UI per 5s: %s / combat %s)",
+            num(value), num(values[2]), per5(value), per5(values[2]))
     end)
     out:Result("Health regeneration from spirit", p.healthRegenFromSpirit, function(value, values)
-        return string.format("healthRegen=%s combatHealthRegen=%s (raw rates)",
-            num(value), num(values[2]))
+        local stand = type(value) == "number" and num(value * 0.75 * 5) or Addon:Fmt(value)
+        local standCombat = type(values[2]) == "number" and num(values[2] * 0.75 * 5) or Addon:Fmt(values[2])
+        return string.format(
+            "healthRegen=%s combatHealthRegen=%s per sec (UI standing x0.75 per 5s: %s / combat %s; "
+                .. "sitting per 5s: %s / combat %s)",
+            num(value), num(values[2]), stand, standCombat, per5(value), per5(values[2]))
     end)
     out:Result("Mana regeneration from spirit", p.manaRegenFromSpirit, function(value, values)
-        return string.format("powerRegen=%s combatPowerRegen=%s (raw rates)", num(value), num(values[2]))
+        return string.format("powerRegen=%s combatPowerRegen=%s per sec (UI per 5s: %s / combat %s)",
+            num(value), num(values[2]), per5(value), per5(values[2]))
     end)
 end
 

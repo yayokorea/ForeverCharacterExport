@@ -172,6 +172,8 @@ local function petLine(self, entry)
     if token and name == raw then text = text .. " <not_collected: token key has no global text>" end
     if v[7] ~= nil then text = text .. " (spellID " .. self:Fmt(v[7]) .. ")" end
     if token then text = text .. " token=" .. self:Fmt(v[3]) end
+    -- v[4] is isActive (PetActionBar.lua:110,354): marks the active pet stance/command.
+    if v[4] and v[4] ~= 0 then text = text .. " active" end
     if v[5] and v[5] ~= 0 then text = text .. " autocast=" .. (v[6] and v[6] ~= 0 and "on" or "off") end
     return text
 end
