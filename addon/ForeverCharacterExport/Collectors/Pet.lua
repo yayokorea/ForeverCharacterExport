@@ -15,9 +15,18 @@ local _, Addon = ...
 --     GetNumStableSlots :97 :354 :383; slot 1 is the current pet (CURRENT_PET_SLOT :2), unlocked stable slots are
 --     2..numSlots+1 (:354); a nil PetInfo is shown as an empty slot (:361-363). Camelot StableUI does not render
 --     PetInfo.petAbilities, which in Forever lists all learnable family spell ranks rather than trained spells.
---   .../StableInfoDocumentation.lua: GetNumStablePets, IsAtStableMaster :112, PetInfo struct (ability IDs).
---   StableUI refreshes the slots on PET_STABLE_UPDATE. PetInfo has no timestamp or freshness flag.
+--   .../StableInfoDocumentation.lua: GetNumStablePets, IsAtStableMaster :112, PetInfo struct (ability IDs),
+--     PET_STABLE_SHOW :201, PET_STABLE_UPDATE :207 (Blizzard_StableUI.lua:9-10).
+--   PetInfo has no timestamp or freshness flag; record session observation times from PET_STABLE_SHOW/UPDATE.
 local NO_VALUE = "returned no value"
+
+local function recordStableEvent(self, event)
+    self.petStableEvent = event
+    self.petStableObservedAt = self:Now()
+end
+
+Addon:On("PET_STABLE_SHOW", recordStableEvent)
+Addon:On("PET_STABLE_UPDATE", recordStableEvent)
 
 local function isCount(value)
     return type(value) == "number" and value >= 0 and value % 1 == 0
@@ -100,7 +109,11 @@ local function collectStable(self, section)
     stable.numSlots = self:Probe("C_StableInfo.GetNumStableSlots")
     stable.numPets = self:Probe("C_StableInfo.GetNumStablePets")
     local atMaster = self:Val(stable.atMaster, 1)
-    stable.source = atMaster == true and "stable master" or "stable data, freshness unknown"
+    stable.observedAt = self.petStableObservedAt
+    stable.observedEvent = self.petStableEvent
+    stable.source = atMaster == true and "stable master"
+        or (type(stable.observedAt) == "number" and "stable data (observed this session)"
+            or "stable data, freshness unknown")
     local numSlots = self:Val(stable.numSlots, 1)
     local last = 1
     if stable.numSlots.status ~= "ok" then
@@ -372,7 +385,13 @@ local function formatStable(self, section, out)
         out:Add("stable: <not_collected: no stable data>")
         return
     end
-    out:Add("Stable source: " .. (stable.source or "stable data, freshness unknown"))
+    local source = stable.source or "stable data, freshness unknown"
+    if source ~= "stable master" and type(stable.observedAt) == "number" then
+        local event = type(stable.observedEvent) == "string" and stable.observedEvent or "PET_STABLE_UPDATE"
+        source = "stable data (last " .. event .. " " .. self:Date(stable.observedAt) .. ", "
+            .. self:Age(stable.observedAt) .. ")"
+    end
+    out:Add("Stable source: " .. source)
     if stable.atMaster.status ~= "ok" then out:Result("at stable master", stable.atMaster) end
     out:Result("stable slots (GetNumStableSlots)", stable.numSlots)
     out:Result("stabled pets (GetNumStablePets)", stable.numPets)

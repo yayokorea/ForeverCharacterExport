@@ -391,3 +391,51 @@ Tests["collector.pet.stable_slot_count_is_validated"] = function()
         check(section.stable.traversal.status == "error" and #section.stable.pets == 1, "invalid count reads slot 1 only")
     end)
 end
+
+Tests["collector.pet.stable_freshness_tracks_show_and_update_events"] = function()
+    check(type(Addon.handlers.PET_STABLE_SHOW) == "table" and type(Addon.handlers.PET_STABLE_UPDATE) == "table",
+        "PET_STABLE_SHOW and PET_STABLE_UPDATE must be registered")
+    local now = 1000
+    local ok, err = pcall(function()
+        Addon.petStableObservedAt, Addon.petStableEvent = nil, nil
+        run({ GetServerTime = function() return now end }, function(_, text)
+            check(has(text, "Stable source: stable data, freshness unknown"), text)
+        end)
+        WithGlobals({ GetServerTime = function() return now end }, function()
+            Addon.Dispatch(nil, "PET_STABLE_SHOW")
+        end)
+        now = 1900 -- 15 minutes later
+        run({ GetServerTime = function() return now end }, function(section, text)
+            check(section.stable.observedAt == 1000 and section.stable.observedEvent == "PET_STABLE_SHOW",
+                "records PET_STABLE_SHOW timestamp")
+            check(has(text, "Stable source: stable data (last PET_STABLE_SHOW "), text)
+            check(has(text, "15m ago)"), text)
+        end)
+        now = 1850
+        WithGlobals({ GetServerTime = function() return now end }, function()
+            Addon.Dispatch(nil, "PET_STABLE_UPDATE")
+        end)
+        now = 1900 -- 50 seconds later
+        run({ GetServerTime = function() return now end }, function(section, text)
+            check(section.stable.observedAt == 1850 and section.stable.observedEvent == "PET_STABLE_UPDATE",
+                "records PET_STABLE_UPDATE timestamp")
+            check(has(text, "Stable source: stable data (last PET_STABLE_UPDATE "), text)
+            check(has(text, "50s ago)"), text)
+        end)
+        -- While talking to the stable master, source stays "stable master".
+        local atMaster = mocks().C_StableInfo
+        atMaster.IsAtStableMaster = function() return true end
+        run({ GetServerTime = function() return now end, C_StableInfo = atMaster }, function(_, text)
+            check(has(text, "Stable source: stable master\n"), text)
+        end)
+        -- Missing GetServerTime falls back to freshness unknown.
+        WithGlobals({ GetServerTime = function() end }, function()
+            Addon.Dispatch(nil, "PET_STABLE_UPDATE")
+        end)
+        run({ GetServerTime = function() end }, function(_, text)
+            check(has(text, "Stable source: stable data, freshness unknown"), text)
+        end)
+    end)
+    Addon.petStableObservedAt, Addon.petStableEvent = nil, nil
+    if not ok then error(err, 0) end
+end
