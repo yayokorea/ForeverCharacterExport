@@ -1,9 +1,11 @@
 local _, Addon = ...
 
 -- Trait tree of the active spec group.
+-- Evidence (references/upstream-71139/Interface/AddOns/):
 --   C_SpecializationInfo.GetActiveSpecGroup / GetCombatConfigIDForSpecGroup  (Camelot ClassTalents frame :112,:120)
 --   C_Traits.GetConfigInfo / GetTreeNodes / GetNodeInfo / GetEntryInfo / GetDefinitionInfo / GetTreeCurrencyInfo
---     (SharedTraitsDocumentation.lua; the UI calls them in Blizzard_SharedTalentFrame.lua:1219,1210,1359)
+--     (SharedTraitsDocumentation.lua:1093-1156 TraitNodeInfo/TraitOutEdgeInfo;
+--      Blizzard_SharedTalentFrame.lua:1219,1210,1359)
 --   C_Spell.GetSpellName(spellID) (SpellDocumentation.lua:518; Blizzard_SharedTalentUtil.lua:63)
 -- "Points spent / available" come from the tree currency (TreeCurrencyInfo.spent / .quantity, as the UI reads them in
 -- Blizzard_SharedTalentUtil.lua:148-155), never from counting nodes.
@@ -37,6 +39,32 @@ local function pickEntryID(info)
     end
 end
 
+-- Resolves one entryID into definition -> spellID -> spell name.
+local function resolveEntry(self, configID, entryID)
+    local out = { entryID = entryID }
+    out.entry = self:Probe("C_Traits.GetEntryInfo", configID, entryID)
+    local entry = self:Val(out.entry)
+    if type(entry) ~= "table" then return out end
+    if isNumber(entry.subTreeID) then out.subTreeID = entry.subTreeID end
+    if not isNumber(entry.definitionID) then
+        if not out.subTreeID then
+            out.definition = self:State("not_collected", "entry has no definitionID")
+        end
+        return out
+    end
+    out.definitionID = entry.definitionID
+    out.definition = self:Probe("C_Traits.GetDefinitionInfo", entry.definitionID)
+    local definition = self:Val(out.definition)
+    if type(definition) ~= "table" then return out end
+    out.overrideName = type(definition.overrideName) == "string" and definition.overrideName ~= ""
+        and definition.overrideName or nil
+    if isNumber(definition.spellID) then
+        out.spellID = definition.spellID
+        out.spellName = self:Probe("C_Spell.GetSpellName", definition.spellID)
+    end
+    return out
+end
+
 -- Resolves the talent of one purchased node: entry -> definition -> spellID -> spell name. Every step is its own
 -- Probe so one failing lookup keeps the numeric IDs that were already found.
 local function resolveNode(self, configID, node, info)
@@ -45,33 +73,47 @@ local function resolveNode(self, configID, node, info)
         node.entry = self:State("not_collected", "node has no identifiable purchased entry")
         return
     end
-    node.entryID = entryID
-    node.entry = self:Probe("C_Traits.GetEntryInfo", configID, entryID)
-    local entry = self:Val(node.entry)
-    if type(entry) ~= "table" then return end
-    if isNumber(entry.subTreeID) then
-        node.subTreeID = entry.subTreeID
-    end
-    if not isNumber(entry.definitionID) then
-        if not node.subTreeID then
-            node.definition = self:State("not_collected", "entry has no definitionID")
+    local resolved = resolveEntry(self, configID, entryID)
+    node.entryID = resolved.entryID
+    node.entry = resolved.entry
+    node.subTreeID = resolved.subTreeID
+    node.definitionID = resolved.definitionID
+    node.definition = resolved.definition
+    node.overrideName = resolved.overrideName
+    node.spellID = resolved.spellID
+    node.spellName = resolved.spellName
+end
+
+-- In full preset, resolve uninvested nodes (rank == 0) using their entryIDs and visibleEdges.
+local function resolveUninvestedNode(self, configID, node, info)
+    if info.canPurchaseRank == true then node.canPurchaseRank = true end
+    if type(info.visibleEdges) == "table" and #info.visibleEdges > 0 then
+        local edges = {}
+        for _, edge in ipairs(info.visibleEdges) do
+            if type(edge) == "table" and isNumber(edge.targetNode) then
+                edges[#edges + 1] = edge.targetNode
+            end
         end
-        return
+        if #edges > 0 then node.edgeTargets = edges end
     end
-    node.definitionID = entry.definitionID
-    node.definition = self:Probe("C_Traits.GetDefinitionInfo", entry.definitionID)
-    local definition = self:Val(node.definition)
-    if type(definition) ~= "table" then return end
-    node.overrideName = type(definition.overrideName) == "string" and definition.overrideName ~= ""
-        and definition.overrideName or nil
-    if isNumber(definition.spellID) then
-        node.spellID = definition.spellID
-        node.spellName = self:Probe("C_Spell.GetSpellName", definition.spellID)
+    local entryIDs = type(info.entryIDs) == "table" and info.entryIDs or {}
+    if #entryIDs == 0 then return end
+    node.entries = {}
+    for _, entryID in ipairs(entryIDs) do
+        if isNumber(entryID) then
+            node.entries[#node.entries + 1] = resolveEntry(self, configID, entryID)
+        end
     end
 end
 
+local function effectivePreset(self)
+    local character = self.GetCharacterPreset and self:GetCharacterPreset() or nil
+    if character then return character end
+    return self.GetPreset and self:GetPreset() or nil
+end
+
 Addon:RegisterCollector("talents", function(self)
-    local section = {}
+    local section = { includeUninvested = effectivePreset(self) == "full" or nil }
     local group = self:Read(section, "activeGroup", "C_SpecializationInfo.GetActiveSpecGroup")
     if not isNumber(group) then
         section.traversal = self:State("not_collected", "active spec group unavailable; not evidence of zero talents")
@@ -108,6 +150,8 @@ Addon:RegisterCollector("talents", function(self)
                     node.ranksPurchased = isNumber(info.ranksPurchased) and info.ranksPurchased or nil
                     if rank > 0 then
                         resolveNode(self, configID, node, info)
+                    elseif section.includeUninvested then
+                        resolveUninvestedNode(self, configID, node, info)
                     end
                 elseif node.info.status == "ok" then
                     node.info = self:State("error", "node info lacks numeric currentRank/ranksPurchased")
@@ -136,7 +180,7 @@ end, function(self, section, out)
     -- Pass 1: node/currency totals.
     local spent, available, currencyOk = 0, 0, true
     local currencyProblem
-    local purchased, unreadable, totalNodes, totalRead = {}, {}, 0, 0
+    local purchased, uninvested, unreadable, totalNodes, totalRead = {}, {}, {}, 0, 0
     for _, tree in ipairs(section.trees or {}) do
         local currencies = self:Val(tree.currency)
         local counted = 0
@@ -158,7 +202,11 @@ end, function(self, section, out)
             totalNodes = totalNodes + 1
             if isNumber(node.rank) then
                 totalRead = totalRead + 1
-                if node.rank > 0 then purchased[#purchased + 1] = { tree = tree, node = node } end
+                if node.rank > 0 then
+                    purchased[#purchased + 1] = { tree = tree, node = node }
+                else
+                    uninvested[#uninvested + 1] = { tree = tree, node = node }
+                end
             else
                 unreadable[#unreadable + 1] = { tree = tree, node = node }
             end
@@ -229,6 +277,57 @@ end, function(self, section, out)
             if node.spellID then text = text .. " (spellID " .. node.spellID .. ")" end
             if node.subTreeID then text = text .. " (subTreeID " .. node.subTreeID .. ")" end
             if node.entryID then text = text .. " [entry " .. node.entryID .. "]" end
+            out:Add(text)
+        end
+    end
+    if section.includeUninvested and #uninvested > 0 then
+        local function formatEntryLabel(entry)
+            local name = entry.overrideName
+            if not name then
+                local resolved = self:Val(entry.spellName)
+                if type(resolved) == "string" and resolved ~= "" then name = resolved end
+            end
+            local label
+            if name then
+                label = self:Clean(name)
+            elseif entry.spellID then
+                local resolvedTag = entry.spellName and entry.spellName.status ~= "not_collected"
+                local tag = resolvedTag and self:Describe(entry.spellName)
+                label = tag or "<not_collected: spell name not cached>"
+            elseif entry.subTreeID then
+                label = "sub tree selection"
+            else
+                label = self:Describe(entry.definition) or self:Describe(entry.entry)
+                    or "<not_collected: name unresolved>"
+            end
+            if entry.spellID then label = label .. " (spellID " .. entry.spellID .. ")" end
+            return label
+        end
+        out:Add("uninvested talents: " .. #uninvested .. " nodes")
+        for _, item in ipairs(uninvested) do
+            local node = item.node
+            local labels = {}
+            for _, entry in ipairs(node.entries or {}) do
+                labels[#labels + 1] = formatEntryLabel(entry)
+            end
+            local text = "  uninvested node " .. tostring(node.nodeID) .. " (0/"
+                .. tostring(node.maxRanks or "?") .. ")"
+            if #labels > 0 then text = text .. ": " .. table.concat(labels, " / ") end
+            if node.canPurchaseRank then
+                -- Blizzard_TalentButtonSpend.lua:36 checks nodeInfo.canPurchaseRank and CanAfford().
+                if currencyOk and available > 0 then
+                    text = text .. " [purchasable]"
+                elseif currencyOk then
+                    text = text .. " [unlocked; 0 pts available]"
+                else
+                    text = text .. " [unlocked]"
+                end
+            end
+            if type(node.edgeTargets) == "table" and #node.edgeTargets > 0 then
+                local targets = {}
+                for _, target in ipairs(node.edgeTargets) do targets[#targets + 1] = tostring(target) end
+                text = text .. " [edges -> " .. table.concat(targets, ",") .. "]"
+            end
             out:Add(text)
         end
     end
