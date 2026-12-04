@@ -560,6 +560,7 @@ local function readPvp(self, now)
                     if type(reward) == "table" then
                         block.reward.items[#block.reward.items + 1] = {
                             renownRewardID = reward.renownRewardID, name = reward.name,
+                            toastDescription = reward.toastDescription,
                             description = reward.description, itemID = reward.itemID, spellID = reward.spellID,
                             mountID = reward.mountID, titleMaskID = reward.titleMaskID,
                             isAccountUnlock = reward.isAccountUnlock,
@@ -877,6 +878,7 @@ function F.flyouts(self, block, out, title)
         return
     end
     out:Add("  Flyouts found: " .. block.total .. (block.truncated and " (truncated)" or ""))
+    out:Add("  Note: Flyout slots include unlearned spells that do not appear as top-level spellbook future entries.")
     for _, flyout in ipairs(block.flyouts) do
         local tag = self:Describe(flyout.info)
         local line = "  - " .. nameOf(self, flyout.name) .. " (flyoutID " .. flyout.flyoutID .. ", book slot "
@@ -946,7 +948,7 @@ local function formatSpellCooldowns(self, block, out, nowTag)
         out:Add("    " .. self:Describe(block.unsupported))
     end
     local c = block.counts
-    out:Add("    Spells checked: " .. c.checked .. " | ready: " .. c.ready .. ", on cooldown: " .. c.active
+    out:Add("    Spells checked: " .. c.checked .. " | not on cooldown: " .. c.ready .. ", on cooldown: " .. c.active
         .. ", no value: " .. c.noValue .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors
         .. (c.badShape > 0 and (", unexpected results: " .. c.badShape) or ""))
     out:Add("    Spells with charges: " .. c.chargeSpells .. " (charge data restricted: " .. c.chargesRestricted
@@ -966,7 +968,7 @@ local function formatSpellCooldowns(self, block, out, nowTag)
             local extra = extraFields(self, info)
             if #extra > 0 then text = text .. " | Other fields: " .. table.concat(extra, ",") end
         else
-            text = text .. "ready"
+            text = text .. "not on cooldown"
         end
         if entry.charges then
             text = text .. " | Charge data: " .. self:Fmt(self:Val(entry.charges))
@@ -985,7 +987,7 @@ local function formatItemCooldowns(self, block, out, nowTag)
     head(self, out, "  Equipped items", block)
     local c = block.counts
     out:Add("    Slots: " .. c.slots .. " | empty: " .. c.empty .. ", unresolved: " .. c.unresolved
-        .. ", checked: " .. c.checked .. " (ready: " .. c.ready .. ", on cooldown: " .. c.active
+        .. ", checked: " .. c.checked .. " (not on cooldown: " .. c.ready .. ", on cooldown: " .. c.active
         .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors .. ")")
     for _, entry in ipairs(block.entries) do
         local v = entry.cd.values
@@ -1087,7 +1089,10 @@ function F.pvp(self, block, out, title)
         if reward.level then
             out:Add("  Next reward: rank " .. reward.level)
             for _, item in ipairs(reward.items or {}) do
-                local label = type(item.name) == "string" and item.name ~= "" and self:Clean(item.name) or nil
+                local label = type(item.name) == "string" and item.name ~= "" and self:Clean(item.name)
+                    or (type(item.toastDescription) == "string" and item.toastDescription ~= ""
+                        and (self:Clean(item.toastDescription) .. " (from toastDescription)"))
+                    or nil
                 local text = "    - " .. (label or "<not_collected: name missing>")
                 if type(item.description) == "string" and item.description ~= "" then
                     text = text .. ": " .. self:Clean(item.description)

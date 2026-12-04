@@ -68,6 +68,7 @@ Tests["collector.spells.groups_by_skill_line"] = function()
         local text = run()
         has(text, "skill lines: 5 reported, spells listed: 7, future (not learned, listed separately below): 1, off-spec skipped: 1, "
             .. "unreadable slots: 0, hidden skill lines skipped: 1, off-spec skill lines: 1")
+        has(text, "spell summary: 6 distinct spell names across 6 listed spell entries (1 flyout(s))")
         has(text, "### General (skill line 1, 3 listed)")
         has(text, "Mount Up(Rank 2,id=1)")
         has(text, "Tracking(id=2,passive)")
@@ -77,12 +78,26 @@ Tests["collector.spells.groups_by_skill_line"] = function()
         has(text, "### Beast Mastery (skill line 4, off-spec; 3 items not listed)")
         has(text, "Aspect of Hawk(id=6)")
         -- Future spells are reported in their own block, never inside a skill line's known spells.
-        has(text, "### not yet learned (spellbook future entries, 1)")
+        has(text, "### not yet learned (top-level spellbook future entries, 1; see Planning for flyouts)")
         has(text, "  Future Shot(id=4)")
         assert(not string.find(string.match(text, "(.-)### not yet learned") or "", "Future Shot", 1, true),
             "future spell leaked into known spells")
         lacks(text, "Other Spec Thing")
         lacks(text, "Hidden")
+    end)
+end
+
+Tests["collector.spells.multi_rank_summary_and_no_future_note"] = function()
+    local items = {
+        [1] = spell("Arcane Shot", 3044, { subName = "Rank 1" }),
+        [2] = spell("Arcane Shot", 14281, { subName = "Rank 2" }),
+        [3] = spell("Wing Clip", 2974, { subName = "Rank 1" }),
+    }
+    local lines = { { name = "Hunter", iconID = 1, itemIndexOffset = 0, numSpellBookItems = 3, shouldHide = false } }
+    WithGlobals(fixture({ items = items, lines = lines, itemInfo = function(slot) return items[slot] end }), function()
+        local text = run()
+        has(text, "spell summary: 2 distinct spell names across 3 listed spell entries (1 with multiple ranks)")
+        has(text, "not yet learned: none in top-level spellbook (unlearned flyout spells appear under Planning)")
     end)
 end
 

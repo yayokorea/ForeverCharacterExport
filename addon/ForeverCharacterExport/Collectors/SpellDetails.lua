@@ -59,6 +59,8 @@ local function castLabel(self, tooltip)
     local instant = token("SPELL_CAST_TIME_INSTANT")
     local instantNoMana = token("SPELL_CAST_TIME_INSTANT_NO_MANA")
     local channel = token("SPELL_CAST_CHANNELED")
+    local nextSwing = token("SPELL_ON_NEXT_SWING")
+    local nextSwingNoMana = token("SPELL_ON_NEXT_SWING_NO_MANA")
     local found
     for index, line in ipairs(data.lines) do
         -- Skip the name and stop at typed descriptions. The cast label can share the cost line.
@@ -69,6 +71,7 @@ local function castLabel(self, tooltip)
                 if type(text) == "string" and text ~= "" then
                     text = self:Clean(text)
                     if text == channel then return "channeled" end
+                    if text == nextSwing or text == nextSwingNoMana then found = "next melee" end
                     if text == instant or text == instantNoMana then found = "instant" end
                 end
             end
@@ -82,7 +85,9 @@ local function readSpellFields(self, probe, entry)
     entry.info = probe("C_Spell.GetSpellInfo", id)
     local info = self:Val(entry.info)
     if type(info) == "table" then
-        if info.castTime == 0 and entry.passive == false then
+        -- Forever 1.60.1 instant ranged shots can return negative castTime (e.g. floor(-1000000 / haste));
+        -- read the spell tooltip for any castTime <= 0 on active spells to resolve instant / next melee / channeled.
+        if type(info.castTime) == "number" and info.castTime <= 0 and entry.passive == false then
             entry.castTooltip = self:ReadTooltipLines("C_TooltipInfo.GetSpellByID", id)
             entry.castLabel = castLabel(self, entry.castTooltip)
         end
@@ -92,6 +97,10 @@ local function readSpellFields(self, probe, entry)
     end
     entry.level = probe("C_Spell.GetSpellLevelLearned", id)
     entry.cost = probe("C_Spell.GetSpellPowerCost", id)
+    if entry.passive == true and returnedNothing(entry.cost) then
+        entry.cost.status = "empty"
+        entry.cost.reason = "passive spell; API returned no cost"
+    end
     entry.description = self:ReadSpellDescription(id, probe)
 end
 
@@ -165,14 +174,19 @@ local function clip(self, text)
 end
 
 local function castText(self, entry, castTime)
-    if type(castTime) ~= "number" or castTime < 0 then
+    if type(castTime) ~= "number" then
         return "<not_collected: unknown cast time, raw " .. self:Fmt(castTime) .. ">"
     elseif castTime > 0 then
         return tostring(castTime / 1000) .. " s"
     elseif entry.passive == true then
         return "passive"
     elseif entry.castLabel then
+        if castTime < 0 then
+            return entry.castLabel .. " (raw castTime " .. self:Fmt(castTime) .. ")"
+        end
         return entry.castLabel
+    elseif castTime < 0 then
+        return "<not_collected: unknown cast time, raw " .. self:Fmt(castTime) .. ">"
     end
     return "<not_collected: cast type unknown, API returned 0>"
 end
@@ -180,7 +194,9 @@ end
 local function rangeText(self, entry, info)
     local min, max = info.minRange, info.maxRange
     if min == 0 and max == 0 then
-        if self:Val(entry.hasRange) == false then return "<empty: no range reported>" end
+        local hasRange = self:Val(entry.hasRange)
+        if hasRange == false then return "<empty: no range reported>" end
+        if hasRange == true then return "melee (0–0, SpellHasRange=true)" end
         return self:Describe(entry.hasRange) or "<not_collected: range unknown, API returned 0–0>"
     elseif type(min) == "number" and type(max) == "number" and min >= 0 and max >= min then
         return min .. "–" .. max
@@ -231,7 +247,11 @@ local function costEntry(self, entry)
     return #text > 0 and table.concat(text, ", ") or "{}"
 end
 
-local function costText(self, result)
+local function costText(self, result, passive)
+    if passive == true and type(result) == "table" and result.status == "empty"
+        and result.reason == "passive spell; API returned no cost" then
+        return "none (passive)"
+    end
     if returnedNothing(result) then return "<not_collected: no cost data returned>" end
     local tag = self:Describe(result)
     if tag then return tag end
@@ -369,7 +389,7 @@ end, function(self, section, out, report)
                 end
             end
             if entry.cost.status ~= "unsupported" then
-                parts[#parts + 1] = "cost=" .. costText(self, entry.cost)
+                parts[#parts + 1] = "cost=" .. costText(self, entry.cost, entry.passive)
             end
             if entry.level.status ~= "unsupported" then
                 parts[#parts + 1] = "learned level=" .. learnedText(self, entry.level)

@@ -498,8 +498,8 @@ Tests["collector.spelldetails.cast_range_and_level_zero_require_evidence"] = fun
     mocks.SPELL_CAST_TIME_INSTANT = "Sofort"
     mocks.SPELL_CAST_CHANNELED = "Kanalisiert"
     mocks.C_TooltipInfo = { GetSpellByID = function(id)
-        assert(id == 1 or id == 2 or id == 4, "only zero active spells need tooltip evidence")
-        if id == 4 then return end
+        assert(id == 1 or id == 2 or id == 4 or id == 5, "only castTime <= 0 active spells need tooltip evidence")
+        if id == 4 or id == 5 then return end
         local color = { r = 1, g = 1, b = 1, GetRGB = function() return 1, 1, 1 end }
         return { lines = { { type = 13, leftText = "Name", leftColor = color },
             { type = 0, leftText = "25 Mana", rightText = id == 1 and "Sofort" or "Kanalisiert",
@@ -508,7 +508,7 @@ Tests["collector.spelldetails.cast_range_and_level_zero_require_evidence"] = fun
     WithGlobals(mocks, function()
         local text, section = run(true)
         has(text, "cast=instant, range=<empty: no range reported>")
-        has(text, "cast=channeled, range=<not_collected: range unknown")
+        has(text, "cast=channeled, range=melee (0–0, SpellHasRange=true)")
         has(text, "cast=passive")
         has(text, "cast=<not_collected: cast type unknown, API returned 0>, range=<restricted:")
         has(text, "cast=<not_collected: unknown cast time, raw -1>")
@@ -516,6 +516,38 @@ Tests["collector.spelldetails.cast_range_and_level_zero_require_evidence"] = fun
         has(text, "learned level=<not_collected: learned level unknown, raw 0>")
         has(text, "learned level=10")
         assert(AddonUnderTest:Val(section.spells[5].info).castTime == -1)
+    end)
+end
+
+Tests["collector.spelldetails.forever_negative_casttime_next_swing_melee_and_passive_cost"] = function()
+    local mocks = bigBook({
+        spell("Arcane Shot", 3044),
+        spell("Raptor Strike", 2973),
+        spell("Passive Skinning", 8613, { isPassive = true }),
+    }, 3)
+    mocks.C_Spell.GetSpellInfo = function(id)
+        if id == 3044 then return { spellID = id, castTime = -869565, minRange = 8, maxRange = 35 } end
+        return { spellID = id, castTime = 0, minRange = 0, maxRange = 0 }
+    end
+    mocks.C_Spell.SpellHasRange = function(id) return id == 2973 end
+    mocks.C_Spell.GetSpellPowerCost = function(id)
+        if id == 2973 then return { { cost = 10, name = "MANA", type = 0 } } end
+    end
+    mocks.SPELL_CAST_TIME_INSTANT = "즉시 시전"
+    mocks.SPELL_ON_NEXT_SWING = "다음 근거리 공격"
+    mocks.C_TooltipInfo = { GetSpellByID = function(id)
+        if id == 3044 then
+            return { lines = { { type = 13, leftText = "신비한 사격" }, { type = 0, leftText = "즉시 시전" } } }
+        elseif id == 2973 then
+            return { lines = { { type = 13, leftText = "랩터의 일격" }, { type = 0, leftText = "다음 근거리 공격" } } }
+        end
+    end }
+    WithGlobals(mocks, function()
+        local text, section = run(true)
+        has(text, "Arcane Shot (id=3044, All) cast=instant (raw castTime -869565), range=8–35")
+        has(text, "Raptor Strike (id=2973, All) cast=next melee, range=melee (0–0, SpellHasRange=true), cost=10 MANA")
+        has(text, "Passive Skinning (id=8613, passive, All) cast=passive, range=<empty: no range reported>, cost=none (passive)")
+        assert(section.spells[3].cost.status == "empty")
     end)
 end
 

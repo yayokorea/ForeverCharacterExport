@@ -82,6 +82,7 @@ end, function(self, section, out)
     end
 
     local listed, future, offSpec, unreadable, hiddenLines, offSpecLines = 0, 0, 0, 0, 0, 0
+    local spellEntries, flyoutCount, nameCounts = 0, 0, {}
     local body, futureEntries = {}, {}
     local function emit(text)
         body[#body + 1] = text
@@ -146,6 +147,14 @@ end, function(self, section, out)
                     end
                     local name = type(spell.name) == "string" and spell.name ~= "" and self:Clean(spell.name)
                         or "<not_collected: name not cached>"
+                    if spell.itemType == ITEM_FLYOUT then
+                        flyoutCount = flyoutCount + 1
+                    elseif spell.itemType == ITEM_SPELL then
+                        spellEntries = spellEntries + 1
+                        if type(spell.name) == "string" and spell.name ~= "" then
+                            nameCounts[name] = (nameCounts[name] or 0) + 1
+                        end
+                    end
                     entries[#entries + 1] = name .. "(" .. table.concat(parts, ",") .. ")"
                 end
             end
@@ -167,17 +176,30 @@ end, function(self, section, out)
         end
     end
 
+    local uniqueNames, multiRank = 0, 0
+    for _, countForName in pairs(nameCounts) do
+        uniqueNames = uniqueNames + 1
+        if countForName > 1 then multiRank = multiRank + 1 end
+    end
     out:Add("skill lines: " .. count .. " reported, spells listed: " .. listed
         .. ", future (not learned, listed separately below): " .. future
         .. ", off-spec skipped: " .. offSpec .. ", unreadable slots: " .. unreadable
         .. (hiddenLines > 0 and (", hidden skill lines skipped: " .. hiddenLines) or "")
         .. (offSpecLines > 0 and (", off-spec skill lines: " .. offSpecLines) or ""))
+    if spellEntries > 0 then
+        local details = {}
+        if multiRank > 0 then details[#details + 1] = multiRank .. " with multiple ranks" end
+        if flyoutCount > 0 then details[#details + 1] = flyoutCount .. " flyout(s)" end
+        out:Add("spell summary: " .. uniqueNames .. " distinct spell names across " .. spellEntries
+            .. " listed spell entries" .. (#details > 0 and (" (" .. table.concat(details, ", ") .. ")") or ""))
+    end
     out:Add("note: an empty rank text means no rank, or spell data not loaded yet (the API cannot tell)")
     for _, text in ipairs(body) do
         out:Add(text)
     end
     if #futureEntries > 0 then
-        out:Add("### not yet learned (spellbook future entries, " .. #futureEntries .. ")")
+        out:Add("### not yet learned (top-level spellbook future entries, " .. #futureEntries
+            .. "; see Planning for flyouts)")
         local current = "  "
         for index, entry in ipairs(futureEntries) do
             local piece = entry .. (index < #futureEntries and ", " or "")
@@ -189,6 +211,6 @@ end, function(self, section, out)
         end
         if #current > 2 then out:Add(current) end
     elseif future == 0 then
-        out:Add("not yet learned: none reported by the spellbook")
+        out:Add("not yet learned: none in top-level spellbook (unlearned flyout spells appear under Planning)")
     end
 end)
