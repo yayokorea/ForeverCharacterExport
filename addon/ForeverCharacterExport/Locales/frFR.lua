@@ -158,6 +158,7 @@ Addon:RegisterLocale("frFR", {
     ["age.minutes"] = "%dmin",
     ["age.hours"] = "%dh",
     ["age.days"] = "%dj",
+    ["age.range"] = "%s-%s",
     ["action.bank"] = "Ouvrez la banque, puis relancez l'export.",
     ["action.flight"] = "Ouvrez la carte d'un maître de vol, puis relancez l'export.",
     ["action.legacy"] = "Ouvrez les Défis d'héritage (recherche vide) et réexportez dès que la liste s'affiche.",
@@ -170,6 +171,8 @@ Addon:RegisterLocale("frFR", {
     ["reason.flight_snapshot"] = "Captures enregistrées utilisées. Les heures peuvent varier par carte.",
     ["reason.legacy_open_window"] = "La recherche Blizzard est vide lorsque la fenêtre est fermée. Ouvrez les Défis "
         .. "d'héritage (recherche vide) et réexportez.",
+    ["reason.legacy_locked"] = "L'Héritage est verrouillé au niveau de renom 0 ; les résultats"
+        .. " de recherche des défis ne sont disponibles qu'après déverrouillage.",
     ["reason.recipe_snapshot"] = "La fenêtre de métier est fermée ; recettes apprises enregistrées utilisées. Ouvrez "
         .. "un métier pour inclure composants et quantités en direct.",
     ["reason.recipe_no_saved_state"] = "Ce rapport ne contient aucune sauvegarde des recettes apprises.",

@@ -269,7 +269,7 @@ end
 
 local function collectReward(self, limits)
     local factionID = constantNumber("LEGACY_REWARD_TRACK_FACTION_ID")
-    local reward = { factionID = factionID, byLevel = {} }
+    local reward = { factionID = factionID, byLevel = {}, itemNames = {} }
     if not factionID then
         reward.state = self:State("unsupported", "Constants.LegacyConsts.LEGACY_REWARD_TRACK_FACTION_ID unavailable")
         return reward
@@ -299,7 +299,19 @@ local function collectReward(self, limits)
                     rewards = self:Probe("C_MajorFactions.GetRenownRewardsForLevel", factionID, info.level),
                 }
                 local rewards = self:Val(item.rewards)
-                item.rewardsTruncated = type(rewards) == "table" and #rewards > limits.rewardsPerLevel or nil
+                if type(rewards) == "table" then
+                    item.rewardsTruncated = #rewards > limits.rewardsPerLevel or nil
+                    -- MajorFactionsDocumentation.lua:338-340: name and toastDescription are both nilable.
+                    -- Only fall back to C_Item.GetItemNameByID when both are absent.
+                    for rIndex = 1, math.min(#rewards, limits.rewardsPerLevel) do
+                        local r = rewards[rIndex]
+                        if type(r) == "table" and (type(r.name) ~= "string" or r.name == "")
+                            and (type(r.toastDescription) ~= "string" or r.toastDescription == "")
+                            and isNumber(r.itemID) and r.itemID > 0 and not reward.itemNames[r.itemID] then
+                            reward.itemNames[r.itemID] = self:Probe("C_Item.GetItemNameByID", r.itemID)
+                        end
+                    end
+                end
                 reward.byLevel[#reward.byLevel + 1] = item
             end
         end
@@ -442,7 +454,7 @@ local function readCategory(self, id)
     return category
 end
 
-local function readChallenge(self, category, index, pointsCurrencyID, limits, progressFlag)
+local function readChallenge(self, category, index, pointsCurrencyID)
     local entry = { category = category.id, index = index, read = self:Probe("GetAchievementInfo", category.id, index) }
     if entry.read.status ~= "ok" then return entry end
     local fields = parseChallenge(entry.read)
@@ -454,12 +466,14 @@ local function readChallenge(self, category, index, pointsCurrencyID, limits, pr
     if pointsCurrencyID then
         entry.legacyPoints = self:Probe("C_Traits.GetTraitCurrencyForAchievement", pointsCurrencyID, entry.id)
     end
-    readCriteria(self, entry, limits, progressFlag)
     return entry
 end
 
-local function collectChallenges(self, limits, pointsCurrencyID, full, filter)
-    local ch = { categories = {}, listed = {}, full = full, filter = filter, relevantOmitted = 0, unreadable = 0 }
+local function collectChallenges(self, limits, pointsCurrencyID, full, filter, legacyLocked)
+    local ch = {
+        categories = {}, listed = {}, full = full, filter = filter, relevantOmitted = 0, unreadable = 0,
+        legacyLocked = legacyLocked or nil, criteriaTruncatedCount = 0,
+    }
     ch.cap = full and limits.challengesFull or limits.challenges
     ch.categoryCap = limits.categories
 
@@ -493,6 +507,8 @@ local function collectChallenges(self, limits, pointsCurrencyID, full, filter)
     ch.visibility, visibleIDs = readVisibility(self, limits.visibleIDs)
 
     -- Both detail modes read across categories, prioritizing the player's Blizzard default branch.
+    -- Criteria are read only for entries matched by Blizzard visibility to avoid dumping hundreds of
+    -- unshown criteria rows (and falsely tripping Scope: Trimmed) when the Legacy UI is closed or locked.
     local ordered, rest = {}, {}
     for _, category in ipairs(ch.categories) do
         if ch.defaultCategoryID and categoryUnder(byID, category, ch.defaultCategoryID) then
@@ -509,12 +525,16 @@ local function collectChallenges(self, limits, pointsCurrencyID, full, filter)
             local remaining = math.min(category.total, ch.cap - #ch.listed)
             if remaining < category.total then ch.truncated = true end
             for index = 1, remaining do
-                local entry = readChallenge(self, category, index, pointsCurrencyID, limits, progressFlag)
+                local entry = readChallenge(self, category, index, pointsCurrencyID)
                 ch.listed[#ch.listed + 1] = entry
                 category.listed = category.listed + 1
                 if not entry.id then
                     ch.unreadable = ch.unreadable + 1
                 elseif visibleIDs[entry.id] then
+                    readCriteria(self, entry, limits, progressFlag)
+                    if entry.criteria and entry.criteria.truncated then
+                        ch.criteriaTruncatedCount = ch.criteriaTruncatedCount + 1
+                    end
                     markVisibleCategory(byID, category)
                     entry.visible = true
                     category.visibleCount = category.visibleCount + 1
@@ -618,7 +638,12 @@ local function formatChallenges(self, out, ch)
     if visibility.state then
         out:State("Blizzard visibility", visibility.state)
         if visibility.state.status == "not_collected" then
-            out:Add("Open Legacy Challenges with an empty search and export again once results appear.")
+            if ch.legacyLocked then
+                out:Add("Legacy UI is locked at renown level 0 (Blizzard_LegacySystem_Bootstrap); "
+                    .. "challenge search results are unavailable until Legacy is unlocked.")
+            else
+                out:Add("Open Legacy Challenges with an empty search and export again once results appear.")
+            end
         end
     elseif visibility.unreadable > 0 then
         out:Add("Blizzard visibility: " .. visibility.unreadable .. " ID reads unavailable. See Raw Diagnostics.")
@@ -628,6 +653,9 @@ local function formatChallenges(self, out, ch)
         .. (ch.categoriesTruncated and (" (cap " .. ch.categoryCap .. ")") or ""))
     out:Add("Challenge reads: " .. #ch.listed .. " (cap " .. ch.cap .. ")"
         .. (ch.truncated and " (collection capped)" or ""))
+    if (ch.criteriaTruncatedCount or 0) > 0 then
+        out:Add("Criteria cap reached on " .. ch.criteriaTruncatedCount .. " visible challenge(s).")
+    end
     if ch.unreadable > 0 then
         out:Add("Unreadable challenge rows: " .. ch.unreadable .. ". See Raw Diagnostics.")
     end
@@ -681,18 +709,20 @@ Addon:RegisterCollector("legacy", function(self)
     section.uiLoaded = self:Probe("C_AddOns.IsAddOnLoaded", "Blizzard_LegacySystem")
     section.uiLoaded.info = true
     section.reward = collectReward(self, limits)
+    local renownLevel = self:Val(section.reward.level)
+    local legacyLocked = isNumber(renownLevel) and renownLevel <= 0
     section.trees = {}
     for _, spec in ipairs(TREES) do
         section.trees[#section.trees + 1] = collectTree(self, spec, limits)
     end
     section.points = collectPoints(self, section)
     section.challenges = collectChallenges(self, limits, constantNumber("LEGACY_POINTS_TRAIT_CURRENCY_ID"),
-        section.detailFull, section.legacyFilter)
+        section.detailFull, section.legacyFilter, legacyLocked)
     local ch = section.challenges
     section.scope.trimmed = ch.truncated or ch.categoriesTruncated
         or (ch.visibility and ch.visibility.truncated) or section.reward.truncated
     for _, entry in ipairs(ch.listed) do
-        if entry.criteria and entry.criteria.truncated then section.scope.trimmed = true end
+        if entry.visible and entry.criteria and entry.criteria.truncated then section.scope.trimmed = true end
     end
     for _, tree in ipairs(section.trees) do
         if tree.nodesTruncated then section.scope.trimmed = true end
@@ -721,13 +751,19 @@ end, function(self, section, out)
             end
             return text
         end)
+        local current = self:Val(reward.level)
+        local factionData = self:Val(reward.data)
         out:Result("faction data", reward.data, function(data)
             if type(data) ~= "table" then return self:Fmt(data) end
             return "name=" .. self:Fmt(data.name) .. " isUnlocked=" .. self:Fmt(data.isUnlocked)
                 .. " renownLevel=" .. self:Fmt(data.renownLevel) .. " maxLevel=" .. self:Fmt(data.maxLevel)
                 .. " progress=" .. self:Fmt(data.renownReputationEarned) .. "/" .. self:Fmt(data.renownLevelThreshold)
         end)
-        local current = self:Val(reward.level)
+        if type(factionData) == "table" and factionData.isUnlocked == true
+            and ((isNumber(current) and current <= 0)
+                or (isNumber(factionData.renownLevel) and factionData.renownLevel <= 0)) then
+            out:Add("note: MajorFactionData.isUnlocked is true, but Legacy UI stays locked while renownLevel <= 0")
+        end
         local levelsTag = self:Describe(reward.levels)
         if levelsTag then
             out:Add("track levels: " .. levelsTag)
@@ -763,16 +799,29 @@ end, function(self, section, out)
                             names[#names + 1] = "+" .. (#list - index + 1) .. " more"
                             break
                         end
-                        -- name is declared nilable (MajorFactionsDocumentation.lua:335); an item reward whose item
-                        -- data is not cached yet most likely has no name, but that cause is not proven.
+                        -- name and toastDescription are nilable (MajorFactionsDocumentation.lua:338-340).
+                        -- When name is absent, fall back to toastDescription or C_Item.GetItemNameByID.
                         local label = "<not_collected: reward name unavailable>"
-                        if type(r) == "table" and type(r.name) == "string" then label = self:Clean(r.name) end
+                        local nameSource
                         if type(r) == "table" then
+                            if type(r.name) == "string" and r.name ~= "" then
+                                label = self:Clean(r.name)
+                            elseif type(r.toastDescription) == "string" and r.toastDescription ~= "" then
+                                label = self:Clean(r.toastDescription)
+                                nameSource = "from toastDescription"
+                            elseif isNumber(r.itemID) and reward.itemNames and reward.itemNames[r.itemID] then
+                                local itemName = self:Val(reward.itemNames[r.itemID])
+                                if type(itemName) == "string" and itemName ~= "" then
+                                    label = self:Clean(itemName)
+                                    nameSource = "from item name"
+                                end
+                            end
                             local ids = {}
                             if r.itemID then ids[#ids + 1] = "item " .. tostring(r.itemID) end
                             if r.spellID then ids[#ids + 1] = "spell " .. tostring(r.spellID) end
                             if r.mountID then ids[#ids + 1] = "mount " .. tostring(r.mountID) end
                             if r.isAccountUnlock == true then ids[#ids + 1] = "account unlock" end
+                            if nameSource then ids[#ids + 1] = nameSource end
                             if #ids > 0 then label = label .. " (" .. table.concat(ids, ", ") .. ")" end
                         end
                         names[#names + 1] = label

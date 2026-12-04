@@ -99,12 +99,15 @@ Tests["collector.flightpaths.event_stores_and_formats"] = function()
         local text = run()
         has(text, "[stale snapshot captured ")
         has(text, "### Eastern Kingdoms (taxi mapID 1415), captured ")
-        has(text, "#### Node faction: alliance\nknown flight points: 2\nnot yet discovered: 1")
-        has(text, "- Stormwind, Elwynn (10) [discovery: discovered; trainer reachability: current]")
-        has(text, "- Ironforge, Dun Morogh (11) [discovery: discovered; trainer reachability: reachable]")
-        has(text, "- Far Away (12) [discovery: discovered; trainer reachability: unreachable]")
-        has(text, "- Darkshire (13) [discovery: undiscovered; trainer reachability: unknown]")
-        has(text, "#### Node faction: horde\nknown flight points: 0\nnot yet discovered: 1")
+        has(text, "#### Node faction: alliance\nknown flight points: unknown (2 verified)\n"
+            .. "not yet discovered: unknown (1 verified)")
+        has(text, "- Stormwind, Elwynn (10) [discovery: discovered; flight master reachability: current]")
+        has(text, "- Ironforge, Dun Morogh (11) [discovery: discovered; flight master reachability: reachable]")
+        has(text, "- Far Away (12) [discovery: unknown; flight master reachability: unreachable]")
+        has(text, "- Darkshire (13) [discovery: undiscovered; flight master reachability: not on current flight master]")
+        has(text, "#### Node faction: horde\nknown flight points: unknown\nnot yet discovered: unknown (1 verified)")
+        has(text, "isUndiscovered=false does not confirm discovery in Forever")
+        hasNot(text, "trainer reachability")
         hasNot(text, "Layer Hop")
         hasNot(text, "latest flight master map open")
         local map = entry.data.maps[1]
@@ -132,7 +135,7 @@ Tests["collector.flightpaths.second_continent_keeps_first"] = function()
         local text = run()
         has(text, "### Eastern Kingdoms (taxi mapID 1415)")
         has(text, "### Kalimdor (taxi mapID 1414)")
-        has(text, "- Orgrimmar, Durotar (10) [discovery: discovered; trainer reachability: current]")
+        has(text, "- Orgrimmar, Durotar (10) [discovery: discovered; flight master reachability: current]")
     end)
 end
 
@@ -194,10 +197,10 @@ Tests["collector.flightpaths.discovery_failure_keeps_reachability"] = function()
         api.GetTaxiNodesForMap = function() error("boom") end
         capture({ GetTaxiMapID = function() return 1415 end, C_TaxiMap = api }, 1)
         local text = run()
-        has(text, "known flight points: unknown (0–3 among listed points)")
-        has(text, "- Stormwind, Elwynn (10) [discovery: unknown; trainer reachability: current]")
+        has(text, "known flight points: unknown (2–3 among listed points)")
+        has(text, "- Stormwind, Elwynn (10) [discovery: discovered; flight master reachability: current]")
         has(text, "Discovery coverage: reduced scope (<error: ")
-        has(text, "not yet discovered: unknown (0–3 among listed points)")
+        has(text, "not yet discovered: unknown (0–1 among listed points)")
     end)
 end
 
@@ -217,7 +220,7 @@ Tests["collector.flightpaths.enum_missing_keeps_numeric_state"] = function()
     withDb(function()
         capture({ Enum = {}, GetTaxiMapID = function() return 1415 end, C_TaxiMap = eastern() }, 1)
         local text = run()
-        has(text, "- Stormwind, Elwynn (10) [discovery: discovered; trainer reachability: state=0]")
+        has(text, "- Stormwind, Elwynn (10) [discovery: discovered; flight master reachability: state=0]")
     end)
 end
 
@@ -239,11 +242,12 @@ Tests["collector.flightpaths.missing_or_conflicting_discovery_gives_range"] = fu
         })
         capture({ GetTaxiMapID = function() return 1415 end, C_TaxiMap = api })
         local text, section = run()
-        has(text, "known flight points: unknown (1–5 among listed points)")
-        has(text, "not yet discovered: unknown (0–4 among listed points)")
-        has(text, "- Conflicting flags (11) [discovery: unknown; trainer reachability: unreachable]")
-        has(text, "- Current point (12) [discovery: unknown; trainer reachability: current]")
-        has(text, "- Absent flag (14) [discovery: unknown; trainer reachability: unknown]")
+        has(text, "known flight points: unknown (0–5 among listed points)")
+        has(text, "not yet discovered: unknown (0–5 among listed points)")
+        has(text, "- Conflicting flags (11) [discovery: unknown; flight master reachability: unreachable]")
+        has(text, "- Current point (12) [discovery: unknown; flight master reachability: current]")
+        has(text, "- Verified discovered (13) [discovery: unknown; flight master reachability: unreachable]")
+        has(text, "- Absent flag (14) [discovery: unknown; flight master reachability: not on current flight master]")
         hasNot(text, "Duplicate trainer row")
         assert(section.snapshot.data.maps[1].forMap.nodes[1].isUndiscovered == 0)
     end)
@@ -310,7 +314,7 @@ Tests["collector.flightpaths.legacy_totals_untrusted_and_saved_rows_deduplicated
         local text, section = run()
         has(text, "### Legacy (taxi mapID 1415)")
         has(text, "known flight points: unknown (0–1 among listed points)")
-        has(text, "- Legacy unreachable (1) [discovery: unknown; trainer reachability: unreachable]")
+        has(text, "- Legacy unreachable (1) [discovery: unknown; flight master reachability: unreachable]")
         has(text, "not yet discovered: unknown (1 verified)")
         has(text, "legacy snapshot lacks full per-node discovery evidence")
         assert(section.snapshot.data.maps[2].known == 400)
@@ -328,7 +332,7 @@ Tests["collector.flightpaths.restricted_discovery_keeps_safe_trainer_data"] = fu
         capture({ GetTaxiMapID = function() return 1415 end, C_TaxiMap = api }, FCE_SECRET)
         local text, section = run()
         has(text, "Discovery coverage: reduced scope (<restricted:")
-        has(text, "Trainer point (10) [discovery: unknown; trainer reachability: unreachable]")
+        has(text, "Trainer point (10) [discovery: unknown; flight master reachability: unreachable]")
         local map = section.snapshot.data.maps[1]
         assert(map.forMap.status == "restricted" and map.forMap.nodes == nil and map.system == nil)
     end)
@@ -349,14 +353,59 @@ Tests["collector.flightpaths.discovery_source_empty_unavailable_or_missing"] = f
     end)
 end
 
-Tests["collector.flightpaths.empty_trainer_list_preserves_map_only_discovery"] = function()
+Tests["collector.flightpaths.empty_trainer_list_keeps_map_only_discovery_unconfirmed"] = function()
     withDb(function()
         local api = taxi(1415, {}, { { nodeID = 10, name = "Map-only point", faction = 0, isUndiscovered = false } })
         capture({ GetTaxiMapID = function() return 1415 end, C_TaxiMap = api })
         local text, section = run()
-        has(text, "known flight points: 1\nnot yet discovered: 0")
-        has(text, "Map-only point (10) [discovery: discovered; trainer reachability: unknown]")
+        has(text, "known flight points: unknown (0–1 among listed points)")
+        has(text, "not yet discovered: unknown (0–1 among listed points)")
+        has(text, "Map-only point (10) [discovery: unknown; flight master reachability: unknown]")
         assert(section.snapshot.data.maps[1].taxi.status == "empty")
+    end)
+end
+
+Tests["collector.flightpaths.forever_all_false_undiscovered_and_mixed_ages"] = function()
+    withDb(function()
+        -- Forever 1.60.1 returns isUndiscovered=false for all nodes (same-faction unreachable + enemy faction).
+        local ek = taxi(1463, {
+            { nodeID = 2, name = "Lakeshire", state = 0, slotIndex = 1 },
+            { nodeID = 4, name = "Stormwind", state = 1, slotIndex = 2 },
+            { nodeID = 7, name = "Menethil Harbor", state = 2, slotIndex = 3 },
+        }, {
+            { nodeID = 2, name = "Lakeshire", faction = 2, isUndiscovered = false },
+            { nodeID = 4, name = "Stormwind", faction = 2, isUndiscovered = false },
+            { nodeID = 7, name = "Menethil Harbor", faction = 2, isUndiscovered = false },
+            { nodeID = 20, name = "Grom'gol", faction = 1, isUndiscovered = false },
+        })
+        local kal = taxi(1414, {
+            { nodeID = 30, name = "Auberdine", state = 0, slotIndex = 1 },
+        }, {
+            { nodeID = 30, name = "Auberdine", faction = 2, isUndiscovered = false },
+        })
+        WithGlobals({ GetServerTime = function() return 1000000 end }, function()
+            capture({ GetTaxiMapID = function() return 1414 end, C_TaxiMap = kal,
+                C_Map = { GetMapInfo = function() return { name = "Kalimdor" } end } })
+        end)
+        WithGlobals({ GetServerTime = function() return 2500000 end }, function()
+            capture({ GetTaxiMapID = function() return 1463 end, C_TaxiMap = ek,
+                C_Map = { GetMapInfo = function() return { name = "Eastern Kingdoms" } end },
+                TaxiNodeGetType = function(slot)
+                    if slot == 1 then return "CURRENT" end
+                    if slot == 2 then return "REACHABLE" end
+                    return "DISTANT"
+                end })
+        end)
+        WithGlobals({ GetServerTime = function() return 2651200 end }, function()
+            local text = run()
+            has(text, "captured map ages: 42h ago to 19d ago across 2 maps")
+            has(text, "- Lakeshire (2) [discovery: discovered; flight master reachability: current; taxi type: CURRENT]")
+            has(text, "- Stormwind (4) [discovery: discovered; flight master reachability: reachable; taxi type: REACHABLE]")
+            has(text, "- Menethil Harbor (7) [discovery: unknown; flight master reachability: unreachable; taxi type: DISTANT]")
+            has(text, "- Grom'gol (20) [discovery: unknown; flight master reachability: not on current flight master]")
+            has(text, "#### Node faction: horde\nknown flight points: unknown (0–1 among listed points)")
+            hasNot(text, "Grom'gol (20) [discovery: discovered")
+        end)
     end)
 end
 

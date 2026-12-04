@@ -158,6 +158,7 @@ Addon:RegisterLocale("ptBR", {
     ["age.minutes"] = "%dm",
     ["age.hours"] = "%dh",
     ["age.days"] = "%dd",
+    ["age.range"] = "%s-%s",
     ["action.bank"] = "Abra o banco e exporte novamente.",
     ["action.flight"] = "Abra o mapa de um mestre de voo e exporte novamente.",
     ["action.legacy"] = "Abra Desafios de legado (busca vazia) e exporte novamente quando a lista aparecer.",
@@ -170,6 +171,8 @@ Addon:RegisterLocale("ptBR", {
     ["reason.flight_snapshot"] = "Usando capturas salvas de rotas de voo. Os horários variam por mapa.",
     ["reason.legacy_open_window"] = "A busca da Blizzard não retornou resultados com a janela fechada. Abra Desafios "
         .. "de legado (busca vazia) e exporte novamente.",
+    ["reason.legacy_locked"] = "O Legado está bloqueado no nível de renome 0; os resultados"
+        .. " de busca de desafios só ficam disponíveis após o desbloqueio.",
     ["reason.recipe_snapshot"] = "A janela de profissão está fechada; usando receitas aprendidas salvas. Abra uma "
         .. "profissão para incluir reagentes e quantidades ao vivo.",
     ["reason.recipe_no_saved_state"] = "Este relatório não contém dados salvos sobre as receitas aprendidas.",

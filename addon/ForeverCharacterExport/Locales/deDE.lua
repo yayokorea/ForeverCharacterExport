@@ -158,6 +158,7 @@ Addon:RegisterLocale("deDE", {
     ["age.minutes"] = "%d Min.",
     ["age.hours"] = "%d Std.",
     ["age.days"] = "%d T.",
+    ["age.range"] = "%s-%s",
     ["action.bank"] = "Öffne die Bank und exportiere erneut.",
     ["action.flight"] = "Öffne die Karte bei einem Flugmeister und exportiere erneut.",
     ["action.legacy"] = "Öffne Vermächtnis-Herausforderungen (leere Suche) und exportiere erneut, sobald Ergebnisse "
@@ -171,6 +172,8 @@ Addon:RegisterLocale("deDE", {
     ["reason.flight_snapshot"] = "Gespeicherte Flugrouten werden genutzt. Zeiten können je Karte abweichen.",
     ["reason.legacy_open_window"] = "Die Blizzard-Suche lieferte keine Treffer bei geschlossenem Fenster. Öffne "
         .. "Vermächtnis-Herausforderungen (leere Suche) und exportiere erneut.",
+    ["reason.legacy_locked"] = "Das Vermächtnis ist auf Ruhmstufe 0 gesperrt; Suchergebnisse"
+        .. " für Herausforderungen sind erst nach Freischaltung verfügbar.",
     ["reason.recipe_snapshot"] = "Berufsfenster ist geschlossen; gespeicherte Rezepte werden genutzt. Öffne ein "
         .. "Berufsfenster für Live-Reagenzien und Herstellmengen.",
     ["reason.recipe_no_saved_state"] = "Für diesen Bericht wurde keine Liste erlernter Rezepte gespeichert.",

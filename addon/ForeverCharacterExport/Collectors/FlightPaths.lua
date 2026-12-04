@@ -1,7 +1,7 @@
--- luacheck: read globals C_TaxiMap
+-- luacheck: read globals C_TaxiMap TaxiNodeGetType
 local _, Addon = ...
 
--- Evidence:
+-- Evidence (references/upstream-71139/Interface/AddOns/):
 --  * TAXIMAP_OPENED (payload: system) and TAXIMAP_CLOSED: TaxiMapDocumentation.lua:62-82. The flight master map is
 --    the only time the node list is readable, so the nodes are snapshotted on this event and persisted.
 --  * GetTaxiMapID() -> uiMapID of the open taxi map: Blizzard_FlightMap/Blizzard_FlightMap.lua:87 (UI code only;
@@ -9,15 +9,17 @@ local _, Addon = ...
 --  * C_TaxiMap.GetAllTaxiNodes(uiMapID) -> TaxiNodeInfo[] (nodeID, name, state, slotIndex, isMapLayerTransition):
 --    TaxiMapDocumentation.lua:10-25,128-142; used by FM_FlightPathDataProvider.lua:34.
 --  * C_TaxiMap.GetTaxiNodesForMap(uiMapID) -> MapTaxiNodeInfo[] (nodeID, name, faction, isUndiscovered):
---    TaxiMapDocumentation.lua:26-41,114-126. This is the only source of "not yet discovered"; TaxiNodeInfo has no
---    such flag and state Unreachable must not be read as undiscovered.
+--    TaxiMapDocumentation.lua:26-41,114-126. In Forever 1.60.1 (build 71139), GetTaxiNodesForMap returns
+--    isUndiscovered=false for all nodes (including undiscovered same-faction and opposite-faction points), so
+--    isUndiscovered=false alone must never be treated as confirmed discovery; only state Current(0)/Reachable(1)
+--    from GetAllTaxiNodes confirms a discovered flight point, while state Unreachable(2) stays unconfirmed.
+--  * TaxiNodeGetType(slotIndex) -> "CURRENT"/"REACHABLE"/"DISTANT"/"UNREACHABLE"/"NONE":
+--    Blizzard_UIPanels_Game/Shared/TaxiFrame.lua:14-32,66. Captured opportunistically as plain text when available.
 --  * Enum.FlightPathState {Current=0, Reachable=1, Unreachable=2}: TaxiMapDocumentation.lua:100-112; used by
 --    FM_FlightPathDataProvider.lua:121,247. Map-layer transition nodes are not real flight paths
 --    (FM_FlightPathDataProvider.lua:37) and are left out of every count.
 --  * C_Map.GetMapInfo(uiMapID) -> {mapID, name, ...} or nothing: MapDocumentation.lua:312-326,696-706.
 --  * UnitFactionGroup("player") -> factionGroupTag, localized: UnitDocumentation.lua:1207-1222.
---  * The 70790 Blizzard_FlightMap TOC loads FM_FlightPathDataProvider.xml. The generated documentation TOC
---    lists TaxiMapDocumentation.lua. These declarations do not establish live Forever discovery coverage.
 --  * Projection under access guards keeps scalar diagnostics without copying vector2 mixins through Probe.
 
 local NODE_CAP = 500
@@ -123,11 +125,11 @@ end
 local function mergeEvidence(saved, value)
     if saved == nil then return value end
     if value == nil or saved == value then return saved end
-    return false -- conflicting observations, kept unknown even when a later duplicate matches one of them
+    return "conflict" -- conflicting observations, kept unknown even when a later duplicate matches one of them
 end
 
 local function joinNodes(map)
-    local joined, byID, unidentified = {}, {}, false
+    local joined, byID, unidentified, untrustedMapFalse = {}, {}, false, false
     local function add(rows, discoverySource, legacy)
         for _, row in ipairs(type(rows) == "table" and rows or {}) do
             if type(row) ~= "table" or not validID(row.nodeID) then
@@ -144,16 +146,21 @@ local function joinNodes(map)
                 node.excluded = node.excluded or row.isMapLayerTransition == true or isInternal(row.name)
                 if discoverySource then
                     if type(row.faction) == "number" then node.faction = mergeEvidence(node.faction, row.faction) end
-                    local discovery = "unknown"
+                    local rawDiscovery = "unknown"
                     if legacy or row.isUndiscovered == true then
-                        discovery = "undiscovered"
+                        rawDiscovery = "undiscovered"
                     elseif row.isUndiscovered == false then
-                        discovery = "discovered"
+                        rawDiscovery = "map_false"
                     end
-                    node.discovery = mergeEvidence(node.discovery, discovery)
-                elseif type(row.state) == "number" then
-                    node.state = mergeEvidence(node.state, row.state)
-                    if type(row.stateName) == "string" then node.stateName = row.stateName end
+                    node.mapDiscovery = mergeEvidence(node.mapDiscovery, rawDiscovery)
+                else
+                    if type(row.state) == "number" then
+                        node.state = mergeEvidence(node.state, row.state)
+                        if type(row.stateName) == "string" then node.stateName = row.stateName end
+                    end
+                    if type(row.taxiType) == "string" and row.taxiType ~= "" then
+                        node.taxiType = mergeEvidence(node.taxiType, row.taxiType)
+                    end
                 end
             end
         end
@@ -167,7 +174,27 @@ local function joinNodes(map)
         add(map.nodes, false)
         add(map.undiscovered, true, true)
     end
-    return joined, unidentified
+
+    for _, node in ipairs(joined) do
+        if node.mapDiscovery == "conflict" then
+            node.discovery = "unknown"
+        elseif node.state == 0 or node.state == 1 then
+            -- A current/reachable point confirms discovery unless map data explicitly contradicts it.
+            if node.mapDiscovery == "undiscovered" then
+                node.discovery = "unknown"
+            else
+                node.discovery = "discovered"
+            end
+        elseif node.mapDiscovery == "undiscovered" then
+            node.discovery = "undiscovered"
+        else
+            node.discovery = "unknown"
+            if not node.excluded and node.mapDiscovery == "map_false" then
+                untrustedMapFalse = true
+            end
+        end
+    end
+    return joined, unidentified, untrustedMapFalse
 end
 
 local function uniqueMaps(maps)
@@ -218,8 +245,13 @@ local function capture(self, system)
     if faction == "Alliance" or faction == "Horde" or faction == "Neutral" then
         record.captureFaction = faction:lower()
     end
+    local hasTaxiType = type(TaxiNodeGetType) == "function"
     for _, node in ipairs(all.nodes) do
         node.stateName = enumName(Enum and Enum.FlightPathState, node.state)
+        if hasTaxiType and validID(node.slotIndex) then
+            local taxiType = self:Val(self:Probe("TaxiNodeGetType", node.slotIndex))
+            if type(taxiType) == "string" and taxiType ~= "" then node.taxiType = taxiType end
+        end
     end
 
     -- Persist replaces the whole entry. Keep independent captures for other maps and character factions.
@@ -257,11 +289,9 @@ local function discoveryCount(confirmed, unknown, incomplete)
     return "unknown (" .. confirmed .. "–" .. (confirmed + unknown) .. " among listed points)"
 end
 
-local function reportFaction(self, out, faction, nodes, incomplete)
+local function reportFaction(self, out, faction, nodes, incomplete, taxiListOk)
     local known, undiscovered, unknown = 0, 0, 0
     for _, node in ipairs(nodes) do
-        -- A current/reachable point conflicts with an explicit undiscovered flag; either read can be stale.
-        if node.discovery == "undiscovered" and (node.state == 0 or node.state == 1) then node.discovery = nil end
         if node.discovery == "discovered" then
             known = known + 1
         elseif node.discovery == "undiscovered" then
@@ -274,10 +304,19 @@ local function reportFaction(self, out, faction, nodes, incomplete)
     out:Add("known flight points: " .. discoveryCount(known, unknown, incomplete))
     out:Add("not yet discovered: " .. discoveryCount(undiscovered, unknown, incomplete))
     for _, node in ipairs(nodes) do
-        local state = "unknown"
-        if type(node.state) == "number" then state = node.stateName or ("state=" .. node.state) end
+        local state = taxiListOk and "not on current flight master" or "unknown"
+        if type(node.state) == "number" then
+            state = node.stateName or ("state=" .. node.state)
+        elseif node.state == "conflict" then
+            state = "unknown"
+        end
+        local extra = ""
+        if type(node.taxiType) == "string" and node.taxiType ~= "conflict" then
+            extra = "; taxi type: " .. self:Clean(node.taxiType)
+        end
         out:Add("- " .. (node.name and self:Clean(node.name) or "<no name>") .. " (" .. node.nodeID
-            .. ") [discovery: " .. (node.discovery or "unknown") .. "; trainer reachability: " .. state .. "]")
+            .. ") [discovery: " .. (node.discovery or "unknown") .. "; flight master reachability: " .. state
+            .. extra .. "]")
     end
     return unknown > 0
 end
@@ -289,11 +328,12 @@ local function reportMap(self, out, map)
     local captureFaction = type(map.captureFaction) == "string" and map.captureFaction or "unknown"
     out:Add("Character faction at capture: " .. captureFaction)
 
-    local joined, unidentified = joinNodes(map)
+    local joined, unidentified, untrustedMapFalse = joinNodes(map)
     local groups, order = {}, {}
     for _, node in ipairs(joined) do
         if not node.excluded then
-            local faction = FACTIONS[node.faction] or (node.faction and ("faction=" .. node.faction)) or "unknown"
+            local faction = FACTIONS[node.faction]
+                or (type(node.faction) == "number" and ("faction=" .. node.faction)) or "unknown"
             if not groups[faction] then
                 groups[faction] = {}
                 order[#order + 1] = faction
@@ -309,10 +349,14 @@ local function reportMap(self, out, map)
         sourceIssue = map.undiscoveredNote or "legacy snapshot lacks full per-node discovery evidence"
     elseif forMap.status ~= "ok" then
         sourceIssue = describeFailure(forMap)
+    elseif untrustedMapFalse then
+        sourceIssue = "GetTaxiNodesForMap isUndiscovered=false does not confirm discovery in Forever; "
+            .. "only current/reachable nodes from GetAllTaxiNodes are confirmed"
     end
     local incomplete = sourceIssue ~= nil or unidentified
+    local taxiListOk = type(map.taxi) == "table" and map.taxi.status == "ok"
     for _, faction in ipairs(order) do
-        if reportFaction(self, out, faction, groups[faction], incomplete) then
+        if reportFaction(self, out, faction, groups[faction], incomplete, taxiListOk) then
             unidentified = true
         end
     end
@@ -345,6 +389,21 @@ end, function(self, section, out)
         if #maps == 0 then
             out:Add("<error: stored snapshot has no usable maps>")
         else
+            local oldestAt, newestAt
+            for _, map in ipairs(maps) do
+                local t = map.capturedAt
+                if type(t) == "number" then
+                    if not oldestAt or t < oldestAt then oldestAt = t end
+                    if not newestAt or t > newestAt then newestAt = t end
+                end
+            end
+            if #maps > 1 and oldestAt and newestAt and oldestAt < newestAt then
+                local newestAge, oldestAge = self:Age(newestAt), self:Age(oldestAt)
+                if newestAge ~= oldestAge then
+                    out:Add("captured map ages: " .. newestAge .. " to " .. oldestAge
+                        .. " across " .. #maps .. " maps")
+                end
+            end
             for _, map in ipairs(maps) do
                 reportMap(self, out, map)
             end

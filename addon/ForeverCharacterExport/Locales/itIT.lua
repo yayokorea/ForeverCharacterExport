@@ -158,6 +158,7 @@ Addon:RegisterLocale("itIT", {
     ["age.minutes"] = "%dm",
     ["age.hours"] = "%dh",
     ["age.days"] = "%dg",
+    ["age.range"] = "%s-%s",
     ["action.bank"] = "Apri la banca e ripeti l'esportazione.",
     ["action.flight"] = "Apri la mappa presso un maestro di volo e ripeti l'esportazione.",
     ["action.legacy"] = "Apri Sfide eredità (ricerca vuota) ed esporta di nuovo quando appare la lista.",
@@ -170,6 +171,8 @@ Addon:RegisterLocale("itIT", {
     ["reason.flight_snapshot"] = "Uso catture salvate dei percorsi di volo. Gli orari variano per mappa.",
     ["reason.legacy_open_window"] = "La ricerca Blizzard non restituisce risultati a finestra chiusa. Apri Sfide "
         .. "eredità (ricerca vuota) ed esporta di nuovo.",
+    ["reason.legacy_locked"] = "Il Retaggio è bloccato al livello di fama 0; i risultati di"
+        .. " ricerca delle sfide non sono disponibili finché non viene sbloccato.",
     ["reason.recipe_snapshot"] = "La finestra professione è chiusa; uso le ricette apprese salvate. Apri una "
         .. "professione per includere reagenti e quantità live.",
     ["reason.recipe_no_saved_state"] = "Il rapporto non contiene dati salvati sulle ricette apprese.",

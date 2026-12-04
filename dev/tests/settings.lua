@@ -672,4 +672,31 @@ Tests["settings.suppresses_benign_equipment_and_spell_nils_and_flags_closed_lega
     assert(#actions == 1 and actions[1]:find("Open Legacy Challenges", 1, true), actions[1])
     assert(Addon:Tally(report.sections.equipment).not_collected == 2, "raw equipment counts stay intact")
     assert(Addon:Tally(report.sections.spelldetails).not_collected == 2, "raw spelldetails counts stay intact")
+
+    -- Locked Legacy (renown 0) must not demand opening a locked window.
+    report.sections.legacy.challenges.legacyLocked = true
+    by = summary(report)
+    assert(by.legacy.level == "ok" and by.legacy.text == "OK")
+    has(by.legacy.reason, "Legacy is locked at renown level 0")
+    assert(#Addon:NeedsAction(report) == 0)
+
+    -- Mixed-age flightpath maps show an age range rather than only the newest map's age.
+    local mixedReport = {
+        startedAt = result("ok", "GetServerTime", 2651200),
+        sections = {
+            flightpaths = {
+                snapshot = {
+                    capturedAt = 2500000,
+                    data = {
+                        maps = {
+                            { mapID = 1414, capturedAt = 1000000 },
+                            { mapID = 1463, capturedAt = 2500000 },
+                        },
+                    },
+                },
+            },
+        },
+    }
+    by = summary(mixedReport)
+    assert(by.flightpaths.level == "stale" and by.flightpaths.text == "Saved (1d-19d)", by.flightpaths.text)
 end

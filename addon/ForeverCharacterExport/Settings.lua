@@ -448,7 +448,22 @@ local function flightStatus(self, section, reportTime)
     if data then
         if type(data.maps) ~= "table" or #data.maps == 0 then return "error", message("status.flight_bad_snapshot") end
         local _, issue = unreadStatus(self:Tally(section.lastAttempt))
-        local text = message("status.flight_snapshot", age(snapshot.capturedAt, reportTime))
+        local oldest, newest
+        for _, map in ipairs(data.maps) do
+            local capturedAt = type(map) == "table" and map.capturedAt
+            if type(capturedAt) == "number" then
+                if not oldest or capturedAt < oldest then oldest = capturedAt end
+                if not newest or capturedAt > newest then newest = capturedAt end
+            end
+        end
+        local ageMessage = age(newest or snapshot.capturedAt, reportTime)
+        if oldest and newest and oldest < newest then
+            local oldestMessage = age(oldest, reportTime)
+            if ageMessage[1] ~= oldestMessage[1] or ageMessage[2] ~= oldestMessage[2] then
+                ageMessage = message("age.range", ageMessage, oldestMessage)
+            end
+        end
+        local text = message("status.flight_snapshot", ageMessage)
         if issue then text = message("status.with_issue", text, issue) end
         return "stale", text, message("reason.flight_snapshot")
     end
@@ -470,6 +485,10 @@ local function legacyStatus(self, section)
         local counts = self:Tally(section)
         explainState(counts, {}, visState, "not_collected")
         local level, issue = unreadStatus(counts)
+        if challenges.legacyLocked then
+            if level then return level, issue, message("reason.legacy_locked") end
+            return "ok", message("status.ok"), message("reason.legacy_locked")
+        end
         if level then
             return level, issue, message("reason.legacy_open_window"), message("action.legacy")
         end

@@ -439,3 +439,29 @@ Tests["collector.legacy.major_faction_secret_field_is_restricted"] = function()
         assert(section.reward.data.status == "restricted")
     end)
 end
+
+Tests["collector.legacy.forever_locked_renown_zero_toast_fallback_and_skips_hidden_criteria"] = function()
+    local criteriaCalls = 0
+    local mocks = fixture({ renown = 0, searchIDs = {} })
+    mocks.GetAchievementNumCriteria = function()
+        criteriaCalls = criteriaCalls + 1
+        return 20
+    end
+    mocks.C_MajorFactions.GetRenownRewardsForLevel = function(_, level)
+        if level == 3 then
+            return { { itemID = 276236, toastDescription = "복제 아이언포지 공기총", isAccountUnlock = true } }
+        end
+        return {}
+    end
+    withOptions("full", "all", function() WithGlobals(mocks, function()
+        local text, section = run()
+        has(text, "renown level: 0 (Legacy locked)")
+        has(text, "MajorFactionData.isUnlocked is true, but Legacy UI stays locked while renownLevel <= 0")
+        has(text, "level 3 [locked, capstone]: 복제 아이언포지 공기총 (item 276236, account unlock, from toastDescription)")
+        has(text, "Legacy UI is locked at renown level 0")
+        lacks(text, "Open Legacy Challenges with an empty search")
+        assert(criteriaCalls == 0, "invisible challenges must not read criteria")
+        assert(not section.scope.trimmed, "unshown challenges must not trigger Scope: Trimmed")
+        assert(section.challenges.legacyLocked == true)
+    end) end)
+end

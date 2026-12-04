@@ -234,6 +234,7 @@ Addon:RegisterLocale("enUS", {
     ["age.minutes"] = "%dm",
     ["age.hours"] = "%dh",
     ["age.days"] = "%dd",
+    ["age.range"] = "%s-%s",
 
     ["action.bank"] = "Open the bank and export again.",
     ["action.flight"] = "Open a flight master's map and export again.",
@@ -248,6 +249,8 @@ Addon:RegisterLocale("enUS", {
     ["reason.flight_snapshot"] = "Using saved flight path snapshots. Capture times may differ by map.",
     ["reason.legacy_open_window"] = "Blizzard challenge search returned no results while the window is closed."
         .. " Open Legacy Challenges (with an empty search) and export again.",
+    ["reason.legacy_locked"] = "Legacy is locked at renown level 0; challenge search results"
+        .. " are unavailable until unlocked.",
     ["reason.recipe_snapshot"] = "Crafting window is closed; using saved learned recipes."
         .. " Open a profession window to include live reagents and craftable counts.",
     ["reason.recipe_no_saved_state"] = "This report has no saved learned recipe state.",

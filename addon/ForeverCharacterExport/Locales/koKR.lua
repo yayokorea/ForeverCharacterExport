@@ -170,6 +170,7 @@ Addon:RegisterLocale("koKR", {
     ["age.minutes"] = "%d분 전",
     ["age.hours"] = "%d시간 전",
     ["age.days"] = "%d일 전",
+    ["age.range"] = "%s-%s",
 
     ["action.bank"] = "은행 창을 열고 다시 내보내세요.",
     ["action.flight"] = "비행 경로 NPC에게 말을 걸어 지도를 열고 다시 내보내세요.",
@@ -184,6 +185,8 @@ Addon:RegisterLocale("koKR", {
     ["reason.flight_snapshot"] = "저장된 비행 경로 스냅샷을 사용했습니다. 지도마다 수집 시각이 다를 수 있습니다.",
     ["reason.legacy_open_window"] = "유산 도전과제 창이 닫혀 있어 블리자드 검색 결과가 비어 있습니다."
         .. " 유산 도전과제 창을 열어(검색어 비움) 목록이 표시된 뒤 다시 내보내세요.",
+    ["reason.legacy_locked"] = "유산은 영예 0레벨에서 잠겨 있으며,"
+        .. " 잠금 해제 전까지 도전과제 검색 결과를 볼 수 없습니다.",
     ["reason.recipe_snapshot"] = "제작 창이 닫혀 있어 저장된 배운 제작법 기록을 사용했습니다."
         .. " 제작 창을 열고 내보내면 재료까지 실시간 수집됩니다.",
     ["reason.recipe_no_saved_state"] = "이 보고서에는 배운 제작법 기록이 없습니다.",
