@@ -1,0 +1,2924 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ForeverCharacterExport — UI/UX 전면 개편 인터랙티브 프리뷰</title>
+<style>
+  /* =====================================================================
+     DESIGN TOKENS — WoW 1.60.1 Engine-Faithful System (1px borders, 3-tier surface)
+     ===================================================================== */
+  :root {
+    /* Spacing Scale (4px grid) */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --sp-6: 24px;
+
+    /* Component Sizes */
+    --btn-h-primary: 34px;
+    --btn-h-sec: 28px;
+    --btn-h-sm: 24px;
+    --radius: 2px; /* WoW sharp crisp edges */
+
+    /* Typography */
+    --font-ui: "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "Consolas", "D2Coding", "Menlo", monospace;
+    --fs-title: 15px;
+    --fs-body: 12.5px;
+    --fs-meta: 11px;
+    --fs-report: 12px;
+
+    /* Default Theme: Theme B (WoW Obsidian — Refined Gold + Coral + Cyan) */
+    --bg-window: #141619;
+    --bg-toolbar: #1c1f24;
+    --bg-panel: #0d0f12;
+    --bg-card: #181b20;
+    --bg-stripe: #15181c;
+    --bg-hover: #252932;
+    --bg-active: #121418;
+    --border-outer: #3c424d;
+    --border-inner: #292d36;
+    --divider: #242830;
+
+    --text-primary: #efede8;
+    --text-secondary: #b4bac4;
+    --text-muted: #7e8591;
+
+    --accent: #d6b476;
+    --accent-soft: rgba(214, 180, 118, 0.14);
+    --accent-border: #b89558;
+    --primary-bg: #5e4926;
+    --primary-hover: #735a30;
+    --primary-border: #d6b476;
+    --primary-text: #fdf7eb;
+
+    --btn-bg: #242830;
+    --btn-hover: #2f343f;
+    --btn-border: #3d4350;
+
+    --status-ok: #7cd49a;
+    --status-ok-bg: rgba(124, 212, 154, 0.11);
+    --status-info: #7fb7e8;
+    --status-info-bg: rgba(127, 183, 232, 0.11);
+    --status-action: #f2994a;
+    --status-action-bg: rgba(242, 153, 74, 0.13);
+    --status-error: #f07178;
+    --status-error-bg: rgba(240, 113, 120, 0.13);
+
+    --focus-ring: #f2d59b;
+  }
+
+  /* Theme A: Modern Slate (GPT-6.2-Sol Proposal — High Contrast Slate + Sky Blue) */
+  body[data-theme="slate"] {
+    --bg-window: #151a22;
+    --bg-toolbar: #202734;
+    --bg-panel: #0e131b;
+    --bg-card: #1a212d;
+    --bg-stripe: #171d27;
+    --bg-hover: #283142;
+    --bg-active: #121720;
+    --border-outer: #3a4659;
+    --border-inner: #2b3444;
+    --divider: #252e3d;
+
+    --text-primary: #f0f3f7;
+    --text-secondary: #b5bfcd;
+    --text-muted: #7f8c9e;
+
+    --accent: #8cc5ff;
+    --accent-soft: rgba(140, 197, 255, 0.14);
+    --accent-border: #6ba9e8;
+    --primary-bg: #8cc5ff;
+    --primary-hover: #a8d4ff;
+    --primary-border: #b8dcff;
+    --primary-text: #0f1722;
+
+    --btn-bg: #252e3d;
+    --btn-hover: #303c50;
+    --btn-border: #404e64;
+
+    --status-ok: #9ad8ad;
+    --status-ok-bg: rgba(154, 216, 173, 0.12);
+    --status-info: #8cc5ff;
+    --status-info-bg: rgba(140, 197, 255, 0.12);
+    --status-action: #f0ca86;
+    --status-action-bg: rgba(240, 202, 134, 0.14);
+    --status-error: #ff9da3;
+    --status-error-bg: rgba(255, 157, 163, 0.14);
+
+    --focus-ring: #b8dcff;
+  }
+
+  /* Legacy Theme (Only used for "Before" comparison) */
+  body[data-proposal="before"] {
+    --bg-window: #16181a;
+    --bg-toolbar: #1e1f22;
+    --bg-panel: #0f1012;
+    --bg-card: #1a1c1f;
+    --border-outer: #3d4045;
+    --border-inner: #2e3036;
+    --accent: #c2a678;
+    --primary-bg: #57452b;
+    --primary-hover: #6b5434;
+    --primary-border: #c2a678;
+    --primary-text: #ebe8e0;
+    --status-action: #f7cc7d;
+    --status-ok: #a6c9ab;
+    --status-info: #abc2db;
+    --status-error: #f0968f;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--font-ui);
+    font-size: var(--fs-body);
+    color: var(--text-primary);
+    background: #0a0c10;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* =====================================================================
+     SIMULATED WOW GAME WORLD BACKDROP
+     ===================================================================== */
+  .wow-world {
+    position: fixed;
+    inset: 46px 0 0 0;
+    background:
+      radial-gradient(ellipse at 22% 28%, rgba(44, 62, 82, 0.42) 0%, transparent 55%),
+      radial-gradient(ellipse at 78% 72%, rgba(64, 48, 30, 0.28) 0%, transparent 50%),
+      linear-gradient(180deg, #10161e 0%, #0b0e13 55%, #080a0d 100%);
+    overflow: hidden;
+  }
+
+  /* Subtle ambient HUD cues so it feels like WoW */
+  .wow-hud-unit {
+    position: absolute;
+    top: 16px;
+    left: 18px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: rgba(12, 14, 18, 0.72);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 2px;
+    font-size: 11px;
+    color: #9ba3b0;
+    pointer-events: none;
+  }
+  .wow-hud-portrait {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #5c7fa3, #1c2938);
+    border: 1px solid #8a734a;
+    display: flex; align-items: center; justify-content: center;
+    color: #e8dcc4; font-weight: 700; font-size: 12px;
+  }
+  .wow-hp { width: 112px; height: 8px; background: #1e2228; margin-top: 3px; position: relative; }
+  .wow-hp::after { content: ""; position: absolute; inset: 0 12% 0 0; background: #2e8b46; }
+  .wow-mp { width: 112px; height: 6px; background: #1e2228; margin-top: 2px; position: relative; }
+  .wow-mp::after { content: ""; position: absolute; inset: 0 24% 0 0; background: #2d62a8; }
+
+  .wow-actionbar {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 3px;
+    padding: 4px;
+    background: rgba(12, 14, 18, 0.72);
+    border: 1px solid rgba(255,255,255,0.08);
+    pointer-events: none;
+    opacity: 0.65;
+  }
+  .wow-slot {
+    width: 30px; height: 30px;
+    background: #171a20; border: 1px solid #30353e;
+    font-size: 9px; color: #67707d; padding: 2px 3px;
+  }
+
+  /* Minimap + FCE Minimap Button */
+  .wow-minimap {
+    position: absolute;
+    top: 16px;
+    right: 20px;
+    width: 112px;
+    height: 112px;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 42% 38%, #2e3e30 0%, #1c2822 52%, #101518 100%);
+    border: 2px solid #594e3a;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.65);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255,255,255,0.28);
+    font-size: 10px;
+    z-index: 5;
+  }
+  .wow-minimap-btn {
+    position: absolute;
+    left: -10px;
+    bottom: 10px;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #66512e, #241c12);
+    border: 2px solid #d6b476;
+    color: #faebd0;
+    font-weight: 700;
+    font-size: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.75);
+    transition: transform 0.1s ease;
+  }
+  .wow-minimap-btn:hover { transform: scale(1.08); }
+  .wow-minimap-btn.hidden { display: none; }
+
+  /* =====================================================================
+     TOP SANDBOX COMPARISON BAR (Outside the WoW addon)
+     ===================================================================== */
+  .sandbox-bar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 46px;
+    background: #0d1015;
+    border-bottom: 1px solid #262d38;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    z-index: 1000;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .sb-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .sb-label {
+    font-size: 11px;
+    color: #7d8796;
+    margin-right: 2px;
+    font-weight: 600;
+  }
+  .sb-sep {
+    width: 1px;
+    height: 22px;
+    background: #252c36;
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+  .sb-btn {
+    background: #171c24;
+    color: #c5cedb;
+    border: 1px solid #2c3544;
+    border-radius: 3px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.1s ease, border-color 0.1s ease;
+  }
+  .sb-btn:hover { background: #212835; color: #fff; }
+  .sb-btn.active {
+    background: #2b3a52;
+    border-color: #7ab8ff;
+    color: #eef6ff;
+    font-weight: 600;
+  }
+  .sb-btn.active-gold {
+    background: #3d311e;
+    border-color: #d6b476;
+    color: #f9ebd0;
+    font-weight: 600;
+  }
+  .sb-btn.danger-on {
+    background: #471d22;
+    border-color: #f07178;
+    color: #ffd4d7;
+    font-weight: 600;
+  }
+  .sb-pill {
+    font-size: 11px;
+    color: #90a0b5;
+    background: #131820;
+    border: 1px solid #252e3c;
+    padding: 3px 7px;
+    border-radius: 3px;
+    font-family: var(--font-mono);
+  }
+
+  /* =====================================================================
+     PROPOSAL DESCRIPTION BANNER (Bottom-left unobtrusive floating guide)
+     ===================================================================== */
+  .guide-card {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    max-width: 390px;
+    background: rgba(13, 16, 22, 0.92);
+    border: 1px solid #2c3545;
+    border-radius: 3px;
+    padding: 10px 12px;
+    z-index: 400;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: #c4cdd9;
+  }
+  .guide-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .guide-card-title { font-weight: 700; color: #f0f4fa; font-size: 12px; }
+  .guide-card-close {
+    background: transparent; border: none; color: #7e8796; cursor: pointer; font-size: 12px; padding: 0 4px;
+  }
+  .guide-card-close:hover { color: #fff; }
+  .guide-card ul { margin: 4px 0 0 16px; padding: 0; }
+  .guide-card li { margin-bottom: 2px; }
+
+  /* =====================================================================
+     MOCK BLIZZARD NATIVE PANEL (Legacy / Professions) — proves window overlap!
+     ===================================================================== */
+  .blizz-panel {
+    position: absolute;
+    left: 26px;
+    top: 66px;
+    width: 680px;
+    height: 450px;
+    background: #181411;
+    border: 2px solid #6b583a;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.82);
+    z-index: 120;
+    display: none;
+    flex-direction: column;
+  }
+  .blizz-panel.open { display: flex; }
+  .blizz-head {
+    height: 36px;
+    background: linear-gradient(180deg, #2d241a, #1d1711);
+    border-bottom: 1px solid #5a482e;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    color: #f0d79e;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .blizz-close {
+    width: 24px; height: 24px;
+    background: #4e1f1c; border: 1px solid #96564a; color: #f6dfd8;
+    cursor: pointer; font-weight: 700;
+  }
+  .blizz-body {
+    flex: 1;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    color: #d7ccb8;
+    font-size: 12px;
+    overflow: auto;
+  }
+  .blizz-status-banner {
+    padding: 8px 10px;
+    background: rgba(124, 212, 154, 0.12);
+    border: 1px solid #4c8c62;
+    color: #9fe0b5;
+    font-size: 11.5px;
+  }
+  .blizz-status-banner.loading {
+    background: rgba(242, 153, 74, 0.12);
+    border-color: #a66c35;
+    color: #f7c78f;
+  }
+  .blizz-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .blizz-row {
+    background: #110e0c;
+    border: 1px solid #362c20;
+    padding: 8px 10px;
+  }
+  .blizz-row strong { display: block; color: #ebd9b4; margin-bottom: 2px; }
+  .blizz-row span { color: #9c9282; font-size: 11px; }
+
+  /* =====================================================================
+     DESIGN SPEC INSPECTOR DRAWER
+     ===================================================================== */
+  .spec-drawer {
+    position: fixed;
+    top: 46px;
+    right: 0;
+    bottom: 0;
+    width: 310px;
+    background: rgba(12, 15, 21, 0.96);
+    border-left: 1px solid #2b3444;
+    z-index: 950;
+    padding: 14px;
+    overflow-y: auto;
+    display: none;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .spec-drawer.open { display: block; }
+  .spec-drawer h3 {
+    margin: 0 0 8px 0; font-size: 13px; color: #f0f4fa;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .spec-section {
+    border-top: 1px solid #232b38;
+    padding-top: 10px;
+    margin-top: 10px;
+  }
+  .spec-section h4 { margin: 0 0 6px 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #8da2be; }
+  .swatch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .swatch {
+    display: flex; align-items: center; gap: 6px;
+    background: #141922; border: 1px solid #252e3d; padding: 4px 6px; border-radius: 2px;
+  }
+  .swatch-dot { width: 14px; height: 14px; border: 1px solid rgba(255,255,255,0.25); flex-shrink: 0; }
+  .swatch-meta { font-size: 10.5px; line-height: 1.25; }
+  .swatch-meta b { display: block; color: #e2e8f0; }
+  .swatch-meta code { color: #8d9ab0; font-family: var(--font-mono); font-size: 10px; }
+
+  /* =====================================================================
+     FCE ADDON MAIN WINDOW (Faithful to WoW Frame / Backdrop / FontString)
+     ===================================================================== */
+  .fce-window {
+    position: absolute;
+    background: var(--bg-window);
+    border: 1px solid var(--border-outer);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    z-index: 200;
+    min-width: 300px;
+    min-height: 360px;
+  }
+  .fce-window.dock-mode {
+    width: 320px !important;
+    height: auto !important;
+    min-height: 320px;
+    max-height: 540px;
+  }
+
+  /* Header (Sticky) */
+  .fce-header {
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-inner);
+    padding: 0 var(--sp-3);
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    cursor: grab;
+    flex-shrink: 0;
+  }
+  .fce-header:active { cursor: grabbing; }
+  .fce-window.bp-narrow .fce-header {
+    flex-wrap: wrap;
+    padding: var(--sp-2) var(--sp-3) 0;
+    gap: var(--sp-1);
+  }
+  .fce-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .fce-logo {
+    width: 20px; height: 20px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 10px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .fce-title {
+    font-size: var(--fs-title);
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fce-version {
+    font-size: var(--fs-meta);
+    color: var(--text-muted);
+    font-weight: 400;
+  }
+
+  /* Tabs */
+  .fce-tabs {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    align-self: stretch;
+  }
+  .fce-window.bp-narrow .fce-tabs {
+    order: 3;
+    width: 100%;
+    border-top: 1px solid var(--divider);
+    margin-top: 4px;
+    padding-top: 2px;
+  }
+  .fce-tab {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-body);
+    font-weight: 600;
+    padding: 0 12px;
+    min-height: 36px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: color 0.1s ease, background 0.1s ease;
+  }
+  .fce-tab:hover { color: var(--text-primary); background: rgba(255,255,255,0.03); }
+  .fce-tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    background: rgba(255,255,255,0.02);
+  }
+  .fce-tab-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--status-action);
+  }
+
+  .fce-header-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* Buttons */
+  .fce-btn {
+    height: var(--btn-h-sec);
+    padding: 0 11px;
+    background: var(--btn-bg);
+    border: 1px solid var(--btn-border);
+    border-radius: var(--radius);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-body);
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: background 0.1s ease, border-color 0.1s ease;
+  }
+  .fce-btn:hover:not(:disabled) { background: var(--btn-hover); border-color: var(--accent-border); }
+  .fce-btn:active:not(:disabled) { background: var(--bg-active); }
+  .fce-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+  .fce-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .fce-btn-primary {
+    height: var(--btn-h-primary);
+    padding: 0 16px;
+    background: var(--primary-bg);
+    border: 1px solid var(--primary-border);
+    color: var(--primary-text);
+    font-weight: 700;
+  }
+  .fce-btn-primary:hover:not(:disabled) {
+    background: var(--primary-hover);
+    border-color: var(--focus-ring);
+  }
+
+  .fce-btn-sm {
+    height: var(--btn-h-sm);
+    padding: 0 8px;
+    font-size: var(--fs-meta);
+  }
+
+  .fce-btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+  .fce-btn-ghost:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: var(--border-inner);
+    color: var(--text-primary);
+  }
+
+  .fce-icon-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-family: inherit;
+    border-radius: var(--radius);
+  }
+  .fce-icon-btn:hover { background: var(--bg-hover); border-color: var(--border-inner); color: var(--text-primary); }
+
+  /* Status Pills & Chips */
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    font-size: var(--fs-meta);
+    border-radius: var(--radius);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .status-ok { color: var(--status-ok); background: var(--status-ok-bg); border: 1px solid rgba(124,212,154,0.28); }
+  .status-info { color: var(--status-info); background: var(--status-info-bg); border: 1px solid rgba(127,183,232,0.28); }
+  .status-action { color: var(--status-action); background: var(--status-action-bg); border: 1px solid rgba(242,153,74,0.34); }
+  .status-error { color: var(--status-error); background: var(--status-error-bg); border: 1px solid rgba(240,113,120,0.34); }
+  .status-muted { color: var(--text-muted); background: rgba(255,255,255,0.04); border: 1px solid var(--border-inner); }
+
+  /* Main Body Container */
+  .fce-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: var(--sp-3) var(--sp-4);
+    gap: var(--sp-3);
+    overflow: hidden;
+  }
+  .fce-window.bp-narrow .fce-body { padding: var(--sp-2) var(--sp-3); gap: var(--sp-2); }
+  .fce-window.bp-wide .fce-body { padding: var(--sp-4) var(--sp-5); gap: var(--sp-3); }
+
+  /* Sticky Footer Action Bar */
+  .fce-footer {
+    background: var(--bg-toolbar);
+    border-top: 1px solid var(--border-inner);
+    padding: var(--sp-2) var(--sp-4);
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    flex-shrink: 0;
+  }
+  .fce-window.bp-narrow .fce-footer {
+    padding: var(--sp-2) var(--sp-3);
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .fce-footer-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: var(--fs-body);
+    color: var(--text-secondary);
+  }
+  .fce-footer-status strong { color: var(--text-primary); }
+  .fce-footer-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+
+  /* Quick Capture Bar (Proposal 1) */
+  .qc-bar {
+    background: var(--bg-card);
+    border: 1px solid var(--border-inner);
+    padding: var(--sp-2) var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+  .qc-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .qc-label {
+    font-size: var(--fs-meta);
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-right: 4px;
+  }
+  .qc-chip {
+    height: 28px;
+    padding: 0 9px;
+    background: var(--btn-bg);
+    border: 1px solid var(--btn-border);
+    border-radius: var(--radius);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.1s ease, border-color 0.1s ease;
+  }
+  .qc-chip:hover:not(:disabled) { background: var(--btn-hover); border-color: var(--accent-border); }
+  .qc-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+  .qc-chip.needs { border-color: rgba(242, 153, 74, 0.55); }
+  .qc-chip.done {
+    background: var(--status-ok-bg);
+    border-color: rgba(124, 212, 154, 0.4);
+    color: var(--status-ok);
+  }
+  .qc-chip.waiting {
+    background: var(--status-info-bg);
+    border-color: rgba(127, 183, 232, 0.45);
+    color: var(--status-info);
+  }
+  .qc-chip .chip-sub { font-size: 10.5px; opacity: 0.82; }
+  .qc-world-note {
+    font-size: var(--fs-meta);
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 4px;
+    border-top: 1px solid var(--divider);
+  }
+  .qc-world-note b { color: var(--text-secondary); font-weight: 600; }
+
+  /* Meta Strip */
+  .meta-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    font-size: var(--fs-meta);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+  .meta-left, .meta-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* Report Panel & EditBox */
+  .report-panel {
+    flex: 1;
+    min-height: 0;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-inner);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .report-panel-head {
+    padding: 6px 10px;
+    background: rgba(255,255,255,0.02);
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--fs-meta);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+  .report-panel-head strong { color: var(--text-primary); font-size: var(--fs-body); }
+  .report-textarea {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+    resize: none;
+    padding: 10px 12px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--fs-report);
+    line-height: 1.52;
+    user-select: text;
+    overflow-y: auto;
+  }
+  .report-textarea::selection {
+    background: var(--accent);
+    color: #0b0e12;
+  }
+
+  /* Proposal 2: Guided Checklist Stage */
+  .prep-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    padding-right: 4px;
+  }
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-inner);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card-title { font-size: 13px; font-weight: 700; color: var(--text-primary); }
+  .card-sub { font-size: var(--fs-meta); color: var(--text-muted); }
+
+  .checklist-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    background: var(--bg-panel);
+    border: 1px solid var(--divider);
+  }
+  .checklist-info { min-width: 0; }
+  .checklist-name { font-weight: 600; color: var(--text-primary); font-size: var(--fs-body); }
+  .checklist-desc { font-size: var(--fs-meta); color: var(--text-muted); margin-top: 2px; }
+
+  /* Proposal 4: 2-Column Studio Workspace */
+  .studio-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 264px;
+    gap: var(--sp-3);
+    overflow: hidden;
+  }
+  .studio-grid.rail-collapsed { grid-template-columns: 1fr; }
+  .fce-window.bp-narrow .studio-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .studio-rail {
+    background: var(--bg-card);
+    border: 1px solid var(--border-inner);
+    padding: var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .rail-section-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+  .rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--divider);
+  }
+  .rail-item:last-child { border-bottom: none; }
+  .rail-item-name { font-size: 12px; font-weight: 600; color: var(--text-primary); }
+  .rail-item-sub { font-size: 10.5px; color: var(--text-muted); }
+
+  /* Segmented Control */
+  .seg {
+    display: inline-flex;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-inner);
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-meta);
+    font-weight: 600;
+    padding: 4px 8px;
+    cursor: pointer;
+    border-radius: 1px;
+  }
+  .seg-btn:hover { color: var(--text-primary); background: rgba(255,255,255,0.03); }
+  .seg-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+
+  /* =====================================================================
+     SECTIONS TAB
+     ===================================================================== */
+  .sections-controls {
+    background: var(--bg-card);
+    border: 1px solid var(--border-inner);
+    padding: var(--sp-2) var(--sp-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    flex-shrink: 0;
+  }
+  .sections-controls-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .sections-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-inner);
+    padding: 4px 0;
+  }
+  .sec-group-head {
+    padding: 8px 12px 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--accent);
+    background: var(--bg-panel);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    border-bottom: 1px solid var(--divider);
+  }
+  .sec-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 1.2fr) minmax(130px, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    min-height: 36px;
+    border-bottom: 1px solid rgba(255,255,255,0.03);
+  }
+  .sec-row:nth-child(even) { background: var(--bg-stripe); }
+  .sec-row:hover { background: var(--bg-hover); }
+  .fce-window.bp-narrow .sec-row {
+    grid-template-columns: 1fr auto;
+    gap: 4px 8px;
+    padding: 7px 10px;
+  }
+  .fce-window.bp-narrow .sec-status-col {
+    grid-column: 1 / -1;
+    padding-left: 24px;
+  }
+  .sec-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .sec-check input {
+    accent-color: var(--accent);
+    width: 14px; height: 14px;
+    cursor: pointer;
+  }
+  .sec-row.disabled .sec-check { color: var(--text-muted); }
+  .sec-opts {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  /* =====================================================================
+     PREFERENCES TAB
+     ===================================================================== */
+  .prefs-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    padding-right: 4px;
+  }
+  .lang-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .fce-window.bp-narrow .lang-grid { grid-template-columns: repeat(2, 1fr); }
+  .fce-window.bp-wide .lang-grid { grid-template-columns: repeat(4, 1fr); }
+  .pref-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--divider);
+  }
+  .pref-row:first-of-type { border-top: none; padding-top: 2px; }
+  .pref-row-info strong { display: block; color: var(--text-primary); font-size: var(--fs-body); }
+  .pref-row-info span { display: block; color: var(--text-muted); font-size: var(--fs-meta); margin-top: 2px; }
+
+  .diag-box {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-inner);
+    padding: 8px 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    max-height: 150px;
+    overflow-y: auto;
+    user-select: text;
+    white-space: pre-wrap;
+  }
+
+  /* =====================================================================
+     "BEFORE (CURRENT UI)" SPECIFIC LEGACY STYLES
+     ===================================================================== */
+  .legacy-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px;
+    background: #1a1c1f;
+    border: 1px solid #2e3036;
+    flex-shrink: 0;
+  }
+  .legacy-summary-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    background: #1b1d21;
+    border: 1px solid #35383f;
+    cursor: pointer;
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+  .legacy-summary-strip:hover { background: #23262c; border-color: #c2a678; }
+  .legacy-notice {
+    background: #241f19;
+    border: 1px solid #5c4c33;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    color: #e6d5b8;
+    max-height: 82px;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+  .legacy-flaw-tag {
+    display: inline-block;
+    font-size: 10px;
+    background: rgba(240, 113, 120, 0.16);
+    color: #ff9da3;
+    border: 1px solid rgba(240, 113, 120, 0.35);
+    padding: 1px 5px;
+    margin-left: 6px;
+    border-radius: 2px;
+  }
+
+  /* Resize Handle (bottom-right) */
+  .fce-resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 18px;
+    height: 18px;
+    cursor: nwse-resize;
+    z-index: 30;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 3px;
+    color: var(--text-muted);
+    font-size: 10px;
+  }
+  .fce-resize:hover { color: var(--accent); }
+
+  /* Custom dark scrollbar */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: rgba(0,0,0,0.22); }
+  ::-webkit-scrollbar-thumb { background: #363c48; border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: #4c5566; border: 2px solid transparent; background-clip: content-box; }
+
+  /* Toast for simulated actions */
+  .sim-toast {
+    position: fixed;
+    top: 58px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 20, 28, 0.95);
+    border: 1px solid var(--accent-border);
+    color: var(--text-primary);
+    padding: 7px 14px;
+    font-size: 12px;
+    z-index: 1200;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+  .sim-toast.show { opacity: 1; }
+</style>
+</head>
+<body data-theme="obsidian" data-proposal="p1">
+
+<!-- ===================================================================
+     TOP SANDBOX COMPARISON DECK
+     =================================================================== -->
+<div class="sandbox-bar">
+  <div class="sb-group">
+    <span class="sb-label">시안</span>
+    <button class="sb-btn" data-set-proposal="before">기존 UI (Before)</button>
+    <button class="sb-btn active" data-set-proposal="p1">안 1: 인라인 수집 (추천)</button>
+    <button class="sb-btn" data-set-proposal="p2">안 2: 2단계 체크보드</button>
+    <button class="sb-btn" data-set-proposal="p3">안 3: 퀵 도크 ↔ 전체</button>
+    <button class="sb-btn" data-set-proposal="p4">안 4: 2열 스튜디오</button>
+  </div>
+  <div class="sb-sep"></div>
+  <div class="sb-group">
+    <span class="sb-label">테마</span>
+    <button class="sb-btn active-gold" data-set-theme="obsidian">테마 B: WoW Obsidian</button>
+    <button class="sb-btn" data-set-theme="slate">테마 A: Modern Slate</button>
+  </div>
+  <div class="sb-sep"></div>
+  <div class="sb-group">
+    <span class="sb-label">주 버튼</span>
+    <button class="sb-btn active" data-set-cta="footer">하단 푸터</button>
+    <button class="sb-btn" data-set-cta="top">상단 툴바</button>
+  </div>
+  <div class="sb-sep"></div>
+  <div class="sb-group">
+    <span class="sb-label">크기</span>
+    <button class="sb-btn" data-set-size="narrow">좁음 600</button>
+    <button class="sb-btn active" data-set-size="standard">표준 860</button>
+    <button class="sb-btn" data-set-size="wide">와이드 1060</button>
+    <span class="sb-pill" id="sizeBadge">860×600 · Standard</span>
+  </div>
+  <div class="sb-sep"></div>
+  <div class="sb-group">
+    <button class="sb-btn" id="btnToggleLang">UI: 한국어</button>
+    <button class="sb-btn" id="btnToggleCombat">전투 중: OFF</button>
+    <button class="sb-btn" id="btnResetSim">수집 상태 초기화</button>
+    <button class="sb-btn" id="btnToggleSpec">디자인 스펙</button>
+  </div>
+</div>
+
+<div class="sim-toast" id="simToast"></div>
+
+<!-- ===================================================================
+     WOW GAME STAGE
+     =================================================================== -->
+<div class="wow-world" id="wowWorld">
+  <!-- Decorative WoW Unit Frame & Action Bar -->
+  <div class="wow-hud-unit">
+    <div class="wow-hud-portrait">60</div>
+    <div>
+      <div style="color:#e6dec8;font-weight:700;">Aelindra · 60 Mage</div>
+      <div class="wow-hp"></div>
+      <div class="wow-mp"></div>
+    </div>
+  </div>
+  <div class="wow-actionbar">
+    <div class="wow-slot">1</div><div class="wow-slot">2</div><div class="wow-slot">3</div>
+    <div class="wow-slot">4</div><div class="wow-slot">5</div><div class="wow-slot">6</div>
+    <div class="wow-slot">7</div><div class="wow-slot">8</div><div class="wow-slot">9</div>
+    <div class="wow-slot">0</div>
+  </div>
+
+  <!-- Mock Minimap -->
+  <div class="wow-minimap" id="mockMinimap">
+    <span>Stormwind</span>
+    <span style="font-size:9px;opacity:0.7;">14:32</span>
+    <button class="wow-minimap-btn" id="minimapBtn" title="ForeverCharacterExport 열기/닫기">FCE</button>
+  </div>
+
+  <!-- Simulated Blizzard Native Window (Legacy / Professions) -->
+  <div class="blizz-panel" id="blizzPanel">
+    <div class="blizz-head">
+      <span id="blizzTitle">Blizzard UI Panel</span>
+      <button class="blizz-close" id="blizzClose">✕</button>
+    </div>
+    <div class="blizz-body" id="blizzBody"></div>
+  </div>
+
+  <!-- Main FCE Window -->
+  <div class="fce-window" id="fceWindow" style="width:860px;height:600px;"></div>
+
+  <!-- Proposal Quick Guide -->
+  <div class="guide-card" id="guideCard">
+    <div class="guide-card-head">
+      <span class="guide-card-title" id="guideTitle"></span>
+      <button class="guide-card-close" id="guideClose" title="숨기기">✕</button>
+    </div>
+    <div id="guideBody"></div>
+  </div>
+</div>
+
+<!-- ===================================================================
+     DESIGN SPEC INSPECTOR
+     =================================================================== -->
+<div class="spec-drawer" id="specDrawer">
+  <h3>
+    <span>디자인 시스템 토큰 (라이브)</span>
+    <button class="fce-icon-btn" id="specClose">✕</button>
+  </h3>
+  <div id="specContent"></div>
+</div>
+
+<script>
+(() => {
+  /* =====================================================================
+     REAL ADDON DATA MODEL (21 Sections, Presets, 12 Languages)
+     ===================================================================== */
+  const SECTION_GROUPS = [
+    {
+      id: "core", ko: "핵심 & 보관함", en: "Core & Storage",
+      items: [
+        { id: "character", ko: "캐릭터", en: "Character" },
+        { id: "equipment", ko: "장비", en: "Equipment", detail: "sf" },
+        { id: "bags", ko: "가방", en: "Bags", detail: "sf" },
+        { id: "bank", ko: "은행", en: "Bank", detail: "sf", worldOnly: true },
+        { id: "currency", ko: "화폐 / 명예", en: "Currency / Honor" },
+      ]
+    },
+    {
+      id: "prog", ko: "성장 & 유산(Legacy)", en: "Progression & Legacy",
+      items: [
+        { id: "quests", ko: "퀘스트", en: "Quests", detail: "sf" },
+        { id: "talents", ko: "특성", en: "Talents" },
+        { id: "skills", ko: "숙련도", en: "Skills", detail: "sf" },
+        { id: "reputation", ko: "평판", en: "Reputation" },
+        { id: "legacy", ko: "유산 (Legacy)", en: "Legacy", detail: "sf", legacyFilter: true },
+      ]
+    },
+    {
+      id: "combat", ko: "주문 & 전투", en: "Spells & Combat",
+      items: [
+        { id: "spells", ko: "마법책", en: "Spellbook" },
+        { id: "spelldetails", ko: "주문 상세", en: "Spell Details", detail: "sf" },
+        { id: "pet", ko: "소환수", en: "Pet" },
+        { id: "actionbars", ko: "행동 단축바", en: "Action Bars" },
+        { id: "auras", ko: "버프 / 디버프", en: "Buffs / Debuffs" },
+        { id: "classstate", ko: "직업 상태", en: "Class State" },
+        { id: "combatdetails", ko: "전투 상세", en: "Combat Details" },
+      ]
+    },
+    {
+      id: "other", ko: "이동 · 전문기술 · 기타", en: "Travel, Professions & Misc",
+      items: [
+        { id: "flightpaths", ko: "비행 경로", en: "Flight Paths", worldOnly: true },
+        { id: "professions", ko: "전문기술", en: "Professions", detail: "prof" },
+        { id: "planning", ko: "계획 (기술전문가/쿨/PvP)", en: "Planning (Trainer/CD/PvP)", detail: "sf" },
+        { id: "addons", ko: "애드온 목록", en: "AddOns" },
+      ]
+    }
+  ];
+
+  const ALL_SECTIONS = SECTION_GROUPS.flatMap(g => g.items);
+  const COMPACT_SET = new Set(["character", "equipment", "bags", "quests", "talents", "spells", "pet", "skills"]);
+
+  const LANGUAGES = [
+    ["auto", "게임 언어 자동 (Auto)"],
+    ["enUS", "English (US)"], ["enGB", "English (UK)"], ["koKR", "한국어"],
+    ["zhCN", "简体中文"], ["zhTW", "繁體中文"], ["deDE", "Deutsch"],
+    ["frFR", "Français"], ["esES", "Español (ES)"], ["esMX", "Español (MX)"],
+    ["ptBR", "Português (BR)"], ["ruRU", "Русский"], ["itIT", "Italiano"],
+  ];
+
+  /* =====================================================================
+     APPLICATION STATE
+     ===================================================================== */
+  const state = {
+    proposal: "p1",          // before | p1 | p2 | p3 | p4
+    theme: "obsidian",       // obsidian | slate
+    ctaPos: "footer",        // footer | top
+    lang: "ko",              // ko | en
+    tab: "results",          // results | sections | prefs
+    combat: false,
+    minimapShown: true,
+    p2Stage: "prep",         // prep | report
+    p2SkipPrep: false,
+    p3Mode: "dock",          // dock | full
+    p4RailOpen: true,
+
+    // Before-mode legacy state
+    beforeKind: "report",    // report | diag
+    beforeExported: false,
+
+    // Capture live status (real-time event simulation!)
+    capture: {
+      legacy: "missing",     // missing | loading | captured
+      alchemy: "saved",      // missing | loading | saved | captured
+      cooking: "missing",    // missing | loading | captured
+      played: "missing",     // missing | loading | captured
+      bank: "saved",         // saved (2h ago)
+      flight: "missing",     // never visited
+    },
+    capturedAt: "14:32",
+    pendingRefresh: false,   // true if user had text selected when new data arrived
+    isSelected: false,
+    copiedHint: false,
+
+    // Settings state
+    scope: "account",        // account | character
+    preset: "standard",      // compact | standard | full
+    sectionOpts: {},
+    selectedLocale: "koKR",
+    diagSection: "summary",  // summary | character | legacy | professions | all_chunk1 | all_chunk2
+
+    // Window geometry
+    winW: 860,
+    winH: 600,
+    winX: null,
+    winY: null,
+    windowHidden: false,
+  };
+
+  function applyPreset(presetName) {
+    state.preset = presetName;
+    ALL_SECTIONS.forEach(s => {
+      const enabled = presetName === "compact" ? COMPACT_SET.has(s.id) : true;
+      const opt = { enabled };
+      if (s.detail === "sf") opt.detail = presetName === "full" ? "full" : "summary";
+      if (s.detail === "prof") {
+        opt.detail = presetName === "compact" ? "summary" : "reagents";
+        opt.maxRecipes = presetName === "full" ? 200 : 15;
+      }
+      if (s.legacyFilter) opt.legacyFilter = presetName === "full" ? "all" : "relevant";
+      state.sectionOpts[s.id] = opt;
+    });
+  }
+  applyPreset("standard");
+
+  /* =====================================================================
+     I18N HELPER
+     ===================================================================== */
+  const T = {
+    ko: {
+      title: "Forever Character Export",
+      tabResults: "결과",
+      tabSections: "섹션",
+      tabPrefs: "환경설정",
+      selectBtn: "텍스트 선택 (Ctrl+C)",
+      selectBtnShort: "텍스트 선택",
+      refresh: "새로고침",
+      ready: "준비됨",
+      selectedHint: "선택됨 — Ctrl+C를 눌러 복사하세요",
+      copiedOk: "브라우저에서 Ctrl+C 감지됨 (인게임 WoW에서는 OS 클립보드 쓰기 제한으로 Ctrl+C 필수)",
+      newDataReady: "새 데이터 수집됨 · 본문 유지 중",
+      applyNewData: "리포트 반영",
+      qcTitle: "빠른 수집",
+      qcLegacy: "유산 도전과제",
+      qcAlchemy: "연금술",
+      qcCooking: "요리",
+      qcPlayed: "/played",
+      open: "열기",
+      request: "요청",
+      waiting: "응답 대기…",
+      captured: "수집됨",
+      savedAgo: "저장됨 22분 전",
+      notYet: "미수집",
+      combatLock: "전투 중 패널 열기 불가",
+      worldOnly: "NPC 방문 시 자동 저장:",
+      bankSaved: "은행 (2시간 전 저장)",
+      flightNone: "비행 경로 (미방문)",
+      linesChars: (l, c) => `${l}줄 · ${(c / 1000).toFixed(1)}k자`,
+      sectionsCount: (e, t) => `${e}/${t} 섹션`,
+      presetCompact: "Compact",
+      presetStandard: "Standard",
+      presetFull: "Full",
+      p2LiveAuto: "자동 수집 데이터",
+      p2LiveAutoDesc: "창을 열 필요 없이 즉시 읽히는 기본 섹션",
+      p2Boosters: "선택 보강 (클릭하여 최신 데이터 반영)",
+      p2WorldOnly: "NPC 전용 (선택 사항 · 원격 열기 불가)",
+      p2BuildBtn: "리포트 생성 및 텍스트 선택 →",
+      p2Back: "← 수집 체크보드로",
+      dockToFull: "전체 창",
+      fullToDock: "퀵 도크",
+      dockOpenReport: "리포트 열기 & 선택",
+      railToggle: "수집 패널",
+      scopeAccount: "계정 기본값",
+      scopeChar: "이 캐릭터",
+      secTimeline: "상태 표시: 최근 리포트 기준 · 설정 변경: 다음 리포트부터 적용",
+      prefsLangTitle: "애드온 UI 언어",
+      prefsLangSub: "즉시 적용됩니다 (내보낸 리포트 본문은 항상 영어 유지)",
+      prefsWinTitle: "미니맵 버튼 & 창 설정",
+      prefsMinimapRow: "미니맵 버튼 표시",
+      prefsMinimapDesc: "숨겨도 애드온 구획(Compartment), 단축키, /fce로 열 수 있습니다.",
+      prefsResetRow: "창 위치 및 크기 초기화",
+      prefsResetDesc: "기본 크기(860×600)와 화면 중앙으로 되돌립니다.",
+      prefsSkipPrepRow: "안 2 옵션: 창을 열 때 바로 리포트 보기",
+      prefsSkipPrepDesc: "체크보드를 건너뛰고 즉시 리포트 화면으로 진입합니다.",
+      prefsDiagTitle: "지원 및 진단 (Raw Diagnostics)",
+      prefsDiagSub: "버그 제보용 원본 데이터입니다. EditBox 잘림 방지를 위해 섹션별·청크 분할로 출력합니다.",
+      hide: "숨기기",
+      show: "표시하기",
+      reset: "초기화",
+      reportHeader: "캐릭터 리포트",
+    },
+    en: {
+      title: "Forever Character Export",
+      tabResults: "Results",
+      tabSections: "Sections",
+      tabPrefs: "Preferences",
+      selectBtn: "Select Text (Ctrl+C)",
+      selectBtnShort: "Select Text",
+      refresh: "Refresh",
+      ready: "Ready",
+      selectedHint: "Selected — press Ctrl+C to copy",
+      copiedOk: "Ctrl+C detected in preview (in WoW, CopyToClipboard is restricted so Ctrl+C is always required)",
+      newDataReady: "New data captured · Selection kept",
+      applyNewData: "Update Report",
+      qcTitle: "Quick Capture",
+      qcLegacy: "Legacy Challenges",
+      qcAlchemy: "Alchemy",
+      qcCooking: "Cooking",
+      qcPlayed: "/played",
+      open: "Open",
+      request: "Request",
+      waiting: "Waiting…",
+      captured: "Captured",
+      savedAgo: "Saved 22m ago",
+      notYet: "Not captured",
+      combatLock: "Blocked during combat",
+      worldOnly: "Auto-saved at NPC:",
+      bankSaved: "Bank (Saved 2h ago)",
+      flightNone: "Flight Paths (Not visited)",
+      linesChars: (l, c) => `${l} lines · ${(c / 1000).toFixed(1)}k chars`,
+      sectionsCount: (e, t) => `${e}/${t} sections`,
+      presetCompact: "Compact",
+      presetStandard: "Standard",
+      presetFull: "Full",
+      p2LiveAuto: "Automatic Live Data",
+      p2LiveAutoDesc: "Core sections collected passively with zero extra clicks",
+      p2Boosters: "Optional Quick Boosters (click to capture fresh data)",
+      p2WorldOnly: "World-Only (Optional · requires NPC visit)",
+      p2BuildBtn: "Build Report & Select Text →",
+      p2Back: "← Back to Prep",
+      dockToFull: "Full Window",
+      fullToDock: "Quick Dock",
+      dockOpenReport: "Open Report & Select",
+      railToggle: "Side Rail",
+      scopeAccount: "Account Defaults",
+      scopeChar: "This Character",
+      secTimeline: "Status reflects last report · Setting changes apply to next report",
+      prefsLangTitle: "UI Language",
+      prefsLangSub: "Applies immediately (exported report text stays in English)",
+      prefsWinTitle: "Minimap Button & Window",
+      prefsMinimapRow: "Show Minimap Button",
+      prefsMinimapDesc: "Even if hidden, open via AddOn Compartment, Keybindings, or /fce.",
+      prefsResetRow: "Reset Window Position & Size",
+      prefsResetDesc: "Restore default dimensions (860×600) centered on screen.",
+      prefsSkipPrepRow: "Proposal 2: Open directly to Report",
+      prefsSkipPrepDesc: "Skip the prep checklist and jump straight into the report viewer.",
+      prefsDiagTitle: "Support & Diagnostics (Raw Diagnostics)",
+      prefsDiagSub: "Raw debug dump for bug reports. Uses section filters & safe chunks to avoid EditBox truncation.",
+      hide: "Hide",
+      show: "Show",
+      reset: "Reset",
+      reportHeader: "Character Report",
+    }
+  };
+  const t = (key, ...args) => {
+    const v = T[state.lang][key];
+    return typeof v === "function" ? v(...args) : v;
+  };
+
+  /* =====================================================================
+     REALISTIC REPORT GENERATOR
+     ===================================================================== */
+  function buildReportText() {
+    const enabledCount = ALL_SECTIONS.filter(s => state.sectionOpts[s.id].enabled).length;
+    const playedLine = state.capture.played === "captured"
+      ? "played: 14d 6h 22m total | 3d 11h 08m at level 60 (live)"
+      : "played: <not_collected: optional; request /played to include>";
+    const legacyLine = state.capture.legacy === "captured"
+      ? "challenges: 42 earned / 19 in progress (live snapshot · 14:33)\n  - [Earned] Azeroth Explorer (Legacy +50)\n  - [In Progress] Master Alchemist of Forever (18/25)\n  - [In Progress] Molten Core Vanguard (6/10)"
+      : "challenges: <not_collected: open Legacy Challenges window to populate>";
+    const alchLine = state.capture.alchemy === "captured"
+      ? "Alchemy (300/300) [live · just captured]: 38 recipes (showing 15)\n  - Flask of Supreme Power [craftable: 2] (Dreamfoil 30/30, Mountain Silversage 10/10, Black Lotus 2/1)\n  - Greater Fire Protection Potion [craftable: 6]\n  - Elixir of Greater Intellect [craftable: 12]"
+      : "Alchemy (300/300) [stale · saved 22m ago]: 38 recipes (showing 15)\n  - Flask of Supreme Power [craftable: 2]\n  - Greater Fire Protection Potion [craftable: 6]";
+    const cookLine = state.capture.cooking === "captured"
+      ? "Cooking (300/300) [live · just captured]: 24 recipes (showing 15)\n  - Nightfin Soup [craftable: 9]\n  - Smoked Desert Dumplings [craftable: 4]"
+      : "Cooking (300/300): <not_collected: open Cooking window once to save recipes>";
+
+    const lines = [
+      `# ForeverCharacterExport 0.7.0 | WoW 1.60.1 (build 71139, interface 16001)`,
+      `# captured 2026-12-05 ${state.capturedAt}:14 | preset: ${state.preset} (${enabledCount}/${ALL_SECTIONS.length} sections)`,
+      `# tags: <empty> = real empty | <not_collected: why> = unreadable | [stale ...] = saved earlier`,
+      ``,
+      `== character ==`,
+      `name: Aelindra | realm: Forever-Realm1 | faction: Alliance`,
+      `race: Human | class: Mage | level: 60 | spec: Frost (17/0/34)`,
+      `zone: Stormwind City — Trade District | hearthstone: Ironforge`,
+      `money: 412g 84s 19c`,
+      playedLine,
+      ``,
+    ];
+
+    if (state.sectionOpts.equipment.enabled) {
+      lines.push(
+        `== equipment ==`,
+        `[summary detail: ${state.sectionOpts.equipment.detail}]`,
+        `Head: Netherwind Crown (ilvl 76) [+8 Spell Damage]`,
+        `Neck: Choker of the Fire Lord (ilvl 78)`,
+        `Shoulders: Mantle of the Blackwing Cabal (ilvl 73)`,
+        `Chest: Robe of the Archmage (ilvl 62) [+4 All Stats]`,
+        `MainHand: Azuresong Mageblade (ilvl 71) [+30 Spell Power]`,
+        `OffHand: Tome of the Ice Lord (ilvl 65)`,
+        ``
+      );
+    }
+    if (state.sectionOpts.bags.enabled) {
+      lines.push(
+        `== bags ==`,
+        `slots: 48/72 used (24 free) | [detail: ${state.sectionOpts.bags.detail}]`,
+        `- Major Mana Potion x15`,
+        `- Arcane Powder x40`,
+        `- Rune of Portals x18`,
+        `- Dreamfoil x34, Mountain Silversage x12, Black Lotus x2`,
+        ``
+      );
+    }
+    if (state.sectionOpts.bank.enabled) {
+      lines.push(
+        `== bank [stale · saved 2h ago] ==`,
+        `slots: 62/84 used (22 free)`,
+        `- Onyxia Scale Cloak x1, Greater Arcane Elixir x10, Nexus Crystal x4`,
+        ``
+      );
+    }
+    if (state.sectionOpts.legacy.enabled) {
+      lines.push(
+        `== legacy ==`,
+        `[filter: ${state.sectionOpts.legacy.legacyFilter} | detail: ${state.sectionOpts.legacy.detail}]`,
+        `reward_track: Rank 18 (3,420 / 4,000 pts) | trees: 3 active`,
+        legacyLine,
+        ``
+      );
+    }
+    if (state.sectionOpts.professions.enabled) {
+      lines.push(
+        `== professions ==`,
+        `[limit: ${state.sectionOpts.professions.maxRecipes} (${state.sectionOpts.professions.detail})]`,
+        alchLine,
+        cookLine,
+        ``
+      );
+    }
+    if (state.sectionOpts.flightpaths.enabled) {
+      lines.push(
+        `== flightpaths ==`,
+        `<not_collected: visit any Flight Master to save known flight nodes>`,
+        ``
+      );
+    }
+    lines.push(
+      `== coverage ==`,
+      `Outside this export: unaccepted quests, AH/vendor prices, other characters, macros/keybinds.`,
+      `# end`
+    );
+    return lines.join("\n");
+  }
+
+  function buildRawDiagText(mode) {
+    if (mode === "summary") {
+      return [
+        "=== Diagnostic Summary (Fast & Safe) ===",
+        "Build: WoW 1.60.1 (71139) | Interface 16001 | Addon 0.7.0",
+        "Event Handlers: 7 registered, 0 handler errors",
+        "Sections checked: 21",
+        "  • OK (live): 16",
+        "  • Saved snapshot: 2 (bank 2h ago, alchemy 22m ago)",
+        "  • Needs panel/action: " + [
+          state.capture.legacy !== "captured" ? "legacy.challenges" : null,
+          state.capture.cooking !== "captured" ? "professions.cooking" : null,
+          state.capture.played !== "captured" ? "character.played" : null,
+        ].filter(Boolean).join(", ") || "none",
+        "  • Game read restrictions: 1 (combatdetails.currentHealth in combat)",
+        "  • Errors: 0",
+      ].join("\n");
+    }
+    if (mode === "legacy") {
+      return `ForeverCharacterExport diagnostic [section=legacy]\n{\n  ["status"] = "ok",\n  ["challenges"] = { ["state"] = "${state.capture.legacy}", ["searchFilter"] = "" },\n  ["eventStatus"] = { ["ACHIEVEMENT_SEARCH_UPDATED"] = "registered" },\n}`;
+    }
+    if (mode === "professions") {
+      return `ForeverCharacterExport diagnostic [section=professions]\n{\n  ["alchemy"] = "${state.capture.alchemy}",\n  ["cooking"] = "${state.capture.cooking}",\n  ["eventStatus"] = { ["TRADE_SKILL_LIST_UPDATE"] = "registered" },\n}`;
+    }
+    if (mode === "chunk1") {
+      return `ForeverCharacterExport diagnostic [Chunk 1/2 · 7.8k / 15.2k chars — EditBox Safe]\n{\n  ["addonVersion"] = "0.7.0",\n  ["build"] = { "1.60.1", "71139", "Dec 2026", 16001 },\n  ["sections"] = { ["character"] = "ok", ["equipment"] = "ok", ["bags"] = "ok", ... }\n}`;
+    }
+    return `ForeverCharacterExport diagnostic [Chunk 2/2 · 7.4k / 15.2k chars — EditBox Safe]\n{\n  ["sections"] = { ["legacy"] = "${state.capture.legacy}", ["professions"] = "ok", ... },\n  ["handlerErrors"] = {},\n}`;
+  }
+
+  /* =====================================================================
+     HELPERS & SIMULATION ACTIONS
+     ===================================================================== */
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById("simToast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  function getBreakpoint(w) {
+    if (w < 720) return "narrow";
+    if (w >= 1000) return "wide";
+    return "standard";
+  }
+
+  function updateTimeNow() {
+    const d = new Date();
+    state.capturedAt = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+
+  function triggerBlizzardCapture(kind) {
+    if (state.combat && kind !== "played") {
+      showToast(t("combatLock"));
+      return;
+    }
+    if (kind === "played") {
+      state.capture.played = "loading";
+      render();
+      setTimeout(() => {
+        state.capture.played = "captured";
+        onNewDataArrived(state.lang === "ko" ? "/played 응답 수신 완료 → 상태 자동 갱신!" : "/played received → status updated!");
+      }, 520);
+      return;
+    }
+
+    // Open mock Blizzard panel so user actually SEES the overlap difference (especially Proposal 3!)
+    const panel = document.getElementById("blizzPanel");
+    const title = document.getElementById("blizzTitle");
+    const body = document.getElementById("blizzBody");
+    panel.classList.add("open");
+
+    const panelNames = {
+      legacy: state.lang === "ko" ? "Blizzard UI — 유산 도전과제 (Legacy Challenges · 680×450)" : "Blizzard UI — Legacy Challenges (680×450)",
+      alchemy: state.lang === "ko" ? "Blizzard UI — 연금술 제작 창 (Alchemy · 680×450)" : "Blizzard UI — Alchemy Crafting (680×450)",
+      cooking: state.lang === "ko" ? "Blizzard UI — 요리 제작 창 (Cooking · 680×450)" : "Blizzard UI — Cooking Crafting (680×450)",
+    };
+    title.textContent = panelNames[kind];
+    body.innerHTML = `<div class="blizz-status-banner loading">${
+      state.lang === "ko"
+        ? "⏳ 게임 이벤트 수신 대기 중… (ACHIEVEMENT_SEARCH_UPDATED / TRADE_SKILL_LIST_UPDATE)"
+        : "⏳ Waiting for game event… (ACHIEVEMENT_SEARCH_UPDATED / TRADE_SKILL_LIST_UPDATE)"
+    }</div>`;
+
+    state.capture[kind] = "loading";
+    render();
+
+    setTimeout(() => {
+      state.capture[kind] = "captured";
+      body.innerHTML = `
+        <div class="blizz-status-banner">✓ ${
+          state.lang === "ko"
+            ? "FCE가 이벤트를 감지해 스냅샷을 자동 저장했습니다! 이제 이 창을 닫아도 됩니다."
+            : "FCE detected the event and saved the snapshot automatically! You can close this panel now."
+        }</div>
+        <div class="blizz-grid">
+          <div class="blizz-row"><strong>${kind === "legacy" ? "Azeroth Explorer" : kind === "alchemy" ? "Flask of Supreme Power" : "Nightfin Soup"}</strong><span>${kind === "legacy" ? "Earned · +50 Legacy pts" : "Craftable · Reagents verified"}</span></div>
+          <div class="blizz-row"><strong>${kind === "legacy" ? "Master Alchemist of Forever" : kind === "alchemy" ? "Greater Fire Protection Potion" : "Smoked Desert Dumplings"}</strong><span>${kind === "legacy" ? "In Progress · 18 / 25" : "Craftable · Reagents verified"}</span></div>
+          <div class="blizz-row"><strong>${kind === "legacy" ? "Molten Core Vanguard" : kind === "alchemy" ? "Elixir of Greater Intellect" : "Dirge's Kickin' Chimaerok Chops"}</strong><span>${kind === "legacy" ? "In Progress · 6 / 10" : "Saved to Character DB"}</span></div>
+          <div class="blizz-row"><strong>${kind === "legacy" ? "Seasoned Adventurer" : kind === "alchemy" ? "Transmute: Arcanite" : "Runn Tum Tuber Surprise"}</strong><span>Synced with FCE live state</span></div>
+        </div>
+      `;
+      onNewDataArrived(
+        state.lang === "ko"
+          ? `${kind === "legacy" ? "유산 도전과제" : kind === "alchemy" ? "연금술" : "요리"} 수집 완료! 리마인더가 즉시 ✓로 바뀝니다.`
+          : `${kind} captured! Reminder immediately flipped to ✓.`
+      );
+    }, 550);
+  }
+
+  function onNewDataArrived(msg) {
+    updateTimeNow();
+    // Respect active text selection! Never overwrite user's selection mid-Ctrl+C
+    if (state.isSelected && state.proposal !== "before") {
+      state.pendingRefresh = true;
+    } else {
+      state.pendingRefresh = false;
+    }
+    showToast(msg);
+    render();
+  }
+
+  function selectReportText() {
+    const ta = document.getElementById("fceReportBox");
+    if (!ta) return;
+    ta.focus();
+    ta.select();
+    state.isSelected = true;
+    state.copiedHint = false;
+    renderFooterOnly();
+  }
+
+  function renderFooterOnly() {
+    const statusEl = document.getElementById("fceFooterStatus");
+    if (!statusEl) return;
+    statusEl.innerHTML = getFooterStatusHTML();
+  }
+
+  function getFooterStatusHTML() {
+    if (state.proposal === "before") {
+      return state.beforeExported
+        ? `<span>Last action: ${state.beforeKind === "diag" ? "Raw Diagnostics (truncated!)" : "Exported"}</span>`
+        : `<span style="color:#a8adb5;">Click Export to generate a report.</span>`;
+    }
+    if (state.pendingRefresh) {
+      return `<span class="status-badge status-info">● ${t("newDataReady")}</span>
+        <button class="fce-btn fce-btn-sm" data-action="apply-refresh">${t("applyNewData")}</button>`;
+    }
+    if (state.copiedHint) {
+      return `<span class="status-badge status-ok">✓ ${t("copiedOk")}</span>`;
+    }
+    if (state.isSelected) {
+      return `<span class="status-badge status-ok">✓ ${t("selectedHint")}</span>`;
+    }
+    const enabledCount = ALL_SECTIONS.filter(s => state.sectionOpts[s.id].enabled).length;
+    return `<span><strong>${t("ready")}</strong> · ${t("sectionsCount", enabledCount, ALL_SECTIONS.length)} · ${state.capturedAt}</span>`;
+  }
+
+  /* =====================================================================
+     QUICK CAPTURE ITEMS HELPER
+     ===================================================================== */
+  function getQuickItems() {
+    return [
+      {
+        id: "legacy",
+        name: t("qcLegacy"),
+        status: state.capture.legacy,
+        actionLabel: t("open"),
+        combatBlocked: true,
+        sub: state.capture.legacy === "captured" ? t("captured")
+          : state.capture.legacy === "loading" ? t("waiting") : t("notYet"),
+      },
+      {
+        id: "alchemy",
+        name: t("qcAlchemy"),
+        status: state.capture.alchemy,
+        actionLabel: t("open"),
+        combatBlocked: true,
+        sub: state.capture.alchemy === "captured" ? t("captured")
+          : state.capture.alchemy === "loading" ? t("waiting") : t("savedAgo"),
+      },
+      {
+        id: "cooking",
+        name: t("qcCooking"),
+        status: state.capture.cooking,
+        actionLabel: t("open"),
+        combatBlocked: true,
+        sub: state.capture.cooking === "captured" ? t("captured")
+          : state.capture.cooking === "loading" ? t("waiting") : t("notYet"),
+      },
+      {
+        id: "played",
+        name: t("qcPlayed"),
+        status: state.capture.played,
+        actionLabel: t("request"),
+        combatBlocked: false,
+        sub: state.capture.played === "captured" ? "14d 6h"
+          : state.capture.played === "loading" ? t("waiting") : t("notYet"),
+      },
+    ];
+  }
+
+  function qcChipClass(item) {
+    if (item.status === "captured") return "done";
+    if (item.status === "loading") return "waiting";
+    if (item.status === "missing") return "needs";
+    return "";
+  }
+
+  function qcChipIcon(item) {
+    if (item.status === "captured") return "✓";
+    if (item.status === "loading") return "…";
+    if (item.status === "saved") return "↻";
+    return "+";
+  }
+
+  /* =====================================================================
+     RENDERERS BY PROPOSAL & TAB
+     ===================================================================== */
+  function renderHeader() {
+    const isDock = state.proposal === "p3" && state.p3Mode === "dock";
+    if (isDock) {
+      return `
+        <div class="fce-header" id="fceDragHandle">
+          <div class="fce-brand">
+            <div class="fce-logo">FCE</div>
+            <div class="fce-title">${state.lang === "ko" ? "FCE 빠른 수집" : "FCE Quick Capture"}</div>
+          </div>
+          <div class="fce-header-right">
+            <button class="fce-btn fce-btn-sm" data-action="dock-to-full">${t("dockToFull")}</button>
+            <button class="fce-icon-btn" data-action="close-window" title="Close">✕</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const tabs = [
+      { id: "results", label: t("tabResults") },
+      { id: "sections", label: t("tabSections"), dot: state.proposal === "before" },
+      { id: "prefs", label: t("tabPrefs") },
+    ];
+
+    let rightExtras = "";
+    if (state.proposal === "p3" && state.p3Mode === "full") {
+      rightExtras += `<button class="fce-btn fce-btn-sm" data-action="full-to-dock">◧ ${t("fullToDock")}</button>`;
+    }
+    if (state.proposal === "p4" && state.tab === "results") {
+      rightExtras += `<button class="fce-btn fce-btn-sm" data-action="toggle-rail">${state.p4RailOpen ? "◨" : "◧"} ${t("railToggle")}</button>`;
+    }
+
+    return `
+      <div class="fce-header" id="fceDragHandle">
+        <div class="fce-brand">
+          <div class="fce-logo">FCE</div>
+          <div class="fce-title">${t("title")} <span class="fce-version">v0.7.0</span></div>
+        </div>
+        <div class="fce-tabs">
+          ${tabs.map(tb => `
+            <button class="fce-tab ${state.tab === tb.id ? "active" : ""}" data-tab="${tb.id}">
+              <span>${tb.label}</span>
+              ${tb.dot ? `<span class="fce-tab-dot" title="기존 UI의 불필요한 알림 점"></span>` : ""}
+            </button>
+          `).join("")}
+        </div>
+        <div class="fce-header-right">
+          ${rightExtras}
+          <button class="fce-icon-btn" data-action="close-window" title="Close">✕</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderResultsBefore() {
+    const reportText = !state.beforeExported
+      ? "Click Export to collect character data."
+      : state.beforeKind === "diag"
+        ? `ForeverCharacterExport diagnostic\n{\n  ["report"] = {\n    ["sections"] = {\n      ["character"] = { ... },\n      ["equipment"] = { ... },\n      -- [!] 기존 UI 문제: 거대한 Raw Lua 테이블을 EditBox 하나에 통째로 넣어 중간에서 잘리거나 프리징 발생...\n      ["quests"] = { [1] = { ["id"] = 112, ["title"] = "Collecting Kelp" }, [2] = ... <TRUNCATED AT EDITBOX LIMIT>`
+        : buildReportText();
+    const lines = reportText.split("\n").length;
+    const chars = reportText.length;
+
+    return `
+      <div class="fce-body">
+        <div class="legacy-toolbar">
+          <button class="fce-btn fce-btn-primary" data-action="before-export">Export</button>
+          <button class="fce-btn fce-btn-primary" data-action="select-text">Select &amp; Copy</button>
+          <span class="legacy-flaw-tag">주 버튼 2개 중복 + Copy 거짓 문구</span>
+          <div style="flex:1;"></div>
+          <div class="seg">
+            <button class="seg-btn ${state.beforeKind === "report" ? "active" : ""}" data-action="before-kind-report">Report</button>
+            <button class="seg-btn ${state.beforeKind === "diag" ? "active" : ""}" data-action="before-kind-diag">Raw Diagnostics</button>
+          </div>
+          <button class="fce-btn fce-btn-sm" data-action="before-last">Last Snapshot</button>
+          <button class="fce-btn fce-btn-sm" data-action="capture-played">Refresh /played</button>
+        </div>
+
+        <div class="legacy-summary-strip" data-tab="sections" title="클릭하면 Sections 탭으로 이동">
+          <div>
+            <span style="color:#a6c9ab;">OK 15</span> ·
+            <span style="color:#abc2db;">Saved 2</span> ·
+            <span style="color:#f7cc7d;">Window needed 3</span> ·
+            <span style="color:#e8bf75;">Partial 1</span> ·
+            <span style="color:#f0968f;">Errors 0</span>
+            <span class="legacy-flaw-tag">클릭해도 그냥 Sections 탭 이동</span>
+          </div>
+          <span style="color:#a8adb5;">Sections →</span>
+        </div>
+
+        <div class="report-panel">
+          <div class="report-panel-head">
+            <strong>${state.beforeKind === "diag" ? "Raw Diagnostics" : "Export Result"}</strong>
+            <span>${t("linesChars", lines, chars)}</span>
+          </div>
+          <textarea class="report-textarea" id="fceReportBox" readonly>${escapeHtml(reportText)}</textarea>
+        </div>
+
+        <div class="legacy-notice">
+          <strong style="color:#f7cc7d;">Needs a player action first:</strong>
+          <span class="legacy-flaw-tag">창을 열어도 안내가 절대 안 사라짐 (이전 lastReport 고정)</span>
+          <div style="margin-top:4px;">
+            • Open Legacy Challenges (with an empty search) and export again once results appear.<br/>
+            • Open the crafting window for Alchemy, Cooking and export again.<br/>
+            • Open the bank and export again. Open a flight master's map and export again.
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderProposal1() {
+    const reportText = buildReportText();
+    const lines = reportText.split("\n").length;
+    const chars = reportText.length;
+    const enabledCount = ALL_SECTIONS.filter(s => state.sectionOpts[s.id].enabled).length;
+    const items = getQuickItems();
+
+    const topCta = state.ctaPos === "top"
+      ? `<button class="fce-btn fce-btn-primary" data-action="select-text">${t("selectBtn")}</button>`
+      : "";
+
+    return `
+      <div class="fce-body">
+        <div class="meta-strip">
+          <div class="meta-left">
+            <span class="status-badge status-info">${state.preset.toUpperCase()}</span>
+            <span>${t("sectionsCount", enabledCount, ALL_SECTIONS.length)}</span>
+            <span>·</span>
+            <span>${state.capturedAt}</span>
+            ${state.combat ? `<span class="status-badge status-error">⚔ ${t("combatLock")}</span>` : ""}
+          </div>
+          <div class="meta-right">
+            <button class="fce-btn fce-btn-sm" data-action="refresh-report">↻ ${t("refresh")}</button>
+            ${topCta}
+          </div>
+        </div>
+
+        <div class="qc-bar">
+          <div class="qc-row">
+            <span class="qc-label">${t("qcTitle")}</span>
+            ${items.map(it => {
+              const disabled = state.combat && it.combatBlocked;
+              return `
+                <button class="qc-chip ${qcChipClass(it)}" data-action="capture-${it.id}" ${disabled ? `disabled title="${t("combatLock")}"` : ""}>
+                  <span>${qcChipIcon(it)}</span>
+                  <strong>${it.name}</strong>
+                  <span class="chip-sub">${it.sub}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+          <div class="qc-world-note">
+            <span>ℹ ${t("worldOnly")}</span>
+            <span><b>${t("bankSaved")}</b></span>
+            <span>·</span>
+            <span>${t("flightNone")}</span>
+          </div>
+        </div>
+
+        <div class="report-panel">
+          <div class="report-panel-head">
+            <strong>${t("reportHeader")}</strong>
+            <span>${t("linesChars", lines, chars)}</span>
+          </div>
+          <textarea class="report-textarea" id="fceReportBox" readonly>${escapeHtml(reportText)}</textarea>
+        </div>
+      </div>
+
+      <div class="fce-footer">
+        <div class="fce-footer-status" id="fceFooterStatus">${getFooterStatusHTML()}</div>
+        <div class="fce-footer-actions">
+          ${state.ctaPos === "footer"
+            ? `<button class="fce-btn fce-btn-primary" data-action="select-text">${t("selectBtn")}</button>`
+            : `<button class="fce-btn fce-btn-sm" data-action="refresh-report">↻ ${t("refresh")}</button>`}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderProposal2() {
+    const enabledCount = ALL_SECTIONS.filter(s => state.sectionOpts[s.id].enabled).length;
+    if (state.p2Stage === "prep") {
+      const items = getQuickItems();
+      return `
+        <div class="fce-body">
+          <div class="meta-strip">
+            <div class="meta-left">
+              <span class="status-badge status-info">${state.preset.toUpperCase()}</span>
+              <span>${t("sectionsCount", enabledCount, ALL_SECTIONS.length)}</span>
+              ${state.combat ? `<span class="status-badge status-error">⚔ ${t("combatLock")}</span>` : ""}
+            </div>
+            <div class="meta-right">
+              <button class="fce-btn fce-btn-sm" data-tab="sections">${t("tabSections")} →</button>
+            </div>
+          </div>
+
+          <div class="prep-scroll">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">${t("p2LiveAuto")}</div>
+                  <div class="card-sub">${t("p2LiveAutoDesc")}</div>
+                </div>
+                <span class="status-badge status-ok">✓ 17 ${state.lang === "ko" ? "섹션 자동" : "auto"}</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">${t("p2Boosters")}</div>
+                <span class="card-sub">Boom → Boom → Boom</span>
+              </div>
+              ${items.map(it => {
+                const disabled = state.combat && it.combatBlocked;
+                const badgeClass = it.status === "captured" ? "status-ok"
+                  : it.status === "loading" ? "status-info"
+                  : it.status === "saved" ? "status-muted" : "status-action";
+                return `
+                  <div class="checklist-row">
+                    <div class="checklist-info">
+                      <div class="checklist-name">${it.name}</div>
+                      <div class="checklist-desc"><span class="status-badge ${badgeClass}">${qcChipIcon(it)} ${it.sub}</span></div>
+                    </div>
+                    <button class="fce-btn ${it.status === "captured" ? "" : ""}" data-action="capture-${it.id}" ${disabled ? `disabled title="${t("combatLock")}"` : ""}>
+                      ${it.status === "captured" ? (state.lang === "ko" ? "다시 열기" : "Re-open") : it.actionLabel}
+                    </button>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">${t("p2WorldOnly")}</div>
+              </div>
+              <div style="font-size:11.5px;color:var(--text-secondary);display:flex;gap:14px;flex-wrap:wrap;">
+                <span>• <b>${t("bankSaved")}</b></span>
+                <span>• ${t("flightNone")}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="fce-footer">
+          <div class="fce-footer-status">${state.lang === "ko" ? "원하는 항목만 보강한 뒤 리포트를 생성하세요." : "Capture any boosters you want, then build your report."}</div>
+          <div class="fce-footer-actions">
+            <button class="fce-btn fce-btn-primary" data-action="p2-build">${t("p2BuildBtn")}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // Stage 2: Pure Clean Full-Height Report Viewer
+    const reportText = buildReportText();
+    const lines = reportText.split("\n").length;
+    const chars = reportText.length;
+    return `
+      <div class="fce-body">
+        <div class="meta-strip">
+          <div class="meta-left">
+            <button class="fce-btn fce-btn-sm" data-action="p2-back">${t("p2Back")}</button>
+            <strong>${t("reportHeader")}</strong>
+            <span>· ${state.capturedAt} · ${t("linesChars", lines, chars)}</span>
+          </div>
+          <div class="meta-right">
+            <button class="fce-btn fce-btn-sm" data-action="refresh-report">↻ ${t("refresh")}</button>
+            ${state.ctaPos === "top" ? `<button class="fce-btn fce-btn-primary" data-action="select-text">${t("selectBtn")}</button>` : ""}
+          </div>
+        </div>
+        <div class="report-panel">
+          <textarea class="report-textarea" id="fceReportBox" readonly>${escapeHtml(reportText)}</textarea>
+        </div>
+      </div>
+      <div class="fce-footer">
+        <div class="fce-footer-status" id="fceFooterStatus">${getFooterStatusHTML()}</div>
+        <div class="fce-footer-actions">
+          ${state.ctaPos === "footer" ? `<button class="fce-btn fce-btn-primary" data-action="select-text">${t("selectBtn")}</button>` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderProposal3Dock() {
+    const items = getQuickItems();
+    const enabledCount = ALL_SECTIONS.filter(s => state.sectionOpts[s.id].enabled).length;
+    return `
+      <div class="fce-body" style="padding:12px;gap:8px;">
+        ${state.combat ? `<div class="status-badge status-error">⚔ ${t("combatLock")}</div>` : ""}
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          ${items.map(it => {
+            const disabled = state.combat && it.combatBlocked;
+            const isDone = it.status === "captured";
+            return `
+              <div class="checklist-row" style="padding:7px 9px;">
+                <div>
+                  <div class="checklist-name" style="font-size:12px;">${it.name}</div>
+                  <div class="checklist-desc" style="color:${isDone ? "var(--status-ok)" : "var(--text-muted)"};">${qcChipIcon(it)} ${it.sub}</div>
+                </div>
+                <button class="fce-btn fce-btn-sm" data-action="capture-${it.id}" ${disabled ? "disabled" : ""}>
+                  ${isDone ? "✓" : it.actionLabel}
+                </button>
+              </div>
+            `;
+          }).join("")}
+        </div>
+        <div style="font-size:11px;color:var(--text-muted);padding-top:6px;border-top:1px solid var(--divider);line-height:1.45;">
+          <div>${t("bankSaved")}</div>
+          <div>${t("flightNone")}</div>
+          <div style="margin-top:4px;color:var(--text-secondary);">${state.preset.toUpperCase()} · ${t("sectionsCount", enabledCount, ALL_SECTIONS.length)} · ${state.capturedAt}</div>
+        </div>
+      </div>
+      <div class="fce-footer" style="padding:10px 12px;">
+        <button class="fce-btn fce-btn-primary" style="width:100%;" data-action="dock-open-select">${t("dockOpenReport")}</button>
+      </div>
+    `;
+  }
+
+  function renderProposal4() {
+    const reportText = buildReportText();
+    const lines = reportText.split("\n").length;
+    const chars = reportText.length;
+    const enabledCount = ALL_SECTIONS.filter(s => state.sectionOpts[s.id].enabled).length;
+    const items = getQuickItems();
+
+    return `
+      <div class="fce-body">
+        <div class="studio-grid ${state.p4RailOpen ? "" : "rail-collapsed"}">
+          <div class="report-panel">
+            <div class="report-panel-head">
+              <div>
+                <strong>${t("reportHeader")}</strong>
+                <span style="margin-left:8px;">${state.preset.toUpperCase()} · ${t("sectionsCount", enabledCount, ALL_SECTIONS.length)} · ${state.capturedAt}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span>${t("linesChars", lines, chars)}</span>
+                ${state.ctaPos === "top" ? `<button class="fce-btn fce-btn-primary fce-btn-sm" style="height:26px;" data-action="select-text">${t("selectBtnShort")}</button>` : ""}
+              </div>
+            </div>
+            <textarea class="report-textarea" id="fceReportBox" readonly>${escapeHtml(reportText)}</textarea>
+          </div>
+
+          ${state.p4RailOpen ? `
+            <div class="studio-rail">
+              <div>
+                <div class="rail-section-title">${t("qcTitle")}</div>
+                ${state.combat ? `<div class="status-badge status-error" style="margin-bottom:6px;">⚔ ${t("combatLock")}</div>` : ""}
+                ${items.map(it => {
+                  const disabled = state.combat && it.combatBlocked;
+                  const isDone = it.status === "captured";
+                  return `
+                    <div class="rail-item">
+                      <div>
+                        <div class="rail-item-name">${it.name}</div>
+                        <div class="rail-item-sub" style="color:${isDone ? "var(--status-ok)" : "var(--text-muted)"};">${qcChipIcon(it)} ${it.sub}</div>
+                      </div>
+                      <button class="fce-btn fce-btn-sm" data-action="capture-${it.id}" ${disabled ? "disabled" : ""}>
+                        ${isDone ? "✓" : it.actionLabel}
+                      </button>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+
+              <div style="border-top:1px solid var(--divider);padding-top:10px;">
+                <div class="rail-section-title">${state.lang === "ko" ? "NPC 전용 (자동 저장)" : "World-Only (Passive)"}</div>
+                <div style="font-size:11.5px;color:var(--text-secondary);line-height:1.55;">
+                  <div>• ${t("bankSaved")}</div>
+                  <div>• ${t("flightNone")}</div>
+                </div>
+              </div>
+
+              <div style="border-top:1px solid var(--divider);padding-top:10px;">
+                <div class="rail-section-title">${state.lang === "ko" ? "수집 범위 (즉시 전환)" : "Export Scope (Live)"}</div>
+                <div class="seg" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr);">
+                  ${["compact", "standard", "full"].map(p => `
+                    <button class="seg-btn ${state.preset === p ? "active" : ""}" data-preset="${p}">${p[0].toUpperCase() + p.slice(1)}</button>
+                  `).join("")}
+                </div>
+                <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted);">
+                  <span>${t("sectionsCount", enabledCount, ALL_SECTIONS.length)}</span>
+                  <button class="fce-btn fce-btn-ghost fce-btn-sm" data-tab="sections">${t("tabSections")} →</button>
+                </div>
+              </div>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+      <div class="fce-footer">
+        <div class="fce-footer-status" id="fceFooterStatus">${getFooterStatusHTML()}</div>
+        <div class="fce-footer-actions">
+          <button class="fce-btn" data-action="refresh-report">↻ ${t("refresh")}</button>
+          ${state.ctaPos === "footer" ? `<button class="fce-btn fce-btn-primary" data-action="select-text">${t("selectBtn")}</button>` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSectionsTab() {
+    const enabledCount = ALL_SECTIONS.filter(s => state.sectionOpts[s.id].enabled).length;
+    const statusFor = (sec) => {
+      const opt = state.sectionOpts[sec.id];
+      if (!opt.enabled) return `<span class="status-badge status-muted">${state.lang === "ko" ? "꺼짐" : "Off"}</span>`;
+      if (sec.id === "bank") return `<span class="status-badge status-info">${t("bankSaved")}</span>`;
+      if (sec.id === "flightpaths") return `<span class="status-badge status-muted">${t("flightNone")}</span>`;
+      if (sec.id === "legacy") {
+        return state.capture.legacy === "captured"
+          ? `<span class="status-badge status-ok">✓ ${t("captured")}</span>`
+          : `<span class="status-badge status-action">${state.lang === "ko" ? "도전과제 창 필요" : "Panel needed"}</span>`;
+      }
+      if (sec.id === "professions") {
+        return state.capture.cooking === "captured"
+          ? `<span class="status-badge status-ok">✓ ${t("captured")}</span>`
+          : `<span class="status-badge status-action">${state.lang === "ko" ? "요리 미수집 · 연금술 저장됨" : "Cooking missing · Alchemy saved"}</span>`;
+      }
+      if (sec.id === "character" && state.capture.played !== "captured") {
+        return `<span class="status-badge status-ok">✓ OK</span> <span style="font-size:10.5px;color:var(--text-muted);">(/played ${state.lang === "ko" ? "선택" : "opt"})</span>`;
+      }
+      return `<span class="status-badge status-ok">✓ OK</span>`;
+    };
+
+    return `
+      <div class="fce-body">
+        <div class="sections-controls">
+          <div class="sections-controls-row">
+            <div class="seg">
+              <button class="seg-btn ${state.scope === "account" ? "active" : ""}" data-scope="account">${t("scopeAccount")}</button>
+              <button class="seg-btn ${state.scope === "character" ? "active" : ""}" data-scope="character">${t("scopeChar")}</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-size:11px;color:var(--text-muted);">${state.lang === "ko" ? "프리셋:" : "Preset:"}</span>
+              <div class="seg">
+                ${["compact", "standard", "full"].map(p => `
+                  <button class="seg-btn ${state.preset === p ? "active" : ""}" data-preset="${p}">${p[0].toUpperCase() + p.slice(1)}</button>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:11px;color:var(--text-muted);">
+            <span>ℹ ${t("secTimeline")}</span>
+            <span>${t("sectionsCount", enabledCount, ALL_SECTIONS.length)}</span>
+          </div>
+        </div>
+
+        <div class="sections-list">
+          ${SECTION_GROUPS.map(g => `
+            <div class="sec-group-head">${state.lang === "ko" ? g.ko : g.en}</div>
+            ${g.items.map(sec => {
+              const opt = state.sectionOpts[sec.id];
+              let controls = "";
+              if (sec.detail === "sf") {
+                controls += `
+                  <div class="seg">
+                    <button class="seg-btn ${opt.detail === "summary" ? "active" : ""}" data-sec="${sec.id}" data-key="detail" data-val="summary">Summary</button>
+                    <button class="seg-btn ${opt.detail === "full" ? "active" : ""}" data-sec="${sec.id}" data-key="detail" data-val="full">Full</button>
+                  </div>`;
+              }
+              if (sec.legacyFilter) {
+                controls += `
+                  <div class="seg">
+                    <button class="seg-btn ${opt.legacyFilter === "relevant" ? "active" : ""}" data-sec="${sec.id}" data-key="legacyFilter" data-val="relevant">Relevant</button>
+                    <button class="seg-btn ${opt.legacyFilter === "all" ? "active" : ""}" data-sec="${sec.id}" data-key="legacyFilter" data-val="all">All</button>
+                  </div>`;
+              }
+              if (sec.detail === "prof") {
+                controls += `
+                  <div class="seg">
+                    <button class="seg-btn ${opt.detail === "summary" ? "active" : ""}" data-sec="${sec.id}" data-key="detail" data-val="summary">Summary</button>
+                    <button class="seg-btn ${opt.detail === "reagents" ? "active" : ""}" data-sec="${sec.id}" data-key="detail" data-val="reagents">+Reagents</button>
+                  </div>
+                  <div class="seg">
+                    ${[15, 50, 100, 200].map(n => `
+                      <button class="seg-btn ${opt.maxRecipes === n ? "active" : ""}" data-sec="${sec.id}" data-key="maxRecipes" data-val="${n}">${n}</button>
+                    `).join("")}
+                  </div>`;
+              }
+              return `
+                <div class="sec-row ${opt.enabled ? "" : "disabled"}">
+                  <label class="sec-check">
+                    <input type="checkbox" data-toggle-sec="${sec.id}" ${opt.enabled ? "checked" : ""} />
+                    <span>${state.lang === "ko" ? sec.ko : sec.en}</span>
+                  </label>
+                  <div class="sec-status-col">${statusFor(sec)}</div>
+                  <div class="sec-opts">${controls}</div>
+                </div>
+              `;
+            }).join("")}
+          `).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPrefsTab() {
+    const diagButtons = [
+      ["summary", state.lang === "ko" ? "요약 (오류·제한)" : "Summary"],
+      ["legacy", "Legacy"],
+      ["professions", "Professions"],
+      ["chunk1", "Full Chunk 1/2"],
+      ["chunk2", "Full Chunk 2/2"],
+    ];
+
+    return `
+      <div class="fce-body">
+        <div class="prefs-scroll">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">${t("prefsLangTitle")}</div>
+                <div class="card-sub">${t("prefsLangSub")}</div>
+              </div>
+            </div>
+            <div class="lang-grid">
+              ${LANGUAGES.map(([code, label]) => `
+                <button class="fce-btn fce-btn-sm ${state.selectedLocale === code ? "fce-btn-primary" : ""}"
+                  style="height:28px;justify-content:flex-start;"
+                  data-locale="${code}">
+                  ${state.selectedLocale === code ? "● " : ""}${label}
+                </button>
+              `).join("")}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">${t("prefsWinTitle")}</div>
+            </div>
+            <div class="pref-row">
+              <div class="pref-row-info">
+                <strong>${t("prefsMinimapRow")}</strong>
+                <span>${t("prefsMinimapDesc")}</span>
+              </div>
+              <button class="fce-btn" data-action="toggle-minimap">${state.minimapShown ? t("hide") : t("show")}</button>
+            </div>
+            <div class="pref-row">
+              <div class="pref-row-info">
+                <strong>${t("prefsResetRow")}</strong>
+                <span>${t("prefsResetDesc")}</span>
+              </div>
+              <button class="fce-btn" data-action="reset-window">${t("reset")}</button>
+            </div>
+            ${state.proposal === "p2" ? `
+              <div class="pref-row">
+                <div class="pref-row-info">
+                  <strong>${t("prefsSkipPrepRow")}</strong>
+                  <span>${t("prefsSkipPrepDesc")}</span>
+                </div>
+                <button class="fce-btn ${state.p2SkipPrep ? "fce-btn-primary" : ""}" data-action="toggle-p2-skip">
+                  ${state.p2SkipPrep ? "ON" : "OFF"}
+                </button>
+              </div>
+            ` : ""}
+          </div>
+
+          ${state.proposal !== "before" ? `
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">${t("prefsDiagTitle")}</div>
+                  <div class="card-sub">${t("prefsDiagSub")}</div>
+                </div>
+                <span class="status-badge status-ok">Errors 0</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <div class="seg">
+                  ${diagButtons.map(([id, label]) => `
+                    <button class="seg-btn ${state.diagSection === id ? "active" : ""}" data-diag="${id}">${label}</button>
+                  `).join("")}
+                </div>
+                <button class="fce-btn fce-btn-sm" data-action="copy-diag">${t("selectBtnShort")}</button>
+              </div>
+              <div class="diag-box" id="diagBox">${escapeHtml(buildRawDiagText(state.diagSection))}</div>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  /* =====================================================================
+     GUIDE & SPEC PANEL UPDATERS
+     ===================================================================== */
+  const GUIDES = {
+    before: {
+      title: "기존 UI (Before) — 문제점 비교용",
+      html: `<ul>
+        <li><b>Export / Select & Copy</b> 주 버튼이 2개나 겹치고 둘 다 클립보드 복사를 안 함</li>
+        <li>메인 툴바에 일반 유저가 모르는 <b>Raw Diagnostics / Last Snapshot</b>이 자리 차지</li>
+        <li>가운데 요약 바는 눌러도 그냥 Sections 탭 이동과 중복</li>
+        <li>하단 리마인더는 창을 열어도 갱신되지 않고 계속 남아 있음</li>
+      </ul>`
+    },
+    p1: {
+      title: "안 1: 리포트 우선 + 인라인 수집 (공통 1순위 추천)",
+      html: `<ul>
+        <li>창을 열면 <b>즉시 리포트가 준비</b>됨 (Export 클릭 생략)</li>
+        <li>상단 <b>빠른 수집 칩</b>(유산/연금술/요리//played)을 누르면 Blizzard 창이 열리고 즉시 <b>✓ 수집됨</b>으로 바뀜</li>
+        <li>텍스트 선택 중에 새 데이터가 와도 선택을 깨지 않고 <b>반영 버튼</b>만 띄움</li>
+        <li>Raw Diagnostics는 환경설정 하단 지원 카드로 격리</li>
+      </ul>`
+    },
+    p2: {
+      title: "안 2: 2단계 체크리스트 워크플로 (Ryan 피드백 극대화)",
+      html: `<ul>
+        <li>1단계 체크보드에서 필요한 항목만 <b>Boom → Boom → Boom</b> 클릭 후 초록 ✓ 확인</li>
+        <li><b>리포트 생성 및 텍스트 선택</b> 클릭 → 2단계 풀스크린 리포트 뷰어(높이 85% 본문)로 전환</li>
+        <li>자동 수집 / 선택 보강 / NPC 전용 3계층이 가장 투명하게 보임</li>
+      </ul>`
+    },
+    p3: {
+      title: "안 3: 컴팩트 퀵 도크 ↔ 전체 창 (화면 겹침 해결형)",
+      html: `<ul>
+        <li><b>직접 눌러보세요!</b> 도크에서 유산/연금술을 열면 680px Blizzard 창이 떠도 <b>도크가 가려지지 않고 옆에 나란히</b> 유지됨</li>
+        <li>전부 ✓ 확인 후 <b>리포트 열기 & 선택</b>을 누르면 전체 리포트 창으로 확장</li>
+      </ul>`
+    },
+    p4: {
+      title: "안 4: 2열 스튜디오 워크스페이스 (웹앱 감성)",
+      html: `<ul>
+        <li>왼쪽 68%는 순수 리포트 본문, 오른쪽 32%에 빠른 수집 + <b>Compact/Standard/Full 즉시 전환</b> 배치</li>
+        <li>우상단 <b>수집 패널</b> 버튼으로 레일을 접으면 본문만 넓게 보기 가능</li>
+        <li>창 폭을 <b>좁음(600)</b>으로 줄이면 자동으로 1열 스택으로 반응형 전환</li>
+      </ul>`
+    }
+  };
+
+  function updateSpecDrawer() {
+    const bp = getBreakpoint(state.winW);
+    const isSlate = state.theme === "slate";
+    const swatches = isSlate
+      ? [
+          ["Window", "#151A22"], ["Toolbar", "#202734"],
+          ["Panel", "#0E131B"], ["Border", "#3A4659"],
+          ["Accent", "#8CC5FF"], ["Primary Text", "#0F1722"],
+          ["OK", "#9AD8AD"], ["Action", "#F0CA86"],
+          ["Error", "#FF9DA3"], ["Text", "#F0F3F7"],
+        ]
+      : [
+          ["Window", "#141619"], ["Toolbar", "#1C1F24"],
+          ["Panel", "#0D0F12"], ["Border", "#3C424D"],
+          ["Accent (Gold)", "#D6B476"], ["Primary BG", "#5E4926"],
+          ["OK (Emerald)", "#7CD49A"], ["Action (Coral)", "#F2994A"],
+          ["Info (Cyan)", "#7FB7E8"], ["Error", "#F07178"],
+        ];
+
+    document.getElementById("specContent").innerHTML = `
+      <div class="spec-section" style="border-top:none;margin-top:0;padding-top:0;">
+        <h4>현재 레이아웃 / 분기점</h4>
+        <div>크기: <b>${state.winW} × ${state.winH}px</b> (min 560×420 · max 1280×960)</div>
+        <div>분기점: <b>${bp.toUpperCase()}</b> (${bp === "narrow" ? "< 720px: 2단 헤더, 2열 언어, 2줄 섹션" : bp === "wide" ? "≥ 1000px: 4열 언어, 여유 패딩 20px" : "720–999px: 표준 패딩 16px, 3열 언어"})</div>
+        <div>주 버튼 위치: <b>${state.ctaPos === "footer" ? "하단 고정 푸터 우측" : "상단 툴바 우측"}</b></div>
+      </div>
+      <div class="spec-section">
+        <h4>색상 팔레트 (${isSlate ? "Theme A: Modern Slate" : "Theme B: WoW Obsidian"})</h4>
+        <div class="swatch-grid">
+          ${swatches.map(([name, hex]) => `
+            <div class="swatch">
+              <div class="swatch-dot" style="background:${hex};"></div>
+              <div class="swatch-meta"><b>${name}</b><code>${hex}</code></div>
+            </div>
+          `).join("")}
+        </div>
+        <div style="margin-top:6px;color:#8d9ab0;">
+          ${isSlate
+            ? "• 고대비 본문(14:1+), 블루 주 강조색으로 현대적 웹툴 감성"
+            : "• 골드(브랜드)와 코랄(조치 필요) 색상을 분리해 기존 노란색 충돌 제거"}
+        </div>
+      </div>
+      <div class="spec-section">
+        <h4>간격 · 크기 · 타이포그래피 체계</h4>
+        <div>• Spacing Scale: <code>4 / 8 / 12 / 16 / 20 / 24px</code></div>
+        <div>• Primary Button: <code>34px</code> · Secondary: <code>28px</code> · Icon Target: <code>28×28px</code></div>
+        <div>• Border: <code>1px solid</code> (WoW 텍스처 선명도 최적화, 그림자 과용 금지)</div>
+        <div>• Typography: Title <code>15px</code> / Body <code>12.5px</code> / Meta <code>11px</code> / Report <code>12px (lh 1.52)</code></div>
+      </div>
+      <div class="spec-section">
+        <h4>정직한 UX 규칙 (API 검증 기반)</h4>
+        <div>• <code>CopyToClipboard</code> 제한 → "복사됨" 거짓 문구 제거, <b>텍스트 선택 + Ctrl+C</b>만 안내</div>
+        <div>• <code>InCombatLockdown()</code> → 전투 중 Blizzard 패널 열기 자동 비활성화</div>
+        <div>• 은행/비행 경로 → NPC 필수이므로 원격 열기 버튼 미생성</div>
+      </div>
+    `;
+  }
+
+  /* =====================================================================
+     MASTER RENDER
+     ===================================================================== */
+  function render() {
+    document.body.dataset.theme = state.theme;
+    document.body.dataset.proposal = state.proposal;
+
+    const win = document.getElementById("fceWindow");
+    const isDock = state.proposal === "p3" && state.p3Mode === "dock";
+
+    win.style.display = state.windowHidden ? "none" : "flex";
+    win.classList.toggle("dock-mode", isDock);
+
+    const bp = getBreakpoint(isDock ? 320 : state.winW);
+    win.classList.remove("bp-narrow", "bp-standard", "bp-wide");
+    win.classList.add(`bp-${bp}`);
+
+    if (!isDock) {
+      win.style.width = state.winW + "px";
+      win.style.height = state.winH + "px";
+    }
+    positionWindow(isDock);
+
+    // Update size badge
+    document.getElementById("sizeBadge").textContent = isDock
+      ? `320×Auto · Quick Dock`
+      : `${state.winW}×${state.winH} · ${bp[0].toUpperCase() + bp.slice(1)}`;
+
+    // Minimap button visibility
+    document.getElementById("minimapBtn").classList.toggle("hidden", !state.minimapShown);
+
+    // Guide card
+    const g = GUIDES[state.proposal];
+    document.getElementById("guideTitle").textContent = g.title;
+    document.getElementById("guideBody").innerHTML = g.html;
+
+    // Render inner window content
+    let inner = renderHeader();
+    if (isDock) {
+      inner += renderProposal3Dock();
+    } else if (state.tab === "sections") {
+      inner += renderSectionsTab();
+    } else if (state.tab === "prefs") {
+      inner += renderPrefsTab();
+    } else {
+      if (state.proposal === "before") inner += renderResultsBefore();
+      else if (state.proposal === "p1") inner += renderProposal1();
+      else if (state.proposal === "p2") inner += renderProposal2();
+      else if (state.proposal === "p3") inner += renderProposal1(); // full mode uses clean report+inline bar
+      else if (state.proposal === "p4") inner += renderProposal4();
+    }
+    if (!isDock) {
+      inner += `<div class="fce-resize" id="fceResizeHandle" title="드래그하여 크기 조절">◢</div>`;
+    }
+    win.innerHTML = inner;
+
+    // Bind report textarea selection & real Ctrl+C detection
+    const ta = document.getElementById("fceReportBox");
+    if (ta) {
+      ta.addEventListener("select", () => {
+        state.isSelected = true;
+        renderFooterOnly();
+      });
+      ta.addEventListener("copy", () => {
+        state.copiedHint = true;
+        renderFooterOnly();
+      });
+      ta.addEventListener("blur", () => {
+        // Keep selection feedback briefly unless user clicks elsewhere
+      });
+    }
+
+    updateSpecDrawer();
+    bindWindowDragAndResize();
+  }
+
+  function positionWindow(isDock) {
+    const win = document.getElementById("fceWindow");
+    const world = document.getElementById("wowWorld");
+    const ww = world.clientWidth;
+    const wh = world.clientHeight;
+    if (isDock) {
+      // Place cleanly on the right side so it NEVER collides with Blizzard panels on the left!
+      win.style.left = Math.max(16, ww - 350) + "px";
+      win.style.top = "142px";
+      return;
+    }
+    if (state.winX === null || state.winY === null) {
+      state.winX = Math.max(16, Math.round((ww - state.winW) / 2));
+      state.winY = Math.max(16, Math.round((wh - state.winH) / 2));
+    }
+    const clampedX = Math.max(8, Math.min(ww - Math.min(state.winW, ww - 16), state.winX));
+    const clampedY = Math.max(8, Math.min(wh - Math.min(state.winH, wh - 16), state.winY));
+    win.style.left = clampedX + "px";
+    win.style.top = clampedY + "px";
+  }
+
+  /* =====================================================================
+     DRAG & RESIZE INTERACTION
+     ===================================================================== */
+  function bindWindowDragAndResize() {
+    const win = document.getElementById("fceWindow");
+    const dragHandle = document.getElementById("fceDragHandle");
+    const resizeHandle = document.getElementById("fceResizeHandle");
+
+    if (dragHandle) {
+      dragHandle.onmousedown = (e) => {
+        if (e.target.closest("button")) return;
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origLeft = parseInt(win.style.left, 10) || 0;
+        const origTop = parseInt(win.style.top, 10) || 0;
+        const onMove = (ev) => {
+          state.winX = origLeft + (ev.clientX - startX);
+          state.winY = origTop + (ev.clientY - startY);
+          win.style.left = state.winX + "px";
+          win.style.top = state.winY + "px";
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
+
+    if (resizeHandle) {
+      resizeHandle.onmousedown = (e) => {
+        e.preventDefault();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origW = state.winW;
+        const origH = state.winH;
+        const onMove = (ev) => {
+          state.winW = Math.max(560, Math.min(1280, origW + (ev.clientX - startX)));
+          state.winH = Math.max(420, Math.min(900, origH + (ev.clientY - startY)));
+          render();
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
+  }
+
+  /* =====================================================================
+     EVENT DELEGATION (INSIDE FCE WINDOW)
+     ===================================================================== */
+  document.getElementById("fceWindow").addEventListener("click", (e) => {
+    const tabEl = e.target.closest("[data-tab]");
+    if (tabEl) {
+      state.tab = tabEl.dataset.tab;
+      state.isSelected = false;
+      render();
+      return;
+    }
+
+    const presetEl = e.target.closest("[data-preset]");
+    if (presetEl) {
+      applyPreset(presetEl.dataset.preset);
+      updateTimeNow();
+      render();
+      return;
+    }
+
+    const scopeEl = e.target.closest("[data-scope]");
+    if (scopeEl) {
+      state.scope = scopeEl.dataset.scope;
+      render();
+      return;
+    }
+
+    const secOptEl = e.target.closest("[data-sec]");
+    if (secOptEl) {
+      const id = secOptEl.dataset.sec;
+      const key = secOptEl.dataset.key;
+      const val = key === "maxRecipes" ? Number(secOptEl.dataset.val) : secOptEl.dataset.val;
+      state.sectionOpts[id][key] = val;
+      render();
+      return;
+    }
+
+    const locEl = e.target.closest("[data-locale]");
+    if (locEl) {
+      state.selectedLocale = locEl.dataset.locale;
+      if (locEl.dataset.locale === "enUS" || locEl.dataset.locale === "enGB") state.lang = "en";
+      if (locEl.dataset.locale === "koKR") state.lang = "ko";
+      document.getElementById("btnToggleLang").textContent = `UI: ${state.lang === "ko" ? "한국어" : "English"}`;
+      showToast(`UI Language → ${locEl.textContent.trim()}`);
+      render();
+      return;
+    }
+
+    const diagEl = e.target.closest("[data-diag]");
+    if (diagEl) {
+      state.diagSection = diagEl.dataset.diag;
+      render();
+      return;
+    }
+
+    const actEl = e.target.closest("[data-action]");
+    if (!actEl) return;
+    const act = actEl.dataset.action;
+
+    if (act === "close-window") { state.windowHidden = true; render(); }
+    else if (act === "select-text") { selectReportText(); }
+    else if (act === "refresh-report" || act === "apply-refresh") {
+      updateTimeNow();
+      state.pendingRefresh = false;
+      state.isSelected = false;
+      state.copiedHint = false;
+      showToast(state.lang === "ko" ? "최신 데이터로 리포트를 새로고침했습니다." : "Report refreshed with latest data.");
+      render();
+    }
+    else if (act.startsWith("capture-")) { triggerBlizzardCapture(act.replace("capture-", "")); }
+    else if (act === "p2-build") {
+      state.p2Stage = "report";
+      updateTimeNow();
+      render();
+      setTimeout(selectReportText, 20);
+    }
+    else if (act === "p2-back") { state.p2Stage = "prep"; state.isSelected = false; render(); }
+    else if (act === "dock-to-full") { state.p3Mode = "full"; state.winX = null; state.winY = null; render(); }
+    else if (act === "full-to-dock") { state.p3Mode = "dock"; state.tab = "results"; render(); }
+    else if (act === "dock-open-select") {
+      state.p3Mode = "full";
+      state.tab = "results";
+      state.winX = null; state.winY = null;
+      updateTimeNow();
+      render();
+      setTimeout(selectReportText, 20);
+    }
+    else if (act === "toggle-rail") { state.p4RailOpen = !state.p4RailOpen; render(); }
+    else if (act === "toggle-minimap") { state.minimapShown = !state.minimapShown; render(); }
+    else if (act === "reset-window") {
+      state.winW = 860; state.winH = 600; state.winX = null; state.winY = null;
+      showToast(state.lang === "ko" ? "창 크기와 위치를 초기화했습니다." : "Window position and size reset.");
+      render();
+    }
+    else if (act === "toggle-p2-skip") {
+      state.p2SkipPrep = !state.p2SkipPrep;
+      state.p2Stage = state.p2SkipPrep ? "report" : "prep";
+      render();
+    }
+    else if (act === "copy-diag") {
+      const box = document.getElementById("diagBox");
+      if (box) {
+        const range = document.createRange();
+        range.selectNodeContents(box);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        showToast(state.lang === "ko" ? "진단 텍스트 선택됨 — Ctrl+C로 복사하세요" : "Diagnostic text selected — press Ctrl+C");
+      }
+    }
+    else if (act === "before-export") {
+      state.beforeExported = true;
+      updateTimeNow();
+      render();
+      setTimeout(selectReportText, 20);
+    }
+    else if (act === "before-kind-report") { state.beforeKind = "report"; render(); }
+    else if (act === "before-kind-diag") { state.beforeKind = "diag"; state.beforeExported = true; render(); }
+    else if (act === "before-last") { state.beforeExported = true; showToast("세션 메모리의 이전 스냅샷 표시 (/reload 시 소멸)"); render(); }
+  });
+
+  document.getElementById("fceWindow").addEventListener("change", (e) => {
+    const chk = e.target.closest("[data-toggle-sec]");
+    if (chk) {
+      state.sectionOpts[chk.dataset.toggleSec].enabled = chk.checked;
+      render();
+    }
+  });
+
+  /* =====================================================================
+     TOP SANDBOX BAR BINDINGS
+     ===================================================================== */
+  document.querySelectorAll("[data-set-proposal]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-set-proposal]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.proposal = btn.dataset.setProposal;
+      state.tab = "results";
+      state.windowHidden = false;
+      state.isSelected = false;
+      state.copiedHint = false;
+      if (state.proposal === "p2") state.p2Stage = state.p2SkipPrep ? "report" : "prep";
+      if (state.proposal === "p3") state.p3Mode = "dock";
+      if (state.proposal === "p4" && state.winW < 920) {
+        state.winW = 960;
+        state.winX = null;
+      }
+      document.getElementById("guideCard").style.display = "block";
+      render();
+    });
+  });
+
+  document.querySelectorAll("[data-set-theme]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-set-theme]").forEach(b => b.classList.remove("active", "active-gold"));
+      state.theme = btn.dataset.setTheme;
+      btn.classList.add(state.theme === "obsidian" ? "active-gold" : "active");
+      render();
+    });
+  });
+
+  document.querySelectorAll("[data-set-cta]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-set-cta]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.ctaPos = btn.dataset.setCta;
+      render();
+    });
+  });
+
+  const SIZE_PRESETS = { narrow: [600, 480], standard: [860, 600], wide: [1060, 660] };
+  document.querySelectorAll("[data-set-size]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-set-size]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const [w, h] = SIZE_PRESETS[btn.dataset.setSize];
+      state.winW = w;
+      state.winH = h;
+      state.winX = null;
+      state.winY = null;
+      if (state.proposal === "p3") state.p3Mode = "full";
+      render();
+    });
+  });
+
+  document.getElementById("btnToggleLang").addEventListener("click", (e) => {
+    state.lang = state.lang === "ko" ? "en" : "ko";
+    state.selectedLocale = state.lang === "ko" ? "koKR" : "enUS";
+    e.target.textContent = `UI: ${state.lang === "ko" ? "한국어" : "English"}`;
+    render();
+  });
+
+  document.getElementById("btnToggleCombat").addEventListener("click", (e) => {
+    state.combat = !state.combat;
+    e.target.textContent = `전투 중: ${state.combat ? "ON" : "OFF"}`;
+    e.target.classList.toggle("danger-on", state.combat);
+    render();
+  });
+
+  document.getElementById("btnResetSim").addEventListener("click", () => {
+    state.capture = { legacy: "missing", alchemy: "saved", cooking: "missing", played: "missing", bank: "saved", flight: "missing" };
+    state.pendingRefresh = false;
+    state.isSelected = false;
+    state.copiedHint = false;
+    document.getElementById("blizzPanel").classList.remove("open");
+    showToast(state.lang === "ko" ? "수집 상태를 초기화했습니다. 다시 클릭해 테스트해 보세요!" : "Capture state reset!");
+    render();
+  });
+
+  document.getElementById("btnToggleSpec").addEventListener("click", () => {
+    document.getElementById("specDrawer").classList.toggle("open");
+  });
+  document.getElementById("specClose").addEventListener("click", () => {
+    document.getElementById("specDrawer").classList.remove("open");
+  });
+  document.getElementById("guideClose").addEventListener("click", () => {
+    document.getElementById("guideCard").style.display = "none";
+  });
+  document.getElementById("blizzClose").addEventListener("click", () => {
+    document.getElementById("blizzPanel").classList.remove("open");
+  });
+  document.getElementById("minimapBtn").addEventListener("click", () => {
+    state.windowHidden = !state.windowHidden;
+    render();
+  });
+
+  window.addEventListener("resize", () => {
+    state.winX = null;
+    state.winY = null;
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
