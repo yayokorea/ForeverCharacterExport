@@ -2,7 +2,7 @@
 
 Export your character as readable plain text in **WoW Forever 1.60.1** (Interface **16001**).
 
-Open the window with `/fce` or the minimap button, then click **Export**. You can also run `/fce export` directly. Press `Ctrl+C` to copy the selected report for sharing or keeping a record.
+Open the window with `/fce` or the minimap button to generate a character report automatically, then click **Select Text (Ctrl+C)** and press `Ctrl+C`. You can also run `/fce export` directly to collect and highlight immediately.
 
 ## What gets exported
 
@@ -14,9 +14,9 @@ Open the bank, a flight master's map, or a profession window to capture bank con
 
 The window has three tabs. Drag the header to move the window or the bottom-right grip to resize it. Double-click the header to reset the position and size, or press `Esc` to close the window. Scroll with the wheel, click the track to move a page, or drag the thumb.
 
-- **Result** shows the read-only output and its line and character counts. Use **Select & Copy** to select the text again, then press `Ctrl+C`. Switch between **Report** and **Raw Diagnostics** to view the captured data in either format. **Last Snapshot** replays the latest capture with its original collection settings until you reload or log out. **Refresh /played** requests updated played time. Click the collection status summary to open **Sections**.
-- **Sections** lets you choose a preset, enable or disable sections, and configure supported detail options. Hover over a section's status for details.
-- **Preferences** lets you change the UI language, show or hide the minimap button, choose the left-click action, and reset the window position and size.
+- **Result** automatically builds a read-only character report with line and character counts. The collapsible **Side Rail** provides one-click **Quick Capture** buttons for **Legacy Challenges**, craftable **Professions**, and **`/played`** (updating live when windows open or events arrive, while protecting active text selection), passive **World-Only** status for Bank and Flight Paths, and an instant **Compact / Standard / Full** preset switcher. Use **Refresh** to re-scan or **Select Text (Ctrl+C)** and press `Ctrl+C` to copy.
+- **Sections** lets you choose a preset, enable or disable sections, and configure supported detail options. Status labels reflect the last report while setting changes apply to the next report. Hover over a section's status for details.
+- **Preferences** lets you change the UI language, configure the minimap button and left-click action, reset the window position and size (`920x600`), and inspect **Support & Diagnostics** (**Summary**, **Section**, or **Full Raw**).
 
 The **minimap button** and **AddOn Compartment** share the same left-click action. They toggle the window by default and can be set to **Export Now** in **Preferences**. Right-click either launcher to open **Sections**. Drag the minimap button to move it. The compartment remains available when the minimap button is hidden.
 
@@ -36,7 +36,7 @@ Under **Esc → Options → AddOns → Forever Character Export**, choose **Open
 | `/fce locale`, `/fce locale <code>`, `/fce locale auto` | Open the language picker, choose a language, or follow WoW |
 | `/fce help` | Show command help |
 
-To refresh played time, click **Refresh /played** or run `/fce played` or WoW's `/played`. Wait for the chat response, then export again. Until the first response of the session, exports show the last saved played-time snapshot as stale when available.
+To refresh played time, click **Request** next to `/played` in the side rail or run `/fce played` or WoW's `/played`. Until the first response of the session, exports show the last saved played-time snapshot as stale when available.
 
 ## Report settings
 
@@ -62,7 +62,7 @@ Quit WoW completely, copy the `addon/ForeverCharacterExport` folder to the Forev
 
 ## Development
 
-`python dev/check.py` runs Lua 5.1 syntax checks, luacheck and mocked tests. `python dev/measure_reports.py` compares readable report sizes against the same synthetic inputs. Live client validation remains pending for 0.6.0. See [architecture](docs/architecture.md), the [benchmark and game checklist](docs/game-validation.md), and [release metadata](docs/release-metadata.md).
+`python dev/check.py` runs Lua 5.1 syntax checks, luacheck and mocked tests. `python dev/measure_reports.py` compares readable report sizes against the same synthetic inputs. See [architecture](docs/architecture.md), the [benchmark and game checklist](docs/game-validation.md), and [release metadata](docs/release-metadata.md).
 
 ## License
 

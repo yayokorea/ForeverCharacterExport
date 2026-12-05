@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+- Redesigned the export window into a two-column **WoW Obsidian** studio workspace (responsive single-column layout below `720px`) with automatic report generation on opening **Result**, a collapsible **Quick Capture** side rail, and a sticky bottom action bar.
+- Simplified **Result** controls by removing the duplicate **Export** header button, redundant status summary strip, static bottom reminders, and top-level **Raw Diagnostics** / **Last Snapshot** buttons (`/fce diag` and `/fce last` remain available). Replaced **Select & Copy** with an honest **Select Text (Ctrl+C)** button and focus-aware copy hint, alongside a secondary **Refresh** action and an always-visible bottom-right resize handle.
+- Added one-click **Quick Capture** actions in the side rail for **Legacy Challenges**, each craftable **Profession**, and **`/played`** with combat-lock guards, live event synchronization (`TIME_PLAYED_MSG`, `ACHIEVEMENT_SEARCH_UPDATED`, `TRADE_SKILL_*`, `BANKFRAME_*`, `TAXIMAP_OPENED`), active text-selection protection (**Update Report**), passive **World-Only** status for Bank and Flight Paths, instant **Compact / Standard / Full** preset switching, and automatic refresh when returning after closed-window or background-tab captures.
+- Upgraded **Sections** and **Preferences**: added a clear status-vs-next-export timeline note and narrow-width two-line rows in **Sections**; redesigned **Preferences** with a responsive 2/3/4-column language grid, row-based minimap and window settings (`920x600` default), and a new **Support & Diagnostics** card offering **Summary**, **Section**, and **Full Raw** views.
+- Expanded and refined collector reporting across **Character**, **Equipment**, **Combat Details**, **Pet**, **Action Bars**, **Talents**, **Spells**, **Spell Details**, **Class State**, **Planning**, **Professions**, **Flight Paths**, and **Legacy**:
+  - **Character & Equipment**: added realm fallback provenance, stat/ranged haste/per-5s regeneration breakdowns, and richer equipment slot/tooltip details; **Pet & Action Bars**: reported training points, autocast flags, active bar actions, and last observed stable updates.
+  - **Talents**: included uninvested rank-zero nodes (with available entries and edges) in the **Full** preset and annotated hidden/off-canvas nodes.
+  - **Spells, Class State & Planning**: summarized spell ranks/flyouts, used tooltip evidence for cast labels, clarified stance/form vs. buff-based aspects, clarified cooldown/PvP reward labels, and tracked trainer window closure and trainer types.
+  - **Flight Paths, Legacy & Professions**: preserved uncertainty in flight discovery with per-map snapshot ages, limited Legacy criteria reads to visible challenges with renown-0 lock explanations and fallback reward names, hid stale closed-window profession selections, and clarified crafting slot coverage.
+
 ## 0.6.0
 
 - Reorganized the window into **Result**, **Sections**, and **Preferences** tabs with shared scroll controls, a clickable collection status summary strip, an inline **Report / Raw Diagnostics** switcher, report line and character counts, and window position/size reset (button or header double-click).

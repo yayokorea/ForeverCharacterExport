@@ -22,7 +22,7 @@
 ## Notes-ruRU: Экспортируйте данные персонажа (экипировку, сумки, задания, таланты, навыки, питомца и другое) в читаемый текст одним нажатием. Откройте окно кнопкой мини-карты или командой /fce.
 ## Notes-itIT: Esporta con un clic equipaggiamento, borse, missioni, talenti, abilità, famiglio e altri dati del personaggio come testo leggibile. Apri la finestra dal pulsante della minimappa o con /fce.
 ## Author: Yayo
-## Version: 0.6.0
+## Version: 0.7.0
 ## Category: Utility
 ## Category-enGB: Utility
 ## Category-koKR: 유틸리티
