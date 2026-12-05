@@ -60,8 +60,16 @@ local function stub(kind, name, parent, template)
         if p then return p[1], UIParent, p[3] or p[1], p[4] or 0, p[5] or 0 end
         return "CENTER", UIParent, "CENTER", 0, 0
     end
-    function methods.SetFocus(self) self.focused = true end
-    function methods.ClearFocus(self) self.focused, self.highlighted = false, false end
+    function methods.SetFocus(self)
+        self.focused = true
+        if self.scripts.OnEditFocusGained then self.scripts.OnEditFocusGained(self) end
+    end
+    function methods.ClearFocus(self)
+        local wasFocused = self.focused
+        self.focused, self.highlighted = false, false
+        if wasFocused and self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end
+    end
+    function methods.HasFocus(self) return self.focused == true end
     function methods.HighlightText(self) self.highlighted = true end
     function methods.SetEnabled(self, enabled) self.enabled = enabled end
     function methods.SetDisabledFontObject(self, font) self.disabledFont = font end
@@ -108,9 +116,11 @@ local function withUI(options, fn)
     options = options or {}
     local saved = { window = Addon.window, ui = Addon.ui, launcher = Addon.launcher, db = Addon.db,
         detail = Addon.detail, account = Addon.accountDB, lastReport = Addon.lastReport, lastMode = Addon.lastMode,
+        captureDirty = Addon.captureDirty,
         sectionSummary = Addon.SectionSummary, needsAction = Addon.NeedsAction, nativeSettings = Addon.nativeSettingsPanel }
     created = {}
     Addon.window, Addon.ui, Addon.launcher, Addon.lastReport, Addon.lastMode = nil, nil, nil, nil, nil
+    Addon.captureDirty = nil
     Addon.nativeSettingsPanel = nil
     local db = options.db or { snapshots = {}, minimap = {}, window = {}, ui = {} }
     Addon:InitializeSettings(db, options.account or {}, options.db ~= nil)
@@ -131,7 +141,7 @@ local function withUI(options, fn)
     Addon.window, Addon.ui, Addon.launcher, Addon.db, Addon.detail = saved.window, saved.ui, saved.launcher,
         saved.db, saved.detail
     Addon.accountDB = saved.account
-    Addon.lastReport, Addon.lastMode = saved.lastReport, saved.lastMode
+    Addon.lastReport, Addon.lastMode, Addon.captureDirty = saved.lastReport, saved.lastMode, saved.captureDirty
     Addon.SectionSummary, Addon.NeedsAction = saved.sectionSummary, saved.needsAction
     Addon.nativeSettingsPanel = saved.nativeSettings
     created = nil
@@ -209,9 +219,9 @@ Tests["ui.native_settings_registers_one_lazy_canvas_and_opens_existing_options"]
             assert(#created == count + 5)
             click(canvas.openButton)
             local window, account = Addon.window, Addon.accountDB
-            assert(window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+            assert(window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport ~= nil)
             click(canvas.sectionsButton)
-            assert(window:IsShown() and Addon.ui.sections:IsShown() and Addon.lastReport == nil)
+            assert(window:IsShown() and Addon.ui.sections:IsShown())
             assert(Addon:SetLocaleOverride("koKR"))
             assert(canvas.openButton.text == Addon:L("btn.open_window"))
             assert(canvas.sectionsButton.text == Addon:L("btn.open_sections"))
@@ -279,7 +289,8 @@ Tests["ui.bindings_share_window_and_export_handlers_and_follow_ui_locale"] = fun
         assert(Addon.window == nil and Addon.launcher == nil)
 
         BindingCallbacks.FCE_TOGGLE_WINDOW()
-        assert(Addon.window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+        assert(Addon.window:IsShown() and Addon.ui.main:IsShown() and Addon.lastReport ~= nil)
+        assert(not Addon.window.edit.focused and not Addon.window.edit.highlighted)
         BindingCallbacks.FCE_TOGGLE_WINDOW()
         assert(not Addon.window:IsShown())
         BindingCallbacks.FCE_EXPORT_NOW()
@@ -299,7 +310,12 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
         assert(ui.settingsScroll.scrollChild == ui.sectionList)
         assert(ui.scroll.scrollChild == frame.edit)
         assert(ui.sectionList.height > frame.height)
-        assert(ui.edit.width > frame.width * 0.85)
+        assert(ui.railPanel:IsShown() and ui.edit.width > frame.width * 0.55)
+        -- Collapsing the side rail expands the report viewport to full width
+        click(ui.railToggleBtn)
+        assert(not ui.railPanel:IsShown() and ui.edit.width > frame.width * 0.85)
+        click(ui.railToggleBtn)
+        assert(ui.railPanel:IsShown())
         for _, name in ipairs(Addon.order) do
             assert(ui.rows[name].toggle.parent.parent == ui.sectionList, name)
         end
@@ -310,7 +326,7 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
             local t = widget.template
             assert(t == nil or t == "UICheckButtonArtTemplate"
                 or widget.kind == "FontString" or widget.kind == "Texture", tostring(t))
-            assert(widget.text ~= "Resize" and widget.text ~= "Refresh")
+            assert(widget.text ~= "Resize" and widget.text ~= "Select & Copy" and widget.text ~= "Raw Diagnostics")
         end
         local available = { professions = true }
         for _, name in ipairs(Addon.detailSections) do available[name] = true end
@@ -376,29 +392,30 @@ Tests["ui.detail_buttons_set_spelldetails_legacy_planning_and_professions"] = fu
     end)
 end
 
-Tests["ui.export_button_collects_shows_text_and_selects_it"] = function()
+Tests["ui.auto_report_and_select_text_footer_workflow"] = function()
     withUI(nil, function()
         local frame = Addon:ShowWindow()
         local ui = Addon.ui
-        assert(not frame.edit.focused and not ui.select.enabled)
-        assert(ui.select.disabledFont and ui.select.fill.alpha < 1)
-        -- Switch to Preferences tab first; header Export CTA works from any tab
-        click(ui.prefsTab)
-        assert(ui.prefs:IsShown())
-        click(ui.exportBtn)
+        -- Opening Results auto-collects a live report without hijacking keyboard focus
         assert(Addon.lastReport ~= nil and ui.main:IsShown())
         local text = frame.edit.text
         assert(text:find("# ForeverCharacterExport " .. Addon.version, 1, true), text:sub(1, 120))
-        assert(frame.edit.focused and frame.edit.highlighted and ui.select.enabled)
+        assert(not frame.edit.focused and not frame.edit.highlighted and ui.select.enabled)
         assert(ui.select.fill.alpha == 1)
         assert(ui.updated.text == "Preset: Standard - 21/21", ui.updated.text)
         local report = Addon.lastReport
         click(ui.sectionsTab)
         assert(not frame.edit.focused and not frame.edit.highlighted)
         click(ui.resultTab)
-        click(findButton("Select & Copy"))
+        click(findButton("Select Text (Ctrl+C)"))
         assert(frame.edit.focused and frame.edit.highlighted and frame.edit.text == text and Addon.lastReport == report)
-        assert(ui.copyHint.text == Addon:L("ui.copied_hint"))
+        assert(ui.footerStatus.text == Addon:L("ui.copied_hint"))
+        -- Losing focus clears the selected hint honestly
+        frame.edit:ClearFocus()
+        assert(not ui.isSelected and ui.footerStatus.text:find("Ready", 1, true))
+        -- Refresh collects a new report
+        click(ui.refreshBtn)
+        assert(Addon.lastReport ~= report and not frame.edit.focused)
     end)
 end
 
@@ -458,26 +475,29 @@ Tests["ui.settings_scope_switch_edits_and_resets_character_independently"] = fun
     end)
 end
 
-Tests["ui.settings_report_tools_return_to_selected_results"] = function()
+Tests["ui.preferences_diagnostics_summary_section_and_full_raw"] = function()
     withUI(nil, function()
-        local frame = Addon:ShowWindow("result")
+        Addon:ShowWindow("result")
         local ui = Addon.ui
-        assert(ui.kindButtons.diag.parent.parent == ui.main)
-        assert(ui.lastBtn.parent == ui.main)
-        click(ui.kindButtons.diag)
-        assert(frame.edit.text:find("diagnostic", 1, true) and Addon.lastMode == "diag")
-        assert(ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
-        local report = Addon.lastReport
-        -- Switching segment to Report renders same snapshot without re-collecting
-        click(ui.kindButtons.report)
-        assert(Addon.lastReport == report and Addon.lastMode == "report")
-        assert(frame.edit.text:find("# ForeverCharacterExport", 1, true))
-        click(ui.kindButtons.diag)
-        assert(Addon.lastReport == report and Addon.lastMode == "diag")
-        click(ui.lastBtn)
-        assert(frame.edit.text:find("diagnostic", 1, true) and frame.edit.text:find('"stale"', 1, true))
-        assert(Addon.lastReport == report and Addon.lastMode == "diag" and ui.kind == "last_diag")
-        assert(ui.main:IsShown() and frame.edit.focused and frame.edit.highlighted)
+        -- Diagnostics and Last Snapshot are removed from the main Results toolbar
+        assert(ui.kindButtons == nil and ui.lastBtn == nil)
+        click(ui.prefsTab)
+        assert(ui.prefs:IsShown())
+        assert(ui.diagEdit.text:find("Diagnostic Summary", 1, true))
+        assert(not ui.diagCycleBtn:IsShown())
+
+        -- Per-section diagnostic mode cycles cleanly across sections
+        click(ui.diagModeBtns.section)
+        assert(ui.diagCycleBtn:IsShown() and ui.diagEdit.text:find("[section=character]", 1, true))
+        click(ui.diagCycleBtn)
+        assert(ui.diagEdit.text:find("[section=equipment]", 1, true))
+
+        -- Full raw diagnostic mode displays the full raw dump directly
+        click(ui.diagModeBtns.full)
+        assert(not ui.diagCycleBtn:IsShown() and ui.diagEdit.text:find("ForeverCharacterExport diagnostic", 1, true))
+        click(ui.diagSelectBtn)
+        assert(ui.diagEdit.focused and ui.diagEdit.highlighted)
+        assert(ui.diagHint.text == Addon:L("ui.copied_hint"))
     end)
 end
 
@@ -496,7 +516,8 @@ Tests["ui.compact_reenable_and_equipment_only_export"] = function()
         click(ui.masterToggle)
         ui.rows.equipment.toggle.checked = true
         click(ui.rows.equipment.toggle)
-        click(ui.exportBtn)
+        -- Returning to Results auto-refreshes because settings changed
+        click(ui.resultTab)
         local report = Addon.lastReport
         assert(#report.disabled == #Addon.order - 1)
         assert(report.options.sections.equipment.enabled and not report.sections.equipment.disabled)
@@ -519,7 +540,7 @@ Tests["ui.long_text_is_preserved_and_each_new_result_starts_at_the_top"] = funct
             assert(ui.edit.text == text .. kind and ui.scroll:GetVerticalScroll() == 0)
             assert(thumb.points[1][5] == 0 and ui.edit.focused and ui.edit.highlighted)
         end
-        click(findButton("Select & Copy"))
+        click(findButton("Select Text (Ctrl+C)"))
         assert(ui.edit.focused and ui.edit.highlighted)
     end)
 end
@@ -544,8 +565,7 @@ end
 
 Tests["ui.last_snapshot_without_a_report_says_so"] = function()
     withUI(nil, function()
-        Addon:ShowWindow("result")
-        click(findButton("Last Snapshot"))
+        Addon:Run("last")
         assert(Addon.window.edit.text:find("No snapshot", 1, true))
         assert(Addon.ui.main:IsShown() and not Addon.window.edit.focused)
     end)
@@ -555,7 +575,7 @@ Tests["ui.disabled_section_shows_off_in_the_report_and_status"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
         Addon:SetSectionEnabled("legacy", false)
-        click(findButton("Export"))
+        click(Addon.ui.refreshBtn)
         assert(Addon.window.edit.text:find("## legacy  [off]", 1, true))
         assert(Addon.ui.rows.legacy.status.text == "Off")
         assert(Addon.ui.updated.text:find("20/21", 1, true), Addon.ui.updated.text)
@@ -566,9 +586,8 @@ Tests["ui.disabled_section_shows_off_in_the_report_and_status"] = function()
     end)
 end
 
-Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = function()
+Tests["ui.surfaces_reported_reasons_and_levels_without_redundant_strip_or_notice"] = function()
     local levels = { "ok", "off", "warn", "error", "unsupported", "info", "stale", "action", "unknown" }
-    local notices = {}
     withUI({
         sectionSummary = function()
             local summary = {}
@@ -580,28 +599,18 @@ Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = functio
             end
             return summary
         end,
-        needsAction = function() return notices end,
     }, function()
         Addon:SetSectionEnabled(Addon.order[2], false)
         Addon:Run("report")
         local ui = Addon.ui
-        assert(not ui.notice:IsShown() and ui.actions.text == "" and ui.resultPanel.points[2][3] == 14)
-        -- Sections tab dot is visible and red because there is an error
-        assert(ui.sectionsDot:IsShown() and ui.sectionsDot.colorTexture[1] > 0.9)
-        -- Summary strip is clickable and switches to Sections tab
-        assert(ui.summaryItems.error:IsShown() and ui.summaryItems.action:IsShown())
-        click(ui.summaryStrip)
-        assert(ui.sections:IsShown())
-        click(ui.resultTab)
-        local colors = {}
+        -- Redundant summary strip, sections tab dot, and bottom notice box are removed
+        assert(ui.notice == nil and ui.summaryStrip == nil and ui.sectionsDot == nil)
         for i, level in ipairs(levels) do
             local row = ui.rows[Addon.order[i]]
             assert(row.status.text == (level == "off" and "Off" or ("Status " .. level)))
             assert(not row.status.text:find("...", 1, true), "no ellipsis appended to status")
             assert(row.infoHint:IsShown(), "info hint shown when reason exists")
-            local color = table.concat(row.status.color, ",", 1, 3)
-            assert(not colors[color] or level == "unknown", level)
-            colors[color] = true
+            assert(row.status.color ~= nil, level)
         end
         assert(ui.rows[Addon.order[#levels + 1]].status.text == "No status")
         assert(not ui.rows[Addon.order[#levels + 1]].infoHint:IsShown())
@@ -609,22 +618,6 @@ Tests["ui.surfaces_reported_reasons_levels_and_only_supplied_actions"] = functio
         target.scripts.OnEnter(target)
         local lines = GameTooltip.lines
         assert(lines[2] == "Status action" and lines[3] == "Collection reason")
-        for i = 1, 12 do notices[i] = "Collection action " .. i end
-        Addon:RefreshSettingsUI()
-        assert(ui.notice:IsShown() and ui.actions.text:find("Collection action 12", 1, true))
-        assert(ui.noticeBody.height > ui.notice.height and ui.resultPanel.points[2][3] > ui.notice.height)
-        ui.noticeScroll:SetHeight(84)
-        changeRange(ui.noticeScroll, ui.noticeBody.height - 84)
-        local track = scrollBar(ui.noticeScroll)
-        assert(track:IsShown())
-        ui.noticeScroll:SetVerticalScroll(40)
-        Addon:Run("last")
-        assert(ui.kind == "last" and ui.notice:IsShown() and ui.actions.text:find("- Collection action 12", 1, true))
-        assert(ui.noticeScroll:GetVerticalScroll() == 40)
-        notices = {}
-        Addon:RefreshSettingsUI()
-        assert(not ui.notice:IsShown() and ui.resultPanel.points[2][3] == 14)
-        assert(ui.noticeScroll:GetVerticalScroll() == 0)
     end)
 end
 
@@ -632,7 +625,7 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
     withUI(nil, function()
         local frame = Addon:ShowWindow()
         assert(frame.points[1][1] == "CENTER", "default position")
-        assert(frame.width == 780 and frame.height == 600)
+        assert(frame.width == 920 and frame.height == 600)
         local header = Addon.ui.header
         header.scripts.OnDragStart(header)
         assert(frame.moving)
@@ -645,7 +638,7 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
             and saved.height == 700, "saved geometry")
         -- Double-clicking header resets position and size to defaults
         header.scripts.OnDoubleClick(header, "LeftButton")
-        assert(frame.width == 780 and frame.height == 600 and frame.points[1][1] == "CENTER")
+        assert(frame.width == 920 and frame.height == 600 and frame.points[1][1] == "CENTER")
         -- Restore custom size and rebuild from DB
         Addon.db.window = { point = "TOPLEFT", relPoint = "TOPLEFT", x = 120, y = -80, width = 1000, height = 700 }
         Addon.window, Addon.ui = nil, nil
@@ -657,6 +650,8 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
             if widget.parent == again and widget.scripts.OnMouseDown then grip = widget end
         end
         assert(grip and grip.text == nil)
+        assert(grip:GetFrameLevel() > Addon.ui.footer:GetFrameLevel(),
+            "resize grip must stay above the Results footer")
         grip.scripts.OnMouseDown(grip, "RightButton")
         assert(not again.sizing)
         grip.scripts.OnMouseDown(grip, "LeftButton")
@@ -665,10 +660,10 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
         again.scripts.OnSizeChanged(again)
         grip.scripts.OnMouseUp(grip, "LeftButton")
         assert(Addon.db.window.width == 900 and not again.sizing)
-        assert(Addon.ui.edit.width == 828 and Addon.ui.sectionList.width == 842)
+        assert(Addon.ui.edit.width == 556 and Addon.ui.sectionList.width == 846)
         -- Preferences Reset Window Position & Size button also resets defaults
         click(Addon.ui.resetWindowBtn)
-        assert(again.width == 780 and again.height == 600 and again.points[1][1] == "CENTER")
+        assert(again.width == 920 and again.height == 600 and again.points[1][1] == "CENTER")
         grip.scripts.OnMouseDown(grip, "LeftButton")
         click(findButton("X"))
         assert(not again:IsShown() and not again.sizing)
@@ -680,7 +675,7 @@ Tests["ui.bad_saved_geometry_falls_back_to_defaults"] = function()
         window = { point = "INVALID", x = 20, y = 10, width = 5, height = math.huge } } }, function()
         local frame = Addon:BuildWindow()
         assert(frame.points[1][1] == "CENTER")
-        assert(frame.width == 610 and frame.height == 600, "width clamped to the minimum, bad height ignored")
+        assert(frame.width == 560 and frame.height == 600, "width clamped to the minimum, bad height ignored")
     end)
 end
 
@@ -700,7 +695,7 @@ Tests["ui.custom_scrollbars_share_native_wheel_and_range_behavior"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
         local ui = Addon.ui
-        for _, scroll in ipairs({ ui.scroll, ui.settingsScroll, ui.noticeScroll }) do
+        for _, scroll in ipairs({ ui.scroll, ui.settingsScroll, ui.railScroll, ui.diagScroll }) do
             assert(scroll.kind == "ScrollFrame" and scroll.template == nil)
             local track, thumb = scrollBar(scroll)
             assert(not track:IsShown())
@@ -783,17 +778,19 @@ end
 
 Tests["ui.minimap_clicks_follow_the_setting"] = function()
     withUI(nil, function()
-        Addon:LauncherClick("LeftButton") -- default: window
-        assert(Addon.window and Addon.window:IsShown() and Addon.lastReport == nil)
+        Addon:LauncherClick("LeftButton") -- default: window (auto-collects live report without focus)
+        assert(Addon.window and Addon.window:IsShown() and Addon.lastReport ~= nil)
+        assert(not Addon.window.edit.focused)
         Addon:LauncherClick("LeftButton") -- toggles closed
         assert(not Addon.window:IsShown())
         Addon:LauncherClick("RightButton") -- settings
-        assert(Addon.window:IsShown() and Addon.ui.settings:IsShown() and Addon.lastReport == nil)
+        assert(Addon.window:IsShown() and Addon.ui.settings:IsShown())
         click(findButton("Left-click: Toggle Window"))
         assert(Addon:LeftClickAction() == "export")
         assert(Addon.ui.clickMode.text == "Left-click: Export Now")
         Addon:LauncherClick("LeftButton")
         assert(Addon.lastReport ~= nil and Addon.window:IsShown() and Addon.ui.main:IsShown())
+        assert(Addon.window.edit.focused and Addon.window.edit.highlighted)
         assert(Addon.window.edit.text:find("# ForeverCharacterExport", 1, true))
     end)
 end
@@ -1060,7 +1057,7 @@ end
 
 Tests["ui.result_size_counts_code_points_and_reserves_a_row_at_narrow_width"] = function()
     withUI({ screenWidth = 610 }, function()
-        local frame = Addon:ShowWindow()
+        local frame = Addon:ShowWindow("sections")
         local ui = Addon.ui
         assert(frame:GetWidth() == 610 and not ui.resultSize:IsShown())
         Addon:ShowText("first\nsecond", "report")
@@ -1131,8 +1128,9 @@ Tests["ui.settings_tooltips_explain_actions_and_clear_on_leave_or_hide"] = funct
             { ui.rows.professions.detailFullBtn, "Professions - Summary / +Reagents" },
             { ui.rows.professions.count, "Open Crafting Window Limit" },
             { ui.presetButtons.standard, "Preset: Standard" },
-            { ui.kindButtons.diag, "briefly freeze the client" },
-            { ui.lastBtn, "without collecting again" },
+            { ui.railToggleBtn, "Quick Capture and Export Scope" },
+            { ui.select, "Ctrl+C to copy" },
+            { ui.refreshBtn, "Collect fresh character data" },
             { ui.playedBtn, "/played in chat" },
             { ui.clickMode, "opens the window or exports directly" },
             { ui.launcherVisibility, "/fce or toggle the minimap button with /fce button" },
@@ -1159,32 +1157,156 @@ Tests["ui.report_tools_request_played_time_and_share_the_slash_fallback"] = func
     withUI(nil, function()
         local frame = Addon:ShowWindow("result")
         local played = Addon.ui.playedBtn
-        assert(played.parent == Addon.ui.main)
+        assert(played.parent.parent == Addon.ui.railBody)
         local request, savedPlayed = Addon.playedRequest, Addon.playedInfo
         Addon.playedInfo = nil
         local calls = 0
         local ok, err = pcall(function()
             WithGlobals({ RequestTimePlayed = function() calls = calls + 1 end }, function()
                 click(played)
-                assert(calls == 1 and Addon.ui.main:IsShown() and Addon.lastReport == nil)
+                assert(calls == 1 and Addon.ui.main:IsShown() and Addon.playedPending == true)
+                assert(Addon.ui.qcPlayed.sub.text == Addon:L("rail.waiting"))
                 played.scripts.OnEnter(played)
                 assert(#GameTooltip.lines == 1)
                 -- Receiving TIME_PLAYED_MSG refreshes UI & active tooltip immediately
                 Addon.Dispatch(nil, "TIME_PLAYED_MSG", 5000, 1200)
-                assert(Addon.playedInfo and Addon.playedInfo.total == 5000)
+                assert(Addon.playedInfo and Addon.playedInfo.total == 5000 and not Addon.playedPending)
                 assert(#GameTooltip.lines == 2 and GameTooltip.lines[2]:find("/played", 1, true))
                 played.scripts.OnLeave(played)
             end)
+            -- Inline failure keeps existing report intact and shows inline error in the rail
+            local priorText = frame.edit.text
             WithGlobals({ RequestTimePlayed = false }, function()
                 click(played)
-                assert(Addon.ui.kind == "help" and Addon.ui.main:IsShown())
-                local fallback = frame.edit.text
-                assert(fallback:find("/played", 1, true))
+                assert(Addon.ui.kind == "report" and frame.edit.text == priorText)
+                assert(Addon.ui.qcPlayed.sub.text == Addon:L("rail.played_unavailable"))
+                -- Slash /fce played still shows help fallback message
                 Addon:HandleSlash("played")
-                assert(frame.edit.text == fallback)
+                assert(Addon.ui.kind == "help" and frame.edit.text:find("/played", 1, true))
             end)
         end)
         Addon.playedRequest, Addon.playedInfo = request, savedPlayed
+        Addon.playedPending, Addon.playedError = nil, nil
+        assert(ok, err)
+    end)
+end
+
+Tests["ui.quick_capture_legacy_professions_combat_lock_and_selection_protection"] = function()
+    withUI(nil, function()
+        local combat = false
+        local legacyCalls, openSkillLine, bookCalls, filteredCount = 0, nil, 0, 0
+        WithGlobals({
+            InCombatLockdown = function() return combat end,
+            ToggleLegacyChallenges = function() legacyCalls = legacyCalls + 1 end,
+            GetNumFilteredAchievements = function() return filteredCount end,
+            OpenProfessionUIToSkillLine = function(id) openSkillLine = id end,
+            ToggleProfessionsBook = function() bookCalls = bookCalls + 1 end,
+            GetProfessions = function() return 1, 2 end,
+            GetProfessionInfo = function(idx)
+                if idx == 1 then return "Alchemy", nil, 300, 300, 1, 0, 171 end
+                if idx == 2 then return "Cooking", nil, 300, 300, 1, 1, 185 end
+            end,
+            Enum = { SpellBookSpellBank = { Player = 0 } },
+            C_SpellBook = { GetSpellBookItemInfo = function(slot) return { spellID = 100 + slot } end },
+            C_TradeSkillUI = { CanTradeSkillShowCraftingUI = function() return true end },
+        }, function()
+            local frame = Addon:ShowWindow("result")
+            local ui = Addon.ui
+            assert(ui.qcLegacy.sub.text == "Not captured")
+            assert(ui.qcProfRows[1]:IsShown() and ui.qcProfRows[1].name.text == "Alchemy")
+            assert(ui.qcProfRows[2]:IsShown() and ui.qcProfRows[2].name.text == "Cooking")
+
+            -- Clicking Legacy and Profession buttons opens Blizzard UI and marks waiting
+            click(ui.qcLegacy.btn)
+            assert(legacyCalls == 1 and ui.qcLegacy.sub.text == "Waiting...")
+            click(ui.qcProfRows[1].btn)
+            assert(openSkillLine == 171 and ui.qcProfRows[1].sub.text == "Waiting...")
+
+            -- While user is actively selecting text, live capture events protect selection!
+            click(ui.select)
+            assert(ui.isSelected and frame.edit.focused)
+            local beforeReport = Addon.lastReport
+            filteredCount = 42
+            Addon.Dispatch(nil, "ACHIEVEMENT_SEARCH_UPDATED")
+            assert(ui.qcLegacy.sub.text == "Captured")
+            assert(Addon.lastReport == beforeReport, "selection must not be overwritten")
+            assert(ui.pendingRefresh and ui.applyUpdateBtn:IsShown())
+
+            -- Clicking Update Report applies the new capture
+            click(ui.applyUpdateBtn)
+            assert(Addon.lastReport ~= beforeReport and not ui.pendingRefresh and not ui.applyUpdateBtn:IsShown())
+
+            -- Entering combat disables Blizzard panel buttons while keeping /played active
+            combat = true
+            Addon.Dispatch(nil, "PLAYER_REGEN_DISABLED")
+            assert(ui.combatBanner:IsShown())
+            assert(not ui.qcLegacy.btn.enabled and not ui.qcProfRows[1].btn.enabled and ui.qcPlayed.btn.enabled)
+            click(ui.qcLegacy.btn)
+            assert(legacyCalls == 1, "legacy button blocked in combat")
+
+            -- Leaving combat re-enables panel buttons
+            combat = false
+            Addon.Dispatch(nil, "PLAYER_REGEN_ENABLED")
+            assert(not ui.combatBanner:IsShown() and ui.qcLegacy.btn.enabled and ui.qcProfRows[1].btn.enabled)
+            assert(bookCalls == 0)
+
+            -- Instant preset switcher in Side Rail rebuilds report immediately
+            local prevReport = Addon.lastReport
+            click(ui.railPresetButtons.compact)
+            assert(Addon:GetPreset() == "compact" and Addon.lastReport ~= prevReport)
+            assert(ui.updated.text:find("Compact", 1, true))
+        end)
+    end)
+end
+
+Tests["ui.narrow_breakpoint_stacks_rail_and_uses_two_row_header_and_sections"] = function()
+    withUI({ screenWidth = 1200 }, function()
+        Addon.db.window = { width = 620, height = 500 }
+        local frame = Addon:ShowWindow("result")
+        local ui = Addon.ui
+        assert(frame:GetWidth() == 620)
+        assert(ui.tabDivider:IsShown(), "narrow window uses 2-row header")
+        assert(ui.railPanel:IsShown() and ui.railPanel.points[1][1] == "TOPLEFT")
+        assert(not ui.statusHeading:IsShown(), "narrow Sections hides inline status column heading")
+        assert(ui.rows.character.line:GetHeight() == 54, "narrow Sections uses 2-line rows")
+        -- Resize to wide (>= 1000) restores single-row header and 2-column studio rail
+        frame:SetSize(1060, 620)
+        frame.scripts.OnSizeChanged(frame)
+        assert(not ui.tabDivider:IsShown())
+        assert(ui.railPanel.points[1][1] == "TOPRIGHT")
+        assert(ui.statusHeading:IsShown() and ui.rows.character.line:GetHeight() == 36)
+    end)
+end
+
+Tests["ui.closed_window_and_other_tab_captures_refresh_on_return_to_results"] = function()
+    withUI(nil, function()
+        local savedPlayed = Addon.playedInfo
+        Addon.playedInfo = nil
+        local ok, err = pcall(function()
+            local frame = Addon:ShowWindow("result")
+            local firstReport = Addon.lastReport
+            assert(firstReport and not frame.edit.text:find("7200 seconds", 1, true))
+
+            -- Close window, receive capture event while closed -> no wasted collect, marked dirty
+            frame:Hide()
+            Addon.Dispatch(nil, "TIME_PLAYED_MSG", 7200, 1800)
+            assert(Addon.lastReport == firstReport and Addon.captureDirty == true)
+
+            -- Reopening Results auto-refreshes with the newly captured data
+            Addon:ShowWindow("result")
+            local secondReport = Addon.lastReport
+            assert(secondReport ~= firstReport and not Addon.captureDirty)
+            assert(frame.edit.text:find("7200 seconds", 1, true), "reopen report includes played time")
+
+            -- Switch to Sections tab, receive another capture event -> refreshes on returning to Results
+            click(Addon.ui.sectionsTab)
+            Addon.Dispatch(nil, "TIME_PLAYED_MSG", 9000, 2000)
+            assert(Addon.lastReport == secondReport and Addon.captureDirty == true)
+            click(Addon.ui.resultTab)
+            assert(Addon.lastReport ~= secondReport and not Addon.captureDirty)
+            assert(frame.edit.text:find("9000 seconds", 1, true))
+        end)
+        Addon.playedInfo = savedPlayed
         assert(ok, err)
     end)
 end

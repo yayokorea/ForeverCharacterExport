@@ -1,7 +1,10 @@
 local _, Addon = ...
 -- luacheck: read globals Minimap GameTooltip GetCursorPosition GameFontHighlight GameFontHighlightSmall
 -- luacheck: read globals GameFontDisable GameFontDisableSmall GameFontHighlightLarge UISpecialFrames
--- luacheck: read globals Settings IsMouseButtonDown
+-- luacheck: read globals Settings IsMouseButtonDown InCombatLockdown C_Timer Constants
+-- luacheck: read globals ToggleLegacyChallenges LegacySystemFrame SetAchievementSearchString
+-- luacheck: read globals GetNumFilteredAchievements OpenProfessionUIToSkillLine ToggleProfessionsBook
+-- luacheck: read globals C_MajorFactions C_TradeSkillUI
 -- luacheck: globals SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
 -- luacheck: globals BINDING_HEADER_FOREVERCHARACTEREXPORT BINDING_NAME_FCE_TOGGLE_WINDOW BINDING_NAME_FCE_EXPORT_NOW
 -- luacheck: globals ForeverCharacterExport_ToggleWindow ForeverCharacterExport_ExportNow
@@ -9,22 +12,22 @@ local _, Addon = ...
 -- luacheck: globals ForeverCharacterExport_CompartmentLeave
 
 -- Widget evidence in references/upstream-71139/Interface/AddOns:
---  * Blizzard_APIDocumentationGenerated/SimpleFrameAPIDocumentation.lua: movement, sizing and user placement.
---    StartMoving/StartSizing/StopMovingOrSizing are protected APIs used only on our ordinary frame.
---    SimpleEditBoxAPIDocumentation.lua: multiline, unrestricted text length, focus and selection.
---    SimpleButtonAPIDocumentation.lua & Blizzard_EventTrace/Blizzard_EventTrace.lua:328: OnDoubleClick on Button.
---  * Blizzard_SharedXML/SecureScrollTemplates.xml: native ScrollFrame range, offset and wheel scripts.
---    Blizzard_UIPanels_Game/Mainline/QuestMapFrame.lua: native scroll offsets and child rect updates.
---    Blizzard_SharedTalentUI/Blizzard_SharedTalentFrame.lua: scaled cursor coordinates and mouse state.
---  * Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:1642: native resize handle and mouse scripts.
---    Shared/Button/CheckButtonTemplates.xml:42: UICheckButtonArtTemplate checkbox textures.
---    Shared/Button/IconButtonTemplate.xml:14: Interface\Buttons\UI-RefreshButton native reset icon texture.
---  * Blizzard_MainMenuBarBagButtons/Shared/MainMenuBarBagButtons.lua:187: solid native textures via SetColorTexture.
---    Stock font objects follow the client's locale, including koKR.
+--  * SimpleFrameAPIDocumentation.lua: movement, sizing, SetToplevel, user placement.
+--  * SimpleEditBoxAPIDocumentation.lua: multiline, SetMaxLetters(0), HasFocus, HighlightText.
+--  * Blizzard_SharedXML/SharedUIPanelTemplates.xml:2185: OnEditFocusGained / OnEditFocusLost on EditBox.
+--  * Blizzard_SharedXML/SecureScrollTemplates.xml: ScrollFrame range, offset, and mouse wheel scripts.
+--  * Blizzard_LegacySystem/Blizzard_LegacySystem_Bootstrap.lua:23: ToggleLegacyChallenges().
+--  * Blizzard_LegacySystem/Blizzard_LegacyChallenges.lua:23,42: ACHIEVEMENT_SEARCH_UPDATED, SetAchievementSearchString.
+--  * Blizzard_Professions/Blizzard_Professions_Bootstrap.lua:13: OpenProfessionUIToSkillLine(skillLineID).
+--  * Blizzard_ProfessionsBook/Blizzard_ProfessionsBook_Bootstrap.lua:7: ToggleProfessionsBook().
+--  * Blizzard_APIDocumentationGenerated/OsDocumentation.lua:10: CopyToClipboard has HasRestrictions = true.
 
-local WINDOW = { width = 780, height = 600, minWidth = 610, minHeight = 440, maxWidth = 1700, maxHeight = 1300 }
-local PAD, HEADER_HEIGHT, ROW_HEIGHT, GROUP_HEIGHT = 16, 50, 34, 24
-local NAME_COL_WIDTH, STATUS_X = 182, 186
+local WINDOW = { width = 920, height = 600, minWidth = 560, minHeight = 420, maxWidth = 1280, maxHeight = 960 }
+local BP_NARROW, BP_WIDE = 720, 1000
+local HEADER_WIDE, HEADER_NARROW, FOOTER_HEIGHT = 48, 78, 48
+local ROW_HEIGHT, ROW_HEIGHT_NARROW, GROUP_HEIGHT = 36, 54, 26
+local NAME_COL_WIDTH, STATUS_X = 180, 188
+local MAX_PROF_ROWS = 6
 local WINDOW_NAME = "ForeverCharacterExportWindow"
 
 local SECTION_GROUPS = {
@@ -36,53 +39,67 @@ local SECTION_GROUPS = {
 }
 Addon.sectionGroups = SECTION_GROUPS
 
+-- Theme B: WoW Obsidian (exact tokens from dev/redesign-preview.html)
 local COLOR = {
-    window = { 0.086, 0.094, 0.102, 1 },
-    header = { 0.118, 0.122, 0.133, 1 },
-    border = { 0.239, 0.251, 0.271, 1 },
-    line = { 0.180, 0.188, 0.212, 1 },
-    panel = { 0.059, 0.063, 0.071, 1 },
-    stripe = { 0.102, 0.110, 0.122, 1 },
-    groupHeader = { 0.078, 0.086, 0.102, 1 },
-    groupLine = { 0.137, 0.149, 0.173, 1 },
-    strip = { 0.071, 0.078, 0.090, 1 },
-    stripHover = { 0.090, 0.098, 0.114, 1 },
-    notice = { 0.141, 0.122, 0.098, 1 },
-    noticeBorder = { 0.56, 0.47, 0.32, 1 },
-    accent = { 0.761, 0.651, 0.471, 1 },
-    accentText = { 0.965, 0.906, 0.784, 1 },
-    text = { 0.922, 0.910, 0.878, 1 },
-    muted = { 0.659, 0.678, 0.710, 1 },
-    dim = { 0.451, 0.471, 0.510, 1 },
-    button = { 0.157, 0.165, 0.176, 1 },
-    primary = { 0.341, 0.271, 0.169, 1 },
-    segBg = { 0.063, 0.071, 0.082, 1 },
-    segActive = { 0.169, 0.153, 0.133, 1 },
-    segActiveBorder = { 0.58, 0.49, 0.35, 1 },
-    miniActive = { 0.153, 0.165, 0.188, 1 },
-    miniActiveBorder = { 0.294, 0.310, 0.353, 1 },
-    miniExpanded = { 0.26, 0.21, 0.14, 1 },
-    syncBg = { 0.24, 0.19, 0.13, 1 },
-    syncDisabled = { 0.102, 0.110, 0.125, 1 },
-    hover = { 1, 0.92, 0.74, 0.08 },
-    rowHover = { 1, 0.92, 0.74, 0.06 },
-    closeHover = { 0.55, 0.20, 0.20, 0.5 },
-    pressed = { 0, 0, 0, 0.27 },
-    track = { 0.090, 0.098, 0.114, 1 },
-    thumb = { 0.333, 0.353, 0.388, 1 },
-    thumbHover = { 0.529, 0.557, 0.608, 1 },
+    window = { 0.078, 0.086, 0.098, 1 },       -- #141619
+    toolbar = { 0.110, 0.122, 0.141, 1 },      -- #1C1F24
+    panel = { 0.051, 0.059, 0.071, 1 },        -- #0D0F12
+    card = { 0.094, 0.106, 0.125, 1 },         -- #181B20
+    stripe = { 0.082, 0.094, 0.110, 1 },       -- #15181C
+    hover = { 0.145, 0.161, 0.196, 1 },        -- #252932
+    hoverTint = { 1, 0.94, 0.80, 0.07 },
+    rowHover = { 0.145, 0.161, 0.196, 0.75 },
+    active = { 0.071, 0.078, 0.094, 1 },       -- #121418
+    borderOuter = { 0.235, 0.259, 0.302, 1 },  -- #3C424D
+    borderInner = { 0.161, 0.176, 0.212, 1 },  -- #292D36
+    divider = { 0.141, 0.157, 0.188, 1 },      -- #242830
+
+    text = { 0.937, 0.929, 0.910, 1 },         -- #EFEDE8
+    secondary = { 0.706, 0.729, 0.769, 1 },    -- #B4BAC4
+    muted = { 0.494, 0.522, 0.569, 1 },        -- #7E8591
+
+    accent = { 0.839, 0.706, 0.463, 1 },       -- #D6B476
+    accentSoft = { 0.200, 0.176, 0.137, 1 },   -- subtle gold fill on dark
+    accentBorder = { 0.722, 0.584, 0.345, 1 }, -- #B89558
+    primaryBg = { 0.369, 0.286, 0.149, 1 },    -- #5E4926
+    primaryHover = { 0.451, 0.353, 0.188, 1 }, -- #735A30
+    primaryText = { 0.992, 0.969, 0.922, 1 },  -- #FDF7EB
+
+    btnBg = { 0.141, 0.157, 0.188, 1 },        -- #242830
+    btnHover = { 0.184, 0.204, 0.247, 1 },     -- #2F343F
+    btnBorder = { 0.239, 0.263, 0.314, 1 },    -- #3D4350
+    segBg = { 0.051, 0.059, 0.071, 1 },
+    miniActive = { 0.145, 0.161, 0.196, 1 },
+    miniExpanded = { 0.235, 0.188, 0.118, 1 },
+    syncBg = { 0.235, 0.188, 0.118, 1 },
+    syncDisabled = { 0.094, 0.106, 0.125, 1 },
+
+    ok = { 0.486, 0.831, 0.604, 1 },           -- #7CD49A
+    okBg = { 0.098, 0.165, 0.125, 1 },
+    info = { 0.498, 0.718, 0.910, 1 },         -- #7FB7E8
+    infoBg = { 0.102, 0.145, 0.192, 1 },
+    action = { 0.949, 0.600, 0.290, 1 },       -- #F2994A (coral)
+    actionBg = { 0.204, 0.141, 0.090, 1 },
+    error = { 0.941, 0.443, 0.471, 1 },        -- #F07178
+    errorBg = { 0.220, 0.106, 0.118, 1 },
+
+    closeHover = { 0.55, 0.20, 0.22, 0.65 },
+    pressed = { 0, 0, 0, 0.28 },
+    track = { 0.075, 0.082, 0.098, 1 },
+    thumb = { 0.212, 0.235, 0.282, 1 },
+    thumbHover = { 0.298, 0.333, 0.400, 1 },
     transparent = { 0, 0, 0, 0 },
 }
 
 local LEVELS = {
-    ok = { 0.65, 0.79, 0.67 },
+    ok = COLOR.ok,
     off = COLOR.muted,
-    info = { 0.67, 0.76, 0.86 },
-    warn = { 0.91, 0.75, 0.46 },
-    error = { 0.94, 0.59, 0.56 },
-    unsupported = { 0.81, 0.69, 0.78 },
-    stale = { 0.82, 0.73, 0.58 },
-    action = { 0.97, 0.80, 0.49 },
+    info = COLOR.info,
+    warn = COLOR.action,
+    error = COLOR.error,
+    unsupported = { 0.780, 0.651, 0.851, 1 },
+    stale = COLOR.info,
+    action = COLOR.action,
 }
 
 local TITLES = {
@@ -98,6 +115,9 @@ local ANCHORS = {
     BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true,
 }
 
+-- ---------------------------------------------------------------------------------------------------------------
+-- Low-level widget helpers
+
 local function texture(parent, color, layer, inset, sublevel)
     local region = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sublevel)
     if inset then
@@ -111,9 +131,16 @@ local function texture(parent, color, layer, inset, sublevel)
 end
 
 local function surface(frame, color, edge)
-    local border = texture(frame, edge or COLOR.line)
+    local border = texture(frame, edge or COLOR.borderInner)
     local fill = texture(frame, color, "BACKGROUND", 1, 1)
     return fill, border
+end
+
+local function divider(parent, color)
+    local line = texture(parent, color or COLOR.divider, "BORDER")
+    line:ClearAllPoints()
+    line:SetHeight(1)
+    return line
 end
 
 local function setButtonLabelColor(button, color)
@@ -134,14 +161,31 @@ end
 local function makeButton(parent, label, width, height, onClick, primary)
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(width, height)
-    button.fill, button.border = surface(button, primary and COLOR.primary or COLOR.button,
-        primary and COLOR.accent or nil)
-    button:SetHighlightTexture(texture(button, COLOR.hover, "HIGHLIGHT", 1))
+    button.fill, button.border = surface(button,
+        primary and COLOR.primaryBg or COLOR.btnBg,
+        primary and COLOR.accent or COLOR.btnBorder)
+    button:SetHighlightTexture(texture(button,
+        primary and COLOR.primaryHover or COLOR.hoverTint, "HIGHLIGHT", 1))
     button:SetPushedTexture(texture(button, COLOR.pressed, "ARTWORK", 1))
-    button:SetNormalFontObject(height >= 27 and GameFontHighlight or GameFontHighlightSmall)
-    local disabledFont = height >= 27 and GameFontDisable or GameFontDisableSmall
+    button:SetNormalFontObject(height >= 28 and GameFontHighlight or GameFontHighlightSmall)
+    local disabledFont = height >= 28 and GameFontDisable or GameFontDisableSmall
     if disabledFont then button:SetDisabledFontObject(disabledFont) end
     button:SetText(label)
+    if primary then setButtonLabelColor(button, COLOR.primaryText) end
+    button:SetScript("OnClick", onClick)
+    return button
+end
+
+local function makeGhostButton(parent, label, width, height, onClick)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(width, height)
+    button.fill, button.border = surface(button, COLOR.transparent, COLOR.transparent)
+    button:SetHighlightTexture(texture(button, COLOR.hoverTint, "HIGHLIGHT", 1))
+    button:SetPushedTexture(texture(button, COLOR.pressed, "ARTWORK", 1))
+    button:SetNormalFontObject(GameFontHighlightSmall)
+    if GameFontDisableSmall then button:SetDisabledFontObject(GameFontDisableSmall) end
+    button:SetText(label)
+    setButtonLabelColor(button, COLOR.secondary)
     button:SetScript("OnClick", onClick)
     return button
 end
@@ -150,7 +194,7 @@ local function makeSegButton(parent, label, width, height, onClick)
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(width, height)
     button.fill, button.border = surface(button, COLOR.transparent, COLOR.transparent)
-    button:SetHighlightTexture(texture(button, COLOR.hover, "HIGHLIGHT", 1))
+    button:SetHighlightTexture(texture(button, COLOR.hoverTint, "HIGHLIGHT", 1))
     button:SetPushedTexture(texture(button, COLOR.pressed, "ARTWORK", 1))
     button:SetNormalFontObject(GameFontHighlightSmall)
     if GameFontDisableSmall then button:SetDisabledFontObject(GameFontDisableSmall) end
@@ -161,14 +205,26 @@ end
 
 local function styleSegButton(button, active, expanded)
     if active then
+        button.fill:SetColorTexture(unpack(expanded and COLOR.miniExpanded or COLOR.accentSoft))
+        button.border:SetColorTexture(unpack(COLOR.accentBorder))
+        setButtonLabelColor(button, COLOR.accent)
+    else
+        button.fill:SetColorTexture(unpack(COLOR.transparent))
+        button.border:SetColorTexture(unpack(COLOR.transparent))
+        setButtonLabelColor(button, COLOR.secondary)
+    end
+end
+
+local function styleMiniSegButton(button, active, expanded)
+    if active then
         if expanded then
             button.fill:SetColorTexture(unpack(COLOR.miniExpanded))
-            button.border:SetColorTexture(unpack(COLOR.segActiveBorder))
-            setButtonLabelColor(button, COLOR.accentText)
+            button.border:SetColorTexture(unpack(COLOR.accentBorder))
+            setButtonLabelColor(button, COLOR.accent)
         else
-            button.fill:SetColorTexture(unpack(COLOR.segActive))
-            button.border:SetColorTexture(unpack(COLOR.segActiveBorder))
-            setButtonLabelColor(button, COLOR.accentText)
+            button.fill:SetColorTexture(unpack(COLOR.miniActive))
+            button.border:SetColorTexture(unpack(COLOR.btnBorder))
+            setButtonLabelColor(button, COLOR.text)
         end
     else
         button.fill:SetColorTexture(unpack(COLOR.transparent))
@@ -177,27 +233,10 @@ local function styleSegButton(button, active, expanded)
     end
 end
 
-local function styleMiniSegButton(button, active, expanded)
-    if active then
-        if expanded then
-            button.fill:SetColorTexture(unpack(COLOR.miniExpanded))
-            button.border:SetColorTexture(unpack(COLOR.segActiveBorder))
-            setButtonLabelColor(button, COLOR.accentText)
-        else
-            button.fill:SetColorTexture(unpack(COLOR.miniActive))
-            button.border:SetColorTexture(unpack(COLOR.miniActiveBorder))
-            setButtonLabelColor(button, COLOR.text)
-        end
-    else
-        button.fill:SetColorTexture(unpack(COLOR.transparent))
-        button.border:SetColorTexture(unpack(COLOR.transparent))
-        setButtonLabelColor(button, COLOR.dim)
-    end
-end
-
 local function setButtonEnabled(button, enabled)
     button:SetEnabled(enabled)
-    button.fill:SetAlpha(enabled and 1 or 0.4)
+    button.fill:SetAlpha(enabled and 1 or 0.45)
+    if button.border then button.border:SetAlpha(enabled and 1 or 0.45) end
 end
 
 local hoveredTooltip
@@ -225,9 +264,9 @@ local function setTooltip(widget, key)
 end
 
 local function addDiffTooltip(title, firstLabel, firstText, secondLabel, secondText, secondSelected)
-    GameTooltip:AddLine(title, 1, 0.85, 0.40)
-    local c1 = secondSelected and COLOR.muted or COLOR.accentText
-    local c2 = secondSelected and COLOR.accentText or COLOR.muted
+    GameTooltip:AddLine(title, 0.84, 0.71, 0.46)
+    local c1 = secondSelected and COLOR.muted or COLOR.primaryText
+    local c2 = secondSelected and COLOR.primaryText or COLOR.muted
     local p1 = secondSelected and "  " or "> "
     local p2 = secondSelected and "> " or "  "
     GameTooltip:AddLine(p1 .. firstLabel .. ": " .. firstText, c1[1], c1[2], c1[3], true)
@@ -258,9 +297,9 @@ end
 local function makeScroll(parent)
     local scroll = CreateFrame("ScrollFrame", nil, parent)
     local track = CreateFrame("Frame", nil, parent)
-    track:SetWidth(10)
-    track:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 6, 0)
-    track:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 6, 0)
+    track:SetWidth(12)
+    track:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 4, 0)
+    track:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 4, 0)
     texture(track, COLOR.track)
     track:EnableMouse(true)
     track:Hide()
@@ -290,12 +329,12 @@ local function makeScroll(parent)
             track:Hide()
             return
         end
-        local thumbHeight = math.min(height - 1, math.max(18, height * height / (height + range)))
+        local thumbHeight = math.min(height - 1, math.max(24, height * height / (height + range)))
         travel = height - thumbHeight
         thumbTop = travel * math.max(0, math.min(1, scroll:GetVerticalScroll() / range))
         thumb:SetHeight(thumbHeight)
-        thumb:SetPoint("TOPLEFT", track, "TOPLEFT", 1, -thumbTop)
-        thumb:SetPoint("TOPRIGHT", track, "TOPRIGHT", -1, -thumbTop)
+        thumb:SetPoint("TOPLEFT", track, "TOPLEFT", 2, -thumbTop)
+        thumb:SetPoint("TOPRIGHT", track, "TOPRIGHT", -2, -thumbTop)
         track:Show()
     end
     local function updateRange()
@@ -340,8 +379,31 @@ local function makeScroll(parent)
     return scroll
 end
 
+-- ---------------------------------------------------------------------------------------------------------------
+-- Geometry & breakpoint helpers
+
 local function validNumber(value)
     return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+
+local function breakpointFor(width)
+    if width < BP_NARROW then return "narrow" end
+    if width >= BP_WIDE then return "wide" end
+    return "standard"
+end
+
+local function padFor(bp)
+    if bp == "narrow" then return 12 end
+    if bp == "wide" then return 20 end
+    return 16
+end
+
+local function inCombat()
+    if type(InCombatLockdown) == "function" then
+        local ok, locked = pcall(InCombatLockdown)
+        if ok then return locked == true end
+    end
+    return false
 end
 
 function Addon:SaveWindow()
@@ -380,7 +442,10 @@ local function applyGeometry(self, frame)
     end
 end
 
-local layoutResult
+local layoutWindow
+local refreshFooter
+local refreshSideRail
+local refreshDiagnosticsCard
 
 function Addon:ResetWindow()
     if type(self.db) == "table" then self.db.window = {} end
@@ -390,17 +455,133 @@ function Addon:ResetWindow()
     clampSize(frame, WINDOW.width, WINDOW.height)
     frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     self:SaveWindow()
-    if self.ui then layoutResult(frame, self.ui) end
+    if self.ui then layoutWindow(self, frame, self.ui) end
 end
 
 local function selectResult(edit, ui)
     edit:SetFocus()
     edit:HighlightText()
-    if ui and ui.copyHint then
-        ui.copyHint:SetText(Addon:L("ui.copied_hint"))
-        ui.copyHint:SetTextColor(unpack(LEVELS.ok))
+    if ui then
+        ui.isSelected = true
+        ui.hasEditFocus = true
+        refreshFooter(Addon, ui)
     end
 end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Quick Capture live probes & Blizzard panel triggers (verified against references/upstream-71139/)
+
+local function probeLegacyState(_, ui)
+    local factionID = type(Constants) == "table" and type(Constants.LegacyConsts) == "table"
+        and Constants.LegacyConsts.LEGACY_REWARD_TRACK_FACTION_ID
+    if type(factionID) == "number" and type(C_MajorFactions) == "table"
+        and type(C_MajorFactions.GetCurrentRenownLevel) == "function" then
+        local ok, renown = pcall(C_MajorFactions.GetCurrentRenownLevel, factionID)
+        if ok and type(renown) == "number" and renown <= 0 then
+            return "locked"
+        end
+    end
+    if type(GetNumFilteredAchievements) == "function" then
+        local ok, count = pcall(GetNumFilteredAchievements)
+        if ok and type(count) == "number" and count > 0 then
+            local hasSearch = false
+            if type(LegacySystemFrame) == "table" and type(LegacySystemFrame.ChallengesPage) == "table"
+                and type(LegacySystemFrame.ChallengesPage.CategoryList) == "table"
+                and type(LegacySystemFrame.ChallengesPage.CategoryList.SearchBox) == "table"
+                and type(LegacySystemFrame.ChallengesPage.CategoryList.SearchBox.HasText) == "function" then
+                local okS, textActive = pcall(LegacySystemFrame.ChallengesPage.CategoryList.SearchBox.HasText,
+                    LegacySystemFrame.ChallengesPage.CategoryList.SearchBox)
+                if okS and textActive == true then hasSearch = true end
+            end
+            return hasSearch and "filtered" or "captured"
+        end
+    end
+    if ui and ui.capturePending and ui.capturePending.legacy then return "loading" end
+    return "missing"
+end
+
+local function openLegacyChallenges(self, ui)
+    if inCombat() then return false end
+    if probeLegacyState(self, ui) == "locked" then return false end
+    local opened = false
+    if type(LegacySystemFrame) == "table" and type(LegacySystemFrame.IsShown) == "function" then
+        local okShown, shown = pcall(LegacySystemFrame.IsShown, LegacySystemFrame)
+        if okShown and shown and LegacySystemFrame.currentPage == 2 then
+            if type(SetAchievementSearchString) == "function" then
+                pcall(SetAchievementSearchString, "")
+            end
+            opened = true
+        elseif type(LegacySystemFrame.ShowChallenges) == "function" then
+            opened = pcall(LegacySystemFrame.ShowChallenges, LegacySystemFrame)
+        end
+    end
+    if not opened and type(ToggleLegacyChallenges) == "function" then
+        opened = pcall(ToggleLegacyChallenges)
+    end
+    if opened then
+        ui.capturePending.legacy = true
+        if ui.edit then ui.edit:ClearFocus() end
+        refreshSideRail(self, ui)
+    end
+    return opened
+end
+
+local function openProfession(self, ui, skillLineID)
+    if inCombat() then return false end
+    local opened = false
+    if type(skillLineID) == "number" and skillLineID > 0 then
+        if type(OpenProfessionUIToSkillLine) == "function" then
+            opened = pcall(OpenProfessionUIToSkillLine, skillLineID)
+        elseif type(C_TradeSkillUI) == "table" and type(C_TradeSkillUI.OpenTradeSkill) == "function" then
+            local ok, res = pcall(C_TradeSkillUI.OpenTradeSkill, skillLineID)
+            opened = ok and res ~= false
+        end
+    end
+    if not opened and type(ToggleProfessionsBook) == "function" then
+        opened = pcall(ToggleProfessionsBook)
+    end
+    if opened then
+        ui.capturePending["prof:" .. tostring(skillLineID or "book")] = true
+        if ui.edit then ui.edit:ClearFocus() end
+        refreshSideRail(self, ui)
+    end
+    return opened
+end
+
+local function formatShortPlayed(seconds)
+    if type(seconds) ~= "number" or seconds < 0 then return nil end
+    local s = math.floor(seconds)
+    local d = math.floor(s / 86400)
+    local h = math.floor((s % 86400) / 3600)
+    local m = math.floor((s % 3600) / 60)
+    if d > 0 then return string.format("%dd %dh", d, h) end
+    if h > 0 then return string.format("%dh %dm", h, m) end
+    return string.format("%dm", m)
+end
+
+local function showMessage(self, key, kind)
+    self:ShowText(self:L(key), kind, false, key)
+end
+
+local function requestPlayedTime(self, inlineOnly)
+    if self.RequestPlayedTime and self:RequestPlayedTime() then
+        self.playedPending = true
+        self.playedError = nil
+        if self.ui then refreshSideRail(self, self.ui) end
+        return true
+    end
+    self.playedPending = nil
+    self.playedError = true
+    if inlineOnly and self.ui then
+        refreshSideRail(self, self.ui)
+    else
+        showMessage(self, "slash.played_unavailable", "help")
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- View switching & auto-report preparation
 
 local function normalizeView(view)
     if view == "settings" or view == "sections" then return "sections" end
@@ -408,31 +589,58 @@ local function normalizeView(view)
     return "result"
 end
 
-local function showView(ui, view)
+local function ensureReport(self, ui, trigger)
+    if ui.messageKey then return end
+    if not self.lastReport or ui.settingsDirty or self.captureDirty then
+        ui.settingsDirty = nil
+        self.captureDirty = nil
+        ui.pendingRefresh = nil
+        local report = self:Collect(trigger or "window open")
+        self.lastMode = "report"
+        self:ShowText(self:Report(report, false), "report", false)
+    end
+end
+
+local function showView(self, ui, view, skipAutoCollect)
     local active = normalizeView(view)
     ui.activeView = active
-    if active ~= "result" then ui.edit:ClearFocus() end
+    if active ~= "result" then
+        ui.edit:ClearFocus()
+        ui.isSelected = false
+    end
     if active == "result" then ui.main:Show() else ui.main:Hide() end
     if active == "sections" then ui.sections:Show() else ui.sections:Hide() end
     if active == "prefs" then ui.prefs:Show() else ui.prefs:Hide() end
+    if ui.railToggleBtn then
+        if active == "result" then ui.railToggleBtn:Show() else ui.railToggleBtn:Hide() end
+    end
 
     for key, tab in pairs(ui.tabs) do
         local isCurrent = key == active
         if isCurrent then
             tab.underline:Show()
-            setButtonLabelColor(tab, COLOR.accentText)
+            setButtonLabelColor(tab, COLOR.accent)
         else
             tab.underline:Hide()
-            setButtonLabelColor(tab, COLOR.muted)
+            setButtonLabelColor(tab, COLOR.secondary)
         end
+    end
+
+    if active == "result" and not skipAutoCollect then
+        ensureReport(self, ui, "window open")
+    elseif active == "prefs" then
+        refreshDiagnosticsCard(self, ui)
     end
 end
 
+-- ---------------------------------------------------------------------------------------------------------------
+-- Header
+
 local function makeHeaderTab(ui, parent, key, onClick)
     local tab = CreateFrame("Button", nil, parent)
-    tab:SetSize(80, 48)
-    tab:SetHighlightTexture(texture(tab, COLOR.hover, "HIGHLIGHT"))
-    tab:SetNormalFontObject(GameFontHighlightSmall)
+    tab:SetSize(80, 36)
+    tab:SetHighlightTexture(texture(tab, COLOR.hoverTint, "HIGHLIGHT"))
+    tab:SetNormalFontObject(GameFontHighlight)
     tab:SetScript("OnClick", onClick)
     tab.underline = texture(tab, COLOR.accent, "OVERLAY")
     tab.underline:ClearAllPoints()
@@ -454,55 +662,55 @@ local function buildHeader(self, frame, ui)
     local header = CreateFrame("Button", nil, frame)
     header:SetPoint("TOPLEFT", 1, -3)
     header:SetPoint("TOPRIGHT", -1, -3)
-    header:SetHeight(48)
-    texture(header, COLOR.header)
-    local bottomLine = texture(header, COLOR.line, "BORDER")
-    bottomLine:ClearAllPoints()
+    header:SetHeight(HEADER_WIDE - 2)
+    texture(header, COLOR.toolbar)
+    local bottomLine = divider(header, COLOR.borderInner)
     bottomLine:SetPoint("BOTTOMLEFT")
     bottomLine:SetPoint("BOTTOMRIGHT")
-    bottomLine:SetHeight(1)
     ui.header = header
 
     local title = localizedLabel(ui, header, "addon.title", COLOR.text, "GameFontHighlight")
-    title:SetPoint("LEFT", PAD, 0)
-    local version = localizedLabel(ui, header, "addon.version", COLOR.dim, "GameFontHighlightSmall", self.version)
-    version:SetPoint("LEFT", title, "RIGHT", 6, -1)
+    ui.brandTitle = title
+    local version = localizedLabel(ui, header, "addon.version", COLOR.muted, "GameFontHighlightSmall", self.version)
+    ui.brandVersion = version
 
-    ui.resultTab = makeHeaderTab(ui, header, "tab.result", function()
-        showView(ui, "result")
-    end)
-    ui.resultTab:SetPoint("LEFT", version, "RIGHT", 14, 1)
+    local tabBar = CreateFrame("Frame", nil, header)
+    tabBar:SetHeight(34)
+    local tabDivider = divider(tabBar, COLOR.divider)
+    tabDivider:SetPoint("TOPLEFT")
+    tabDivider:SetPoint("TOPRIGHT")
+    tabDivider:Hide()
+    ui.tabBar, ui.tabDivider = tabBar, tabDivider
 
-    ui.sectionsTab = makeHeaderTab(ui, header, "tab.sections", function()
-        showView(ui, "sections")
+    ui.resultTab = makeHeaderTab(ui, tabBar, "tab.result", function()
+        showView(self, ui, "result")
         self:RefreshSettingsUI()
     end)
-    ui.sectionsTab:SetPoint("LEFT", ui.resultTab, "RIGHT", 2, 0)
+    ui.sectionsTab = makeHeaderTab(ui, tabBar, "tab.sections", function()
+        showView(self, ui, "sections")
+        self:RefreshSettingsUI()
+    end)
     ui.settingsTab = ui.sectionsTab
-
-    local dot = texture(ui.sectionsTab, LEVELS.action, "OVERLAY")
-    dot:ClearAllPoints()
-    dot:SetSize(6, 6)
-    dot:SetPoint("RIGHT", -6, 0)
-    dot:Hide()
-    ui.sectionsDot = dot
-
-    ui.prefsTab = makeHeaderTab(ui, header, "tab.prefs", function()
-        showView(ui, "prefs")
+    ui.prefsTab = makeHeaderTab(ui, tabBar, "tab.prefs", function()
+        showView(self, ui, "prefs")
         self:RefreshSettingsUI()
     end)
-    ui.prefsTab:SetPoint("LEFT", ui.sectionsTab, "RIGHT", 2, 0)
+    ui.resultTab:SetPoint("LEFT", 0, 0)
+    ui.sectionsTab:SetPoint("LEFT", ui.resultTab, "RIGHT", 4, 0)
+    ui.prefsTab:SetPoint("LEFT", ui.sectionsTab, "RIGHT", 4, 0)
     ui.tabs = { result = ui.resultTab, sections = ui.sectionsTab, prefs = ui.prefsTab }
 
     local close = localizedButton(ui, header, "btn.close", 28, 28, function() frame:Hide() end)
-    close:SetPoint("RIGHT", -12, 0)
     close:SetHighlightTexture(texture(close, COLOR.closeHover, "HIGHLIGHT", 1))
     setTooltip(close, "tooltip.close")
     ui.closeBtn = close
 
-    local export = localizedButton(ui, header, "btn.export", 88, 28, function() self:Run("report") end, true)
-    export:SetPoint("RIGHT", close, "LEFT", -8, 0)
-    ui.exportBtn = export
+    local railBtn = localizedButton(ui, header, "btn.side_rail", 92, 28, function()
+        self:ToggleSideRail()
+        self:RefreshSettingsUI()
+    end)
+    setTooltip(railBtn, "tooltip.side_rail")
+    ui.railToggleBtn = railBtn
 
     local gesture
     local function stop()
@@ -529,6 +737,7 @@ local function buildHeader(self, frame, ui)
     local grip = CreateFrame("Button", nil, frame)
     grip:SetSize(16, 16)
     grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip:SetFrameLevel(frame:GetFrameLevel() + 10)
     local art = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-"
     grip:SetNormalTexture(art .. "Up")
     grip:SetHighlightTexture(art .. "Highlight")
@@ -542,171 +751,152 @@ local function buildHeader(self, frame, ui)
         if mouse == "LeftButton" and gesture == "size" then stop() end
     end)
     setTooltip(grip, "tooltip.resize")
+    ui.grip = grip
     frame:SetScript("OnHide", function()
         stop()
         ui.edit:ClearFocus()
+        if ui.diagEdit then ui.diagEdit:ClearFocus() end
     end)
 end
 
-local function showMessage(self, key, kind)
-    self:ShowText(self:L(key), kind, false, key)
+-- ---------------------------------------------------------------------------------------------------------------
+-- Results View: Proposal 4 (2-Column Studio Workspace + Sticky Footer)
+
+local function makeRailRow(parent, onClick)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(40)
+    local line = divider(row, COLOR.divider)
+    line:SetPoint("BOTTOMLEFT")
+    line:SetPoint("BOTTOMRIGHT")
+    row.line = line
+
+    local btn = makeButton(row, "", 62, 24, onClick)
+    btn:SetPoint("RIGHT", 0, 2)
+    row.btn = btn
+
+    local name = makeLabel(row, "", COLOR.text, "GameFontHighlightSmall")
+    name:SetPoint("TOPLEFT", 0, -4)
+    name:SetPoint("RIGHT", btn, "LEFT", -6, 0)
+    name:SetWordWrap(false)
+    name:SetMaxLines(1)
+    row.name = name
+
+    local sub = makeLabel(row, "", COLOR.muted, "GameFontHighlightSmall")
+    sub:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -2)
+    sub:SetPoint("RIGHT", btn, "LEFT", -6, 0)
+    sub:SetWordWrap(false)
+    sub:SetMaxLines(1)
+    row.sub = sub
+    return row
 end
 
-local function requestPlayedTime(self)
-    if not self:RequestPlayedTime() then showMessage(self, "slash.played_unavailable", "help") end
-end
-
-local function switchOutputKind(self, ui, targetKind)
-    if not self.lastReport then
-        self:Run(targetKind)
-        return
-    end
-    local cached = ui.kind == "last" or ui.kind == "last_diag"
-    self.lastMode = targetKind == "diag" and "diag" or "report"
-    if targetKind == "diag" then
-        self:ShowText(self:Export(self.lastReport, cached), cached and "last_diag" or "diag", true)
+local function applyQuickPreset(self, ui, preset)
+    local scope = self:CountSectionOverrides("character") > 0 and "character" or "account"
+    if scope == "character" then
+        self:SetCharacterPreset(preset)
     else
-        self:ShowText(self:Report(self.lastReport, cached), cached and "last" or "report", true)
+        self:SetPreset(preset)
     end
+    ui.settingsDirty = nil
+    self.captureDirty = nil
+    ui.pendingRefresh = nil
+    local report = self:Collect("preset change")
+    self.lastMode = "report"
+    self:ShowText(self:Report(report, false), "report", false)
 end
 
 local function buildMain(self, frame, ui)
     local main = CreateFrame("Frame", nil, frame)
-    main:SetPoint("TOPLEFT", 0, -HEADER_HEIGHT - 1)
+    main:SetPoint("TOPLEFT", 0, -HEADER_WIDE - 1)
     main:SetPoint("BOTTOMRIGHT")
     ui.main = main
+    ui.capturePending = {}
 
-    ui.select = localizedButton(ui, main, "btn.select", 116, 26, function() selectResult(ui.edit, ui) end, true)
-    ui.select:SetPoint("TOPLEFT", PAD, -12)
+    -- Sticky bottom footer
+    local footer = CreateFrame("Frame", nil, main)
+    footer:SetHeight(FOOTER_HEIGHT)
+    footer:SetPoint("BOTTOMLEFT", 1, 1)
+    footer:SetPoint("BOTTOMRIGHT", -1, 1)
+    texture(footer, COLOR.toolbar)
+    local footLine = divider(footer, COLOR.borderInner)
+    footLine:SetPoint("TOPLEFT")
+    footLine:SetPoint("TOPRIGHT")
+    ui.footer = footer
 
-    local kindGroup = CreateFrame("Frame", nil, main)
-    kindGroup:SetHeight(26)
-    kindGroup:SetPoint("LEFT", ui.select, "RIGHT", 8, 0)
-    surface(kindGroup, COLOR.segBg, COLOR.line)
-    ui.outputKindGroup = kindGroup
-    ui.kindButtons = {}
-    local reportBtn = makeSegButton(kindGroup, "", 68, 22, function() switchOutputKind(self, ui, "report") end)
-    reportBtn:SetPoint("LEFT", 2, 0)
-    localized(ui, reportBtn, "btn.kind_report")
-    local diagBtn = makeSegButton(kindGroup, "", 96, 22, function() switchOutputKind(self, ui, "diag") end)
-    diagBtn:SetPoint("LEFT", reportBtn, "RIGHT", 2, 0)
-    localized(ui, diagBtn, "btn.kind_diag")
-    setTooltip(diagBtn, "tooltip.raw")
-    ui.kindButtons.report, ui.kindButtons.diag = reportBtn, diagBtn
+    ui.select = localizedButton(ui, footer, "btn.select", 156, 34, function()
+        selectResult(ui.edit, ui)
+    end, true)
+    ui.select:SetPoint("RIGHT", -24, 0)
+    setTooltip(ui.select, "tooltip.select")
 
-    ui.lastBtn = localizedButton(ui, main, "btn.last", 84, 26, function() self:Run("last") end)
-    ui.lastBtn:SetPoint("LEFT", kindGroup, "RIGHT", 8, 0)
-    setTooltip(ui.lastBtn, "tooltip.last")
-
-    ui.playedBtn = localizedButton(ui, main, "btn.played", 104, 26, function() requestPlayedTime(self) end)
-    ui.playedBtn:SetPoint("LEFT", ui.lastBtn, "RIGHT", 6, 0)
-    bindTooltip(ui.playedBtn, "ANCHOR_RIGHT", function()
-        GameTooltip:AddLine(self:L("tooltip.played"), 1, 1, 1, true)
-        if type(self.playedInfo) == "table" then
-            GameTooltip:AddLine(self:L("tooltip.played_ready"), LEVELS.ok[1], LEVELS.ok[2], LEVELS.ok[3], true)
-        end
+    ui.refreshBtn = localizedButton(ui, footer, "btn.refresh", 88, 30, function()
+        ui.pendingRefresh = nil
+        ui.settingsDirty = nil
+        self.captureDirty = nil
+        local report = self:Collect("manual refresh")
+        self.lastMode = "report"
+        self:ShowText(self:Report(report, false), "report", false)
     end)
+    ui.refreshBtn:SetPoint("RIGHT", ui.select, "LEFT", -8, 0)
+    setTooltip(ui.refreshBtn, "tooltip.refresh")
 
-    local metaPill = CreateFrame("Frame", nil, main)
-    metaPill:SetHeight(24)
-    metaPill:SetPoint("RIGHT", main, "TOPRIGHT", -PAD, -25)
-    metaPill:SetPoint("LEFT", ui.playedBtn, "RIGHT", 10, 0)
-    ui.updated = makeLabel(metaPill, "", COLOR.muted)
-    ui.updated:SetAllPoints()
-    ui.updated:SetJustifyH("RIGHT")
-    ui.updated:SetWordWrap(false)
-    ui.updated:SetMaxLines(1)
-    ui.metaPill = metaPill
+    ui.footerStatus = makeLabel(footer, "", COLOR.secondary, "GameFontHighlightSmall")
+    ui.footerStatus:SetPoint("LEFT", 16, 0)
+    ui.footerStatus:SetWordWrap(false)
+    ui.footerStatus:SetMaxLines(1)
 
-    local strip = CreateFrame("Button", nil, main)
-    strip:SetHeight(26)
-    strip:SetPoint("TOPLEFT", PAD, -46)
-    strip:SetPoint("TOPRIGHT", -PAD, -46)
-    strip.fill, strip.border = surface(strip, COLOR.strip, COLOR.line)
-    strip:SetScript("OnClick", function()
-        showView(ui, "sections")
-        self:RefreshSettingsUI()
+    ui.applyUpdateBtn = localizedButton(ui, footer, "btn.apply_update", 104, 26, function()
+        ui.pendingRefresh = nil
+        ui.settingsDirty = nil
+        self.captureDirty = nil
+        local report = self:Collect("apply live capture")
+        self.lastMode = "report"
+        self:ShowText(self:Report(report, false), "report", false)
     end)
-    strip:SetScript("OnEnter", function(source)
-        strip.fill:SetColorTexture(unpack(COLOR.stripHover))
-        ui.summaryLink:SetTextColor(unpack(COLOR.accent))
-        hoveredTooltip = source
-        GameTooltip:SetOwner(source, "ANCHOR_BOTTOM")
-        GameTooltip:AddLine(self:L("tooltip.summary_strip"), 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    strip:SetScript("OnLeave", function(source)
-        strip.fill:SetColorTexture(unpack(COLOR.strip))
-        ui.summaryLink:SetTextColor(unpack(COLOR.dim))
-        hideTooltip(source)
-    end)
-    strip:SetScript("OnHide", hideTooltip)
-    ui.summaryStrip = strip
+    ui.applyUpdateBtn.fill:SetColorTexture(unpack(COLOR.infoBg))
+    ui.applyUpdateBtn.border:SetColorTexture(unpack(COLOR.info))
+    setButtonLabelColor(ui.applyUpdateBtn, COLOR.info)
+    ui.applyUpdateBtn:Hide()
 
-    ui.summaryPending = localizedLabel(ui, strip, "status.pending", COLOR.muted)
-    ui.summaryPending:SetPoint("LEFT", 10, 0)
-
-    ui.summaryItems = {}
-    local stripDefs = {
-        { key = "ok", color = LEVELS.ok, textColor = COLOR.text },
-        { key = "stale", color = LEVELS.stale, textColor = COLOR.text },
-        { key = "action", color = LEVELS.action, textColor = LEVELS.action },
-        { key = "warn", color = LEVELS.warn, textColor = LEVELS.warn },
-        { key = "error", color = LEVELS.error, textColor = LEVELS.error },
-    }
-    for _, def in ipairs(stripDefs) do
-        local item = CreateFrame("Frame", nil, strip)
-        item:SetHeight(22)
-        local dot = texture(item, def.color, "OVERLAY")
-        dot:ClearAllPoints()
-        dot:SetSize(7, 7)
-        dot:SetPoint("LEFT", 0, 0)
-        local label = makeLabel(item, "", def.textColor)
-        label:SetPoint("LEFT", dot, "RIGHT", 5, 0)
-        item.dot, item.label, item.defaultTextColor = dot, label, def.textColor
-        item:Hide()
-        ui.summaryItems[def.key] = item
-    end
-    ui.summaryOrder = { "ok", "stale", "action", "warn", "error" }
-
-    ui.summaryLink = localizedLabel(ui, strip, "ui.manage_sections", COLOR.dim)
-    ui.summaryLink:SetPoint("RIGHT", -10, 0)
-    ui.summaryLink:SetJustifyH("RIGHT")
-
+    -- Left Main Pane: Pure Character Report Viewport
     local panel = CreateFrame("Frame", nil, main)
-    panel:SetPoint("TOPLEFT", PAD, -80)
     ui.resultPanel = panel
-    surface(panel, COLOR.panel, COLOR.line)
+    surface(panel, COLOR.panel, COLOR.borderInner)
 
-    local headLine = texture(panel, COLOR.line, "BORDER")
-    headLine:ClearAllPoints()
-    headLine:SetPoint("TOPLEFT", 1, -28)
-    headLine:SetPoint("TOPRIGHT", -1, -28)
-    headLine:SetHeight(1)
+    local panelHead = CreateFrame("Frame", nil, panel)
+    panelHead:SetPoint("TOPLEFT", 1, -1)
+    panelHead:SetPoint("TOPRIGHT", -1, -1)
+    panelHead:SetHeight(30)
+    texture(panelHead, COLOR.card)
+    local headLine = divider(panelHead, COLOR.divider)
+    headLine:SetPoint("BOTTOMLEFT")
+    headLine:SetPoint("BOTTOMRIGHT")
 
-    ui.title = makeLabel(panel, "", COLOR.accent, "GameFontHighlight")
-    ui.title:SetPoint("TOPLEFT", 12, -7)
+    ui.title = makeLabel(panelHead, "", COLOR.text, "GameFontHighlight")
+    ui.title:SetPoint("LEFT", 12, 0)
     ui.title:SetWordWrap(false)
     ui.title:SetMaxLines(1)
 
-    ui.copyHint = localizedLabel(ui, panel, "ui.copy", COLOR.muted)
-    ui.copyHint:SetPoint("TOPRIGHT", -12, -8)
-    ui.copyHint:SetJustifyH("RIGHT")
-
-    ui.resultSize = makeLabel(panel, "", COLOR.muted)
-    ui.resultSize:SetPoint("LEFT", ui.title, "RIGHT", 10, -1)
+    ui.resultSize = makeLabel(panelHead, "", COLOR.secondary, "GameFontHighlightSmall")
+    ui.resultSize:SetPoint("RIGHT", -12, 0)
+    ui.resultSize:SetJustifyH("RIGHT")
     ui.resultSize:SetWordWrap(false)
     ui.resultSize:SetMaxLines(1)
 
-    ui.resultTime = makeLabel(panel, "", COLOR.dim)
-    ui.resultTime:SetPoint("LEFT", ui.resultSize, "RIGHT", 8, 0)
-    ui.resultTime:SetPoint("RIGHT", ui.copyHint, "LEFT", -8, 0)
+    ui.updated = makeLabel(panelHead, "", COLOR.secondary, "GameFontHighlightSmall")
+    ui.updated:SetPoint("LEFT", ui.title, "RIGHT", 10, 0)
+    ui.updated:SetWordWrap(false)
+    ui.updated:SetMaxLines(1)
+
+    ui.resultTime = makeLabel(panelHead, "", COLOR.muted, "GameFontHighlightSmall")
+    ui.resultTime:SetPoint("LEFT", ui.updated, "RIGHT", 8, 0)
+    ui.resultTime:SetPoint("RIGHT", ui.resultSize, "LEFT", -8, 0)
     ui.resultTime:SetWordWrap(false)
     ui.resultTime:SetMaxLines(1)
 
     local scroll = makeScroll(panel)
-    scroll:SetPoint("TOPLEFT", 12, -36)
-    scroll:SetPoint("BOTTOMRIGHT", -28, 10)
+    scroll:SetPoint("TOPLEFT", 12, -38)
+    scroll:SetPoint("BOTTOMRIGHT", -24, 10)
     local edit = CreateFrame("EditBox", nil, scroll)
     edit:SetSize(1, 1)
     edit:SetFontObject("ChatFontNormal")
@@ -716,6 +906,14 @@ local function buildMain(self, frame, ui)
     edit:EnableMouseWheel(true)
     edit:SetScript("OnMouseWheel", scroll:GetScript("OnMouseWheel"))
     edit:SetScript("OnEscapePressed", function() frame:Hide() end)
+    edit:SetScript("OnEditFocusGained", function()
+        ui.hasEditFocus = true
+    end)
+    edit:SetScript("OnEditFocusLost", function()
+        ui.hasEditFocus = false
+        ui.isSelected = false
+        refreshFooter(self, ui)
+    end)
     edit:SetScript("OnTextChanged", function(source, userInput)
         if userInput and ui.rawText ~= nil then
             source:SetText(ui.rawText)
@@ -728,28 +926,96 @@ local function buildMain(self, frame, ui)
     frame.edit = edit
 
     ui.empty = localizedLabel(ui, panel, "ui.empty", COLOR.muted, "GameFontHighlight")
-    ui.empty:SetPoint("TOPLEFT", 14, -44)
-    ui.empty:SetPoint("TOPRIGHT", -14, -44)
+    ui.empty:SetPoint("TOPLEFT", 14, -46)
+    ui.empty:SetPoint("TOPRIGHT", -14, -46)
 
-    local notice = CreateFrame("Frame", nil, main)
-    notice:SetPoint("BOTTOMLEFT", PAD, 14)
-    notice:SetPoint("BOTTOMRIGHT", -PAD, 14)
-    ui.notice = notice
-    surface(notice, COLOR.notice, COLOR.noticeBorder)
-    ui.noticeTitle = makeLabel(notice, "", COLOR.accent)
-    ui.noticeTitle:SetPoint("TOPLEFT", 12, -8)
-    local noticeScroll = makeScroll(notice)
-    noticeScroll:SetPoint("TOPLEFT", 12, -26)
-    noticeScroll:SetPoint("BOTTOMRIGHT", -28, 8)
-    local noticeBody = CreateFrame("Frame", nil, noticeScroll)
-    noticeBody:SetSize(1, 1)
-    noticeScroll:SetScrollChild(noticeBody)
-    ui.actions = makeLabel(noticeBody, "", COLOR.text)
-    ui.actions:SetJustifyV("TOP")
-    ui.actions:SetPoint("TOPLEFT")
-    ui.actions:SetPoint("TOPRIGHT")
-    ui.noticeScroll, ui.noticeBody = noticeScroll, noticeBody
+    -- Right Side Rail: Quick Capture + World-Only + Export Scope
+    local rail = CreateFrame("Frame", nil, main)
+    ui.railPanel = rail
+    surface(rail, COLOR.card, COLOR.borderInner)
+
+    local railScroll = makeScroll(rail)
+    railScroll:SetPoint("TOPLEFT", 10, -10)
+    railScroll:SetPoint("BOTTOMRIGHT", -20, 10)
+    local railBody = CreateFrame("Frame", nil, railScroll)
+    railBody:SetSize(1, 320)
+    railScroll:SetScrollChild(railBody)
+    ui.railScroll, ui.railBody = railScroll, railBody
+
+    -- Rail Block 1: Quick Capture
+    ui.qcHeading = localizedLabel(ui, railBody, "rail.quick_capture", COLOR.accent, "GameFontHighlightSmall")
+
+    local combatBanner = CreateFrame("Frame", nil, railBody)
+    combatBanner:SetHeight(24)
+    surface(combatBanner, COLOR.errorBg, COLOR.error)
+    local combatText = localizedLabel(ui, combatBanner, "rail.combat_lock", COLOR.error, "GameFontHighlightSmall")
+    combatText:SetPoint("LEFT", 8, 0)
+    combatText:SetPoint("RIGHT", -8, 0)
+    combatBanner:Hide()
+    ui.combatBanner = combatBanner
+
+    ui.qcLegacy = makeRailRow(railBody, function() openLegacyChallenges(self, ui) end)
+    localized(ui, ui.qcLegacy.name, "rail.legacy")
+    setTooltip(ui.qcLegacy.btn, "tooltip.qc_legacy")
+
+    ui.qcProfRows = {}
+    for index = 1, MAX_PROF_ROWS do
+        local row = makeRailRow(railBody, function(source)
+            openProfession(self, ui, source.professionID)
+        end)
+        row:Hide()
+        setTooltip(row.btn, "tooltip.qc_prof")
+        ui.qcProfRows[index] = row
+    end
+
+    ui.qcPlayed = makeRailRow(railBody, function() requestPlayedTime(self, true) end)
+    localized(ui, ui.qcPlayed.name, "rail.played")
+    ui.playedBtn = ui.qcPlayed.btn
+    bindTooltip(ui.qcPlayed.btn, "ANCHOR_LEFT", function()
+        GameTooltip:AddLine(self:L("tooltip.played"), 1, 1, 1, true)
+        if type(self.playedInfo) == "table" then
+            GameTooltip:AddLine(self:L("tooltip.played_ready"), COLOR.ok[1], COLOR.ok[2], COLOR.ok[3], true)
+        end
+    end)
+
+    -- Rail Block 2: World-Only (Passive)
+    ui.worldDiv = divider(railBody, COLOR.divider)
+    ui.worldHeading = localizedLabel(ui, railBody, "rail.world_only", COLOR.muted, "GameFontHighlightSmall")
+    ui.worldBank = makeLabel(railBody, "", COLOR.secondary, "GameFontHighlightSmall")
+    ui.worldBank:SetWordWrap(true)
+    ui.worldFlight = makeLabel(railBody, "", COLOR.secondary, "GameFontHighlightSmall")
+    ui.worldFlight:SetWordWrap(true)
+
+    -- Rail Block 3: Export Scope (Live Preset Switcher)
+    ui.scopeDiv = divider(railBody, COLOR.divider)
+    ui.scopeHeading = localizedLabel(ui, railBody, "rail.export_scope", COLOR.muted, "GameFontHighlightSmall")
+    local railPresetGroup = CreateFrame("Frame", nil, railBody)
+    railPresetGroup:SetHeight(26)
+    surface(railPresetGroup, COLOR.segBg, COLOR.borderInner)
+    ui.railPresetGroup = railPresetGroup
+    ui.railPresetButtons = {}
+    for _, preset in ipairs(self.presetChoices) do
+        local btn = makeSegButton(railPresetGroup, "", 64, 22, function()
+            applyQuickPreset(self, ui, preset)
+        end)
+        localized(ui, btn, "preset." .. preset)
+        bindTooltip(btn, "ANCHOR_LEFT", function()
+            GameTooltip:AddLine(self:L("ui.preset_tip_title", self:L("preset." .. preset)), 0.84, 0.71, 0.46)
+            GameTooltip:AddLine(self:L("tooltip.preset_" .. preset), 0.94, 0.93, 0.91, true)
+        end)
+        ui.railPresetButtons[preset] = btn
+    end
+
+    ui.railScopeCount = makeLabel(railBody, "", COLOR.muted, "GameFontHighlightSmall")
+    ui.railSectionsLink = makeGhostButton(railBody, "", 96, 22, function()
+        showView(self, ui, "sections")
+        self:RefreshSettingsUI()
+    end)
+    localized(ui, ui.railSectionsLink, "rail.manage_sections")
 end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Sections View (Redesigned with timeline clarity & narrow 2-line responsive rows)
 
 local function optionsForScope(self, ui, name)
     if ui.settingsScope == "account" then return self:GetAccountSectionOptions(name) end
@@ -769,17 +1035,20 @@ end
 
 local function buildSections(self, frame, ui)
     local sections = CreateFrame("Frame", nil, frame)
-    sections:SetPoint("TOPLEFT", 0, -HEADER_HEIGHT - 1)
+    sections:SetPoint("TOPLEFT", 0, -HEADER_WIDE - 1)
     sections:SetPoint("BOTTOMRIGHT")
     ui.sections = sections
     ui.settings = sections
 
-    -- Top control bar (1 row): Scope segment + Sync/Reset button | right: Preset label + Preset segment
+    -- Top control card
+    local ctrlCard = CreateFrame("Frame", nil, sections)
+    surface(ctrlCard, COLOR.card, COLOR.borderInner)
+    ui.sectionsCard = ctrlCard
+
     ui.settingsScope = "account"
-    local scopeGroup = CreateFrame("Frame", nil, sections)
+    local scopeGroup = CreateFrame("Frame", nil, ctrlCard)
     scopeGroup:SetHeight(26)
-    scopeGroup:SetPoint("TOPLEFT", PAD, -12)
-    surface(scopeGroup, COLOR.segBg, COLOR.line)
+    surface(scopeGroup, COLOR.segBg, COLOR.borderInner)
     ui.scopeGroup = scopeGroup
     ui.scopeButtons = {}
     local accBtn = makeSegButton(scopeGroup, "", 98, 22, function()
@@ -797,20 +1066,19 @@ local function buildSections(self, frame, ui)
     setTooltip(charBtn, "tooltip.settings_scope_character")
     ui.scopeButtons.account, ui.scopeButtons.character = accBtn, charBtn
 
-    ui.syncBtn = makeButton(sections, "", 130, 26, function()
+    ui.syncBtn = makeButton(ctrlCard, "", 130, 26, function()
         self:ResetAllSectionOptions(ui.settingsScope)
+        ui.settingsDirty = true
         self:RefreshSettingsUI()
     end)
-    ui.syncBtn:SetPoint("LEFT", scopeGroup, "RIGHT", 8, 0)
     bindTooltip(ui.syncBtn, "ANCHOR_RIGHT", function()
         local key = ui.settingsScope == "character" and "tooltip.sync_char" or "tooltip.reset_acc"
         GameTooltip:AddLine(self:L(key), 1, 1, 1, true)
     end)
 
-    local presetGroup = CreateFrame("Frame", nil, sections)
+    local presetGroup = CreateFrame("Frame", nil, ctrlCard)
     presetGroup:SetHeight(26)
-    presetGroup:SetPoint("TOPRIGHT", -PAD, -12)
-    surface(presetGroup, COLOR.segBg, COLOR.line)
+    surface(presetGroup, COLOR.segBg, COLOR.borderInner)
     ui.presetGroup = presetGroup
     ui.presetButtons = {}
     local prevPreset
@@ -821,6 +1089,7 @@ local function buildSections(self, frame, ui)
             else
                 self:SetPreset(preset)
             end
+            ui.settingsDirty = true
             self:RefreshSettingsUI()
         end)
         if prevPreset then
@@ -830,19 +1099,20 @@ local function buildSections(self, frame, ui)
         end
         localized(ui, button, "preset." .. preset)
         bindTooltip(button, "ANCHOR_BOTTOM", function()
-            GameTooltip:AddLine(self:L("ui.preset_tip_title", self:L("preset." .. preset)), 1, 0.85, 0.40)
-            GameTooltip:AddLine(self:L("tooltip.preset_" .. preset), 0.92, 0.91, 0.88, true)
+            GameTooltip:AddLine(self:L("ui.preset_tip_title", self:L("preset." .. preset)), 0.84, 0.71, 0.46)
+            GameTooltip:AddLine(self:L("tooltip.preset_" .. preset), 0.94, 0.93, 0.91, true)
         end)
         ui.presetButtons[preset], prevPreset = button, button
     end
-    ui.presetLabel = localizedLabel(ui, sections, "ui.preset_label", COLOR.dim)
-    ui.presetLabel:SetPoint("RIGHT", presetGroup, "LEFT", -8, 0)
+    ui.presetLabel = localizedLabel(ui, ctrlCard, "ui.preset_label", COLOR.muted)
 
-    -- Column headers row with integrated master checkbox
+    ui.sectionsTimeline = localizedLabel(ui, ctrlCard, "sections.timeline", COLOR.muted, "GameFontHighlightSmall")
+    ui.sectionsTimeline:SetWordWrap(true)
+
+    -- Column headers bar with integrated master checkbox
     local colBar = CreateFrame("Frame", nil, sections)
-    colBar:SetHeight(22)
-    colBar:SetPoint("TOPLEFT", PAD, -46)
-    colBar:SetPoint("TOPRIGHT", -PAD, -46)
+    colBar:SetHeight(24)
+    ui.colBar = colBar
 
     local function toggleAllSections()
         local allOn = true
@@ -853,6 +1123,7 @@ local function buildSections(self, frame, ui)
             end
         end
         self:SetAllSections(not allOn, ui.settingsScope)
+        ui.settingsDirty = true
         self:RefreshSettingsUI()
     end
 
@@ -883,18 +1154,19 @@ local function buildSections(self, frame, ui)
 
     local statusHeading = localizedLabel(ui, colBar, "ui.recent_status", COLOR.muted)
     statusHeading:SetPoint("LEFT", STATUS_X, 0)
+    ui.statusHeading = statusHeading
     local detailHeading = localizedLabel(ui, colBar, "ui.detail_heading", COLOR.muted)
-    detailHeading:SetPoint("RIGHT", -28, 0)
+    detailHeading:SetPoint("RIGHT", -24, 0)
+    ui.detailHeading = detailHeading
 
     -- Scrollable grouped section list
     local panel = CreateFrame("Frame", nil, sections)
-    panel:SetPoint("TOPLEFT", PAD, -70)
-    panel:SetPoint("BOTTOMRIGHT", -PAD, 14)
-    surface(panel, COLOR.panel, COLOR.line)
+    ui.sectionsPanel = panel
+    surface(panel, COLOR.panel, COLOR.borderInner)
 
     local scroll = makeScroll(panel)
     scroll:SetPoint("TOPLEFT", 1, -1)
-    scroll:SetPoint("BOTTOMRIGHT", -24, 1)
+    scroll:SetPoint("BOTTOMRIGHT", -20, 1)
 
     local totalHeight = #SECTION_GROUPS * GROUP_HEIGHT + #self.order * ROW_HEIGHT
     local list = CreateFrame("Frame", nil, scroll)
@@ -905,38 +1177,28 @@ local function buildSections(self, frame, ui)
     local detailSet = {}
     for _, name in ipairs(self.detailSections) do detailSet[name] = true end
 
-    local yOffset = 0
     for groupIndex, group in ipairs(SECTION_GROUPS) do
         local hdr = CreateFrame("Frame", nil, list)
-        hdr:SetPoint("TOPLEFT", 0, -yOffset)
-        hdr:SetPoint("TOPRIGHT", 0, -yOffset)
         hdr:SetHeight(GROUP_HEIGHT)
-        texture(hdr, COLOR.groupHeader)
+        texture(hdr, COLOR.card)
         if groupIndex > 1 then
-            local topLine = texture(hdr, COLOR.groupLine, "BORDER")
-            topLine:ClearAllPoints()
+            local topLine = divider(hdr, COLOR.divider)
             topLine:SetPoint("TOPLEFT")
             topLine:SetPoint("TOPRIGHT")
-            topLine:SetHeight(1)
         end
-        local bLine = texture(hdr, COLOR.groupLine, "BORDER")
-        bLine:ClearAllPoints()
+        local bLine = divider(hdr, COLOR.divider)
         bLine:SetPoint("BOTTOMLEFT")
         bLine:SetPoint("BOTTOMRIGHT")
-        bLine:SetHeight(1)
         local gTitle = localizedLabel(ui, hdr, "group." .. group.id, COLOR.accent)
-        gTitle:SetPoint("LEFT", 10, 0)
-        local gCount = makeLabel(hdr, "", COLOR.dim)
-        gCount:SetPoint("RIGHT", -10, 0)
+        gTitle:SetPoint("LEFT", 12, 0)
+        local gCount = makeLabel(hdr, "", COLOR.muted)
+        gCount:SetPoint("RIGHT", -12, 0)
         gCount:SetJustifyH("RIGHT")
         ui.groupHeaders[group.id] = { frame = hdr, title = gTitle, count = gCount, sections = group.sections }
-        yOffset = yOffset + GROUP_HEIGHT
 
         for rowIdx, name in ipairs(group.sections) do
             local row = {}
             local line = CreateFrame("Frame", nil, list)
-            line:SetPoint("TOPLEFT", 0, -yOffset)
-            line:SetPoint("TOPRIGHT", 0, -yOffset)
             line:SetHeight(ROW_HEIGHT)
             row.line = line
             if rowIdx % 2 == 0 then texture(line, COLOR.stripe) end
@@ -956,14 +1218,15 @@ local function buildSections(self, frame, ui)
             local function flipSection()
                 local cur = optionsForScope(self, ui, name).enabled
                 self:SetSectionOption(name, "enabled", not cur, ui.settingsScope)
+                ui.settingsDirty = true
                 self:RefreshSettingsUI()
             end
 
             row.toggle = CreateFrame("CheckButton", nil, line, "UICheckButtonArtTemplate")
             row.toggle:SetSize(22, 22)
-            row.toggle:SetPoint("LEFT", 8, 0)
             row.toggle:SetScript("OnClick", function(source)
                 self:SetSectionOption(name, "enabled", source:GetChecked() and true or false, ui.settingsScope)
+                ui.settingsDirty = true
                 self:RefreshSettingsUI()
             end)
             setRowHover(row.toggle, hoverBg, function(source)
@@ -975,9 +1238,6 @@ local function buildSections(self, frame, ui)
             row.toggle:SetScript("OnHide", hideTooltip)
 
             local nameBtn = CreateFrame("Button", nil, line)
-            nameBtn:SetPoint("TOPLEFT", row.toggle, "TOPRIGHT", 2, 4)
-            nameBtn:SetPoint("BOTTOMLEFT", row.toggle, "BOTTOMRIGHT", 2, -4)
-            nameBtn:SetPoint("RIGHT", line, "LEFT", NAME_COL_WIDTH, 0)
             nameBtn:SetScript("OnClick", flipSection)
             setRowHover(nameBtn, hoverBg, function(source)
                 hoveredTooltip = source
@@ -998,9 +1258,8 @@ local function buildSections(self, frame, ui)
             -- Per-row reset button (shown only when overridden in current scope)
             local inherit = CreateFrame("Button", nil, line)
             inherit:SetSize(22, 22)
-            inherit:SetPoint("RIGHT", -6, 0)
-            inherit.fill, inherit.border = surface(inherit, COLOR.syncBg, COLOR.segActiveBorder)
-            inherit:SetHighlightTexture(texture(inherit, COLOR.hover, "HIGHLIGHT", 1))
+            inherit.fill, inherit.border = surface(inherit, COLOR.syncBg, COLOR.accentBorder)
+            inherit:SetHighlightTexture(texture(inherit, COLOR.hoverTint, "HIGHLIGHT", 1))
             inherit:SetPushedTexture(texture(inherit, COLOR.pressed, "ARTWORK", 1))
             local icon = inherit:CreateTexture(nil, "OVERLAY")
             icon:SetTexture("Interface\\Buttons\\UI-RefreshButton")
@@ -1011,14 +1270,15 @@ local function buildSections(self, frame, ui)
             inherit:SetScript("OnClick", function(source)
                 hideTooltip(source)
                 self:ResetSectionOptions(name, ui.settingsScope)
+                ui.settingsDirty = true
                 self:RefreshSettingsUI()
             end)
             setRowHover(inherit, hoverBg, function(source)
                 hoveredTooltip = source
                 GameTooltip:SetOwner(source, "ANCHOR_LEFT")
-                GameTooltip:AddLine(self:L("tooltip.reset_one_title"), 1, 0.85, 0.40)
+                GameTooltip:AddLine(self:L("tooltip.reset_one_title"), 0.84, 0.71, 0.46)
                 local key = ui.settingsScope == "character" and "tooltip.reset_one_char" or "tooltip.reset_one_acc"
-                GameTooltip:AddLine(self:L(key), 0.92, 0.91, 0.88, true)
+                GameTooltip:AddLine(self:L(key), 0.94, 0.93, 0.91, true)
                 GameTooltip:Show()
             end, hideTooltip)
             inherit:SetScript("OnHide", hideTooltip)
@@ -1026,19 +1286,19 @@ local function buildSections(self, frame, ui)
             row.inherit = inherit
 
             local leftMostRight = inherit
-            local rightGap = -6
 
             if name == "professions" then
                 row.count = makeButton(line, "", 48, 22, function()
                     self:CycleProfessionMax(ui.settingsScope)
+                    ui.settingsDirty = true
                     self:RefreshSettingsUI()
                 end)
                 row.count:SetPoint("RIGHT", inherit, "LEFT", -6, 0)
                 setRowHover(row.count, hoverBg, function(source)
                     hoveredTooltip = source
                     GameTooltip:SetOwner(source, "ANCHOR_LEFT")
-                    GameTooltip:AddLine(self:L("tooltip.recipe_count_title"), 1, 0.85, 0.40)
-                    GameTooltip:AddLine(self:L("tooltip.recipe_count"), 0.92, 0.91, 0.88, true)
+                    GameTooltip:AddLine(self:L("tooltip.recipe_count_title"), 0.84, 0.71, 0.46)
+                    GameTooltip:AddLine(self:L("tooltip.recipe_count"), 0.94, 0.93, 0.91, true)
                     GameTooltip:Show()
                 end, hideTooltip)
                 row.count:SetScript("OnHide", hideTooltip)
@@ -1047,15 +1307,17 @@ local function buildSections(self, frame, ui)
                 local fseg = CreateFrame("Frame", nil, line)
                 fseg:SetHeight(22)
                 fseg:SetPoint("RIGHT", inherit, "LEFT", -6, 0)
-                surface(fseg, COLOR.segBg, COLOR.line)
+                surface(fseg, COLOR.segBg, COLOR.borderInner)
                 local bRel = makeSegButton(fseg, "", 54, 20, function()
                     self:SetSectionOption(name, "legacyFilter", "relevant", ui.settingsScope)
+                    ui.settingsDirty = true
                     self:RefreshSettingsUI()
                 end)
                 bRel:SetPoint("LEFT", 1, 0)
                 localized(ui, bRel, "filter.relevant")
                 local bAll = makeSegButton(fseg, "", 44, 20, function()
                     self:SetSectionOption(name, "legacyFilter", "all", ui.settingsScope)
+                    ui.settingsDirty = true
                     self:RefreshSettingsUI()
                 end)
                 bAll:SetPoint("LEFT", bRel, "RIGHT", 1, 0)
@@ -1083,16 +1345,18 @@ local function buildSections(self, frame, ui)
                 local rightKey = name == "professions" and "btn.reagents" or "btn.full"
                 local seg = CreateFrame("Frame", nil, line)
                 seg:SetHeight(22)
-                seg:SetPoint("RIGHT", leftMostRight, "LEFT", rightGap, 0)
-                surface(seg, COLOR.segBg, COLOR.line)
+                seg:SetPoint("RIGHT", leftMostRight, "LEFT", -6, 0)
+                surface(seg, COLOR.segBg, COLOR.borderInner)
                 local bSum = makeSegButton(seg, "", 54, 20, function()
                     self:SetSectionOption(name, "detail", "summary", ui.settingsScope)
+                    ui.settingsDirty = true
                     self:RefreshSettingsUI()
                 end)
                 bSum:SetPoint("LEFT", 1, 0)
                 localized(ui, bSum, "btn.summary")
                 local bFull = makeSegButton(seg, "", name == "professions" and 76 or 52, 20, function()
                     self:SetSectionOption(name, "detail", rightVal, ui.settingsScope)
+                    ui.settingsDirty = true
                     self:RefreshSettingsUI()
                 end)
                 bFull:SetPoint("LEFT", bSum, "RIGHT", 1, 0)
@@ -1116,10 +1380,9 @@ local function buildSections(self, frame, ui)
                 row.detailSeg, row.detailSummaryBtn, row.detailFullBtn = seg, bSum, bFull
                 leftMostRight = seg
             end
+            row.leftMostRight = leftMostRight
 
             local statusArea = CreateFrame("Frame", nil, line)
-            statusArea:SetPoint("TOPLEFT", line, "TOPLEFT", STATUS_X, 0)
-            statusArea:SetPoint("BOTTOMRIGHT", leftMostRight, "BOTTOMLEFT", -8, 0)
             statusArea:EnableMouse(true)
             row.statusArea = statusArea
             row.status = makeLabel(statusArea, "", COLOR.muted)
@@ -1130,8 +1393,8 @@ local function buildSections(self, frame, ui)
 
             local infoHint = CreateFrame("Frame", nil, statusArea)
             infoHint:SetSize(13, 13)
-            surface(infoHint, COLOR.panel, COLOR.dim)
-            local infoChar = makeLabel(infoHint, "i", COLOR.dim)
+            surface(infoHint, COLOR.panel, COLOR.muted)
+            local infoChar = makeLabel(infoHint, "i", COLOR.muted)
             infoChar:SetPoint("CENTER", 0, 0)
             infoChar:SetJustifyH("CENTER")
             infoHint.label = infoChar
@@ -1142,12 +1405,12 @@ local function buildSections(self, frame, ui)
                 local hasOv = self:HasSectionOverride(name, ui.settingsScope)
                 hoveredTooltip = source
                 GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(row.label or self:SectionLabel(name), 1, 0.85, 0.40)
-                GameTooltip:AddLine(row.statusText or "", 0.92, 0.91, 0.88, true)
-                if row.reason then GameTooltip:AddLine(row.reason, 0.80, 0.79, 0.75, true) end
+                GameTooltip:AddLine(row.label or self:SectionLabel(name), 0.84, 0.71, 0.46)
+                GameTooltip:AddLine(row.statusText or "", 0.94, 0.93, 0.91, true)
+                if row.reason then GameTooltip:AddLine(row.reason, 0.76, 0.78, 0.82, true) end
                 if hasOv then
                     local ovKey = ui.settingsScope == "character" and "ui.override_char" or "ui.override_acc"
-                    GameTooltip:AddLine(self:L(ovKey), 0.76, 0.65, 0.47, true)
+                    GameTooltip:AddLine(self:L(ovKey), 0.84, 0.71, 0.46, true)
                 end
                 GameTooltip:Show()
             end, hideTooltip)
@@ -1156,10 +1419,12 @@ local function buildSections(self, frame, ui)
             line:SetScript("OnEnter", function() hoverBg:Show() end)
             line:SetScript("OnLeave", function() hoverBg:Hide() end)
             ui.rows[name] = row
-            yOffset = yOffset + ROW_HEIGHT
         end
     end
 end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Preferences View (Responsive Language Grid + Row Settings + Support & Diagnostics Card)
 
 local function toggleLauncher(self)
     local minimap = self.db and self.db.minimap
@@ -1175,37 +1440,66 @@ local function toggleLauncher(self)
     self:RefreshSettingsUI()
 end
 
+local function makePrefRow(parent, titleKey, descKey, ui, button)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(48)
+    local topDiv = divider(row, COLOR.divider)
+    topDiv:SetPoint("TOPLEFT")
+    topDiv:SetPoint("TOPRIGHT")
+    row.topDiv = topDiv
+
+    button:SetParent(row)
+    button:ClearAllPoints()
+    button:SetPoint("RIGHT", 0, 0)
+    row.btn = button
+
+    local title = localizedLabel(ui, row, titleKey, COLOR.text, "GameFontHighlightSmall")
+    title:SetPoint("TOPLEFT", 0, -8)
+    title:SetPoint("RIGHT", button, "LEFT", -12, 0)
+    title:SetWordWrap(false)
+    title:SetMaxLines(1)
+    row.title = title
+
+    local desc = localizedLabel(ui, row, descKey, COLOR.muted, "GameFontHighlightSmall")
+    desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
+    desc:SetPoint("RIGHT", button, "LEFT", -12, 0)
+    desc:SetJustifyV("TOP")
+    row.desc = desc
+    return row
+end
+
 local function buildPreferences(self, frame, ui)
     local prefs = CreateFrame("Frame", nil, frame)
-    prefs:SetPoint("TOPLEFT", 0, -HEADER_HEIGHT - 1)
+    prefs:SetPoint("TOPLEFT", 0, -HEADER_WIDE - 1)
     prefs:SetPoint("BOTTOMRIGHT")
     ui.prefs = prefs
 
     local scroll = makeScroll(prefs)
-    scroll:SetPoint("TOPLEFT", PAD, -12)
-    scroll:SetPoint("BOTTOMRIGHT", -PAD - 16, 14)
+    scroll:SetPoint("TOPLEFT", 16, -12)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 12)
     local body = CreateFrame("Frame", nil, scroll)
-    body:SetSize(1, 340)
+    body:SetSize(1, 560)
     scroll:SetScrollChild(body)
     ui.prefsScroll, ui.prefsBody = scroll, body
 
-    -- Card 1: UI Language (inline 4-column grid: auto + 12 locales)
+    -- Card 1: UI Language (responsive 2 / 3 / 4 columns)
     local langCard = CreateFrame("Frame", nil, body)
     langCard:SetPoint("TOPLEFT", 0, 0)
     langCard:SetPoint("TOPRIGHT", 0, 0)
-    surface(langCard, COLOR.panel, COLOR.line)
+    surface(langCard, COLOR.card, COLOR.borderInner)
     ui.langCard = langCard
 
     local langTitle = localizedLabel(ui, langCard, "prefs.lang_title", COLOR.accent, "GameFontHighlight")
     langTitle:SetPoint("TOPLEFT", 14, -12)
-    local langSub = localizedLabel(ui, langCard, "prefs.lang_sub", COLOR.dim)
-    langSub:SetPoint("TOPRIGHT", -14, -14)
-    langSub:SetJustifyH("RIGHT")
+    local langSub = localizedLabel(ui, langCard, "prefs.lang_sub", COLOR.muted)
+    langSub:SetPoint("TOPLEFT", langTitle, "BOTTOMLEFT", 0, -2)
+    langSub:SetPoint("TOPRIGHT", -14, -30)
+    ui.langSub = langSub
 
     ui.localeNames, ui.languageButtons, ui.languageOrder = {}, {}, {}
     local function addChoice(code, name)
         local key = code or "auto"
-        local button = makeButton(langCard, name or "", 130, 26, function()
+        local button = makeButton(langCard, name or "", 130, 28, function()
             self:SetLocaleOverride(code)
         end)
         setTooltip(button, "tooltip.locale")
@@ -1219,39 +1513,140 @@ local function buildPreferences(self, frame, ui)
         addChoice(choice[1], choice[2])
     end
 
-    -- Card 2: Minimap Button & Window
+    -- Card 2: Minimap Button & Window (row-based)
     local miniCard = CreateFrame("Frame", nil, body)
     miniCard:SetPoint("TOPLEFT", langCard, "BOTTOMLEFT", 0, -12)
     miniCard:SetPoint("TOPRIGHT", langCard, "BOTTOMRIGHT", 0, -12)
-    miniCard:SetHeight(112)
-    surface(miniCard, COLOR.panel, COLOR.line)
+    surface(miniCard, COLOR.card, COLOR.borderInner)
     ui.minimapCard = miniCard
 
     local miniTitle = localizedLabel(ui, miniCard, "prefs.minimap_title", COLOR.accent, "GameFontHighlight")
     miniTitle:SetPoint("TOPLEFT", 14, -12)
 
-    ui.clickMode = makeButton(miniCard, "", 190, 26, function()
+    ui.clickMode = makeButton(miniCard, "", 186, 28, function()
         self:ToggleLeftClickAction()
         self:RefreshSettingsUI()
     end)
-    ui.clickMode:SetPoint("TOPLEFT", 14, -38)
     setTooltip(ui.clickMode, "tooltip.minimap_click")
+    ui.prefClickRow = makePrefRow(miniCard, "prefs.minimap_click_row", "prefs.minimap_click_desc", ui, ui.clickMode)
+    ui.prefClickRow.topDiv:Hide()
 
-    ui.launcherVisibility = makeButton(miniCard, "", 140, 26, function() toggleLauncher(self) end)
-    ui.launcherVisibility:SetPoint("LEFT", ui.clickMode, "RIGHT", 8, 0)
+    ui.launcherVisibility = makeButton(miniCard, "", 148, 28, function() toggleLauncher(self) end)
     setTooltip(ui.launcherVisibility, "tooltip.minimap_visibility")
+    ui.prefVisRow = makePrefRow(miniCard, "prefs.minimap_show_row", "prefs.minimap_desc", ui, ui.launcherVisibility)
+    ui.minimapDesc = ui.prefVisRow.desc
 
-    ui.resetWindowBtn = localizedButton(ui, miniCard, "btn.reset_window", 168, 26, function()
+    ui.resetWindowBtn = localizedButton(ui, miniCard, "btn.reset_window", 168, 28, function()
         self:ResetWindow()
     end)
-    ui.resetWindowBtn:SetPoint("LEFT", ui.launcherVisibility, "RIGHT", 8, 0)
     setTooltip(ui.resetWindowBtn, "tooltip.reset_window")
+    ui.prefResetRow = makePrefRow(miniCard, "prefs.reset_window_row", "prefs.reset_window_desc", ui, ui.resetWindowBtn)
 
-    ui.minimapDesc = localizedLabel(ui, miniCard, "prefs.minimap_desc", COLOR.muted)
-    ui.minimapDesc:SetPoint("TOPLEFT", 14, -74)
-    ui.minimapDesc:SetPoint("TOPRIGHT", -14, -74)
-    ui.minimapDesc:SetJustifyV("TOP")
+    -- Card 3: Support & Diagnostics (Summary + Per-Section + Safe Chunks)
+    local diagCard = CreateFrame("Frame", nil, body)
+    diagCard:SetPoint("TOPLEFT", miniCard, "BOTTOMLEFT", 0, -12)
+    diagCard:SetPoint("TOPRIGHT", miniCard, "BOTTOMRIGHT", 0, -12)
+    surface(diagCard, COLOR.card, COLOR.borderInner)
+    ui.diagCard = diagCard
+    ui.diagMode = "summary"
+    ui.diagSectionIndex = 1
+
+    local diagTitle = localizedLabel(ui, diagCard, "prefs.diag_title", COLOR.accent, "GameFontHighlight")
+    diagTitle:SetPoint("TOPLEFT", 14, -12)
+    ui.diagErrorBadge = makeLabel(diagCard, "", COLOR.ok, "GameFontHighlightSmall")
+    ui.diagErrorBadge:SetPoint("TOPRIGHT", -14, -14)
+    ui.diagErrorBadge:SetJustifyH("RIGHT")
+
+    local diagSub = localizedLabel(ui, diagCard, "prefs.diag_sub", COLOR.muted, "GameFontHighlightSmall")
+    diagSub:SetPoint("TOPLEFT", diagTitle, "BOTTOMLEFT", 0, -2)
+    diagSub:SetPoint("TOPRIGHT", -14, -30)
+    diagSub:SetJustifyV("TOP")
+    ui.diagSub = diagSub
+
+    local diagBar = CreateFrame("Frame", nil, diagCard)
+    diagBar:SetHeight(28)
+    ui.diagBar = diagBar
+
+    local diagSeg = CreateFrame("Frame", nil, diagBar)
+    diagSeg:SetHeight(26)
+    diagSeg:SetPoint("LEFT", 0, 0)
+    surface(diagSeg, COLOR.segBg, COLOR.borderInner)
+    ui.diagSeg = diagSeg
+    ui.diagModeBtns = {}
+    local prevDiag
+    for _, mode in ipairs({ "summary", "section", "full" }) do
+        local btn = makeSegButton(diagSeg, "", 74, 22, function()
+            ui.diagMode = mode
+            refreshDiagnosticsCard(self, ui)
+        end)
+        if prevDiag then
+            btn:SetPoint("LEFT", prevDiag, "RIGHT", 2, 0)
+        else
+            btn:SetPoint("LEFT", 2, 0)
+        end
+        localized(ui, btn, "diag.mode_" .. mode)
+        ui.diagModeBtns[mode], prevDiag = btn, btn
+    end
+
+    ui.diagCycleBtn = makeButton(diagBar, "", 124, 26, function()
+        if ui.diagMode == "section" then
+            ui.diagSectionIndex = (ui.diagSectionIndex % #self.order) + 1
+            refreshDiagnosticsCard(self, ui)
+        end
+    end)
+    ui.diagCycleBtn:SetPoint("LEFT", diagSeg, "RIGHT", 8, 0)
+    ui.diagCycleBtn:Hide()
+
+    ui.diagSelectBtn = localizedButton(ui, diagBar, "btn.select_diag", 96, 26, function()
+        if ui.diagEdit then
+            ui.diagEdit:SetFocus()
+            ui.diagEdit:HighlightText()
+            if ui.diagHint then
+                ui.diagHint:SetText(self:L("ui.copied_hint"))
+                ui.diagHint:SetTextColor(unpack(COLOR.ok))
+            end
+        end
+    end)
+    ui.diagSelectBtn:SetPoint("RIGHT", 0, 0)
+
+    local diagBox = CreateFrame("Frame", nil, diagCard)
+    surface(diagBox, COLOR.panel, COLOR.borderInner)
+    ui.diagBox = diagBox
+
+    local diagScroll = makeScroll(diagBox)
+    diagScroll:SetPoint("TOPLEFT", 10, -8)
+    diagScroll:SetPoint("BOTTOMRIGHT", -22, 8)
+    local diagEdit = CreateFrame("EditBox", nil, diagScroll)
+    diagEdit:SetSize(1, 1)
+    diagEdit:SetFontObject("ChatFontNormal")
+    diagEdit:SetMultiLine(true)
+    diagEdit:SetAutoFocus(false)
+    diagEdit:SetMaxLetters(0)
+    diagEdit:EnableMouseWheel(true)
+    diagEdit:SetScript("OnMouseWheel", diagScroll:GetScript("OnMouseWheel"))
+    diagEdit:SetScript("OnEscapePressed", function() frame:Hide() end)
+    diagEdit:SetScript("OnEditFocusLost", function()
+        if ui.diagHint then
+            ui.diagHint:SetText(self:L("ui.copy"))
+            ui.diagHint:SetTextColor(unpack(COLOR.muted))
+        end
+    end)
+    diagEdit:SetScript("OnTextChanged", function(source, userInput)
+        if userInput and ui.diagRawText ~= nil then
+            source:SetText(ui.diagRawText)
+            source:HighlightText()
+        end
+        if type(diagScroll.UpdateScrollChildRect) == "function" then diagScroll:UpdateScrollChildRect() end
+    end)
+    diagScroll:SetScrollChild(diagEdit)
+    ui.diagScroll, ui.diagEdit = diagScroll, diagEdit
+
+    ui.diagHint = localizedLabel(ui, diagCard, "ui.copy", COLOR.muted, "GameFontHighlightSmall")
+    ui.diagHint:SetJustifyH("RIGHT")
 end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Refresh & Responsive Layout Engine
 
 local function layoutSegContainer(container, buttons, gap)
     local total = 2
@@ -1262,157 +1657,339 @@ local function layoutSegContainer(container, buttons, gap)
     container:SetWidth(total + 2)
 end
 
-layoutResult = function(frame, ui)
-    local width = frame:GetWidth()
-    ui.edit:SetWidth(math.max(1, width - 2 * PAD - 40))
-    ui.noticeBody:SetWidth(math.max(1, width - 2 * PAD - 40))
-    ui.sectionList:SetWidth(math.max(1, width - 2 * PAD - 26))
-
-    local prefsWidth = math.max(200, width - 2 * PAD - 18)
-    ui.prefsBody:SetWidth(prefsWidth)
-    local cols, gap, padX, topY, btnH = 4, 6, 14, 38, 26
-    local cellW = math.max(80, math.floor((prefsWidth - 2 * padX - (cols - 1) * gap) / cols))
-    local totalLangs = #ui.languageOrder
-    for index, key in ipairs(ui.languageOrder) do
-        local idx0 = index - 1
-        local col = idx0 % cols
-        local row = math.floor(idx0 / cols)
-        local btn = ui.languageButtons[key]
-        btn:SetWidth(cellW)
-        btn:ClearAllPoints()
-        btn:SetPoint("TOPLEFT", padX + col * (cellW + gap), -topY - row * (btnH + gap))
+refreshFooter = function(self, ui)
+    if not ui or not ui.footerStatus then return end
+    local enabledCount = 0
+    for _, name in ipairs(self.order) do
+        if self:IsSectionEnabled(name) then enabledCount = enabledCount + 1 end
     end
-    local langRows = math.ceil(totalLangs / cols)
-    local langHeight = topY + langRows * btnH + (langRows - 1) * gap + 14
-    ui.langCard:SetHeight(langHeight)
-    local descHeight = math.max(26, math.ceil(ui.minimapDesc:GetStringHeight()))
-    local miniHeight = 76 + descHeight + 12
-    ui.minimapCard:SetHeight(miniHeight)
-    ui.prefsBody:SetHeight(langHeight + 12 + miniHeight)
+    local effPreset = self:GetCharacterPreset() or self:GetPreset()
+    local presetName = self:L("preset." .. effPreset)
 
-    local noticeHeight = 0
-    if ui.notice:IsShown() then
-        local textHeight = math.max(16, math.ceil(ui.actions:GetStringHeight()))
-        ui.noticeBody:SetHeight(textHeight)
-        noticeHeight = math.min(84, textHeight) + 34
-        ui.notice:SetHeight(noticeHeight)
-    end
-    ui.resultPanel:SetPoint("BOTTOMRIGHT", -PAD, noticeHeight > 0 and noticeHeight + 22 or 14)
-end
-
-function Addon:BuildWindow()
-    if self.window then return self.window end
-    local frame = CreateFrame("Frame", WINDOW_NAME, UIParent)
-    if type(UISpecialFrames) == "table" then
-        local found
-        for _, name in pairs(UISpecialFrames) do
-            if name == WINDOW_NAME then found = true break end
-        end
-        if not found then table.insert(UISpecialFrames, WINDOW_NAME) end
-    end
-    frame:SetFrameStrata("DIALOG")
-    frame:EnableMouse(true)
-    frame:SetMovable(true)
-    frame:SetResizable(true)
-    frame:SetClampedToScreen(true)
-    surface(frame, COLOR.window, COLOR.border)
-    local ui = { localeStrings = {} }
-    self.window, self.ui = frame, ui
-    applyGeometry(self, frame)
-    buildMain(self, frame, ui)
-    buildSections(self, frame, ui)
-    buildPreferences(self, frame, ui)
-    buildHeader(self, frame, ui)
-    frame:SetScript("OnSizeChanged", function() layoutResult(frame, ui) end)
-    showView(ui, "result")
-    setButtonEnabled(ui.select, false)
-    self:RefreshLocaleUI()
-    return frame
-end
-
-local function statusText(self, entry, enabled, hasReport)
-    if not enabled then
-        if hasReport and (not entry or entry.level ~= "off") then
-            return "off", self:L("status.off_next"), entry and entry.reason
-        end
-        return "off", self:L("status.off"), entry and entry.reason
-    end
-    if not hasReport then return "none", self:L("status.pending") end
-    if not entry then return "none", self:L("status.missing") end
-    if entry.level == "off" then return "stale", self:L("status.on_next"), entry.reason end
-    return entry.level, entry.text or self:L("status.missing"), entry.reason
-end
-
-local function refreshSummaryStrip(self, ui, counts, hasReport)
-    if not hasReport then
-        ui.summaryPending:Show()
-        for _, key in ipairs(ui.summaryOrder) do ui.summaryItems[key]:Hide() end
-        return
-    end
-    ui.summaryPending:Hide()
-    local labelKeys = {
-        ok = "sum.ok",
-        stale = "sum.stale",
-        action = "sum.action",
-        warn = "sum.warn",
-        error = "sum.error",
-    }
-    local x = 10
-    for _, key in ipairs(ui.summaryOrder) do
-        local count = counts[key] or 0
-        local item = ui.summaryItems[key]
-        local showItem = key == "ok" or key == "error" or count > 0
-        if showItem then
-            item.label:SetText(self:L(labelKeys[key], count))
-            if key == "error" and count == 0 then
-                item.label:SetTextColor(unpack(COLOR.dim))
-                item.dot:SetColorTexture(unpack(COLOR.dim))
-            else
-                item.label:SetTextColor(unpack(item.defaultTextColor))
-                item.dot:SetColorTexture(unpack(LEVELS[key] or COLOR.muted))
-            end
-            local sw = item.label.GetStringWidth and item.label:GetStringWidth() or 0
-            local itemW = (type(sw) == "number" and sw > 0) and (math.ceil(sw) + 16) or 76
-            item:SetWidth(itemW)
-            item:ClearAllPoints()
-            item:SetPoint("LEFT", x, 0)
-            item:Show()
-            x = x + itemW + 10
+    if ui.pendingRefresh then
+        ui.footerStatus:SetText(self:L("footer.new_data"))
+        ui.footerStatus:SetTextColor(unpack(COLOR.info))
+        ui.applyUpdateBtn:Show()
+        fitButtonWidth(ui.applyUpdateBtn, 84, 18, 108)
+        local sw = ui.footerStatus.GetStringWidth and ui.footerStatus:GetStringWidth() or 0
+        local leftX = (type(sw) == "number" and sw > 0) and (16 + math.ceil(sw) + 10) or 220
+        ui.applyUpdateBtn:ClearAllPoints()
+        ui.applyUpdateBtn:SetPoint("LEFT", ui.footer, "LEFT", leftX, 0)
+    else
+        ui.applyUpdateBtn:Hide()
+        if ui.isSelected then
+            ui.footerStatus:SetText(self:L("ui.copied_hint"))
+            ui.footerStatus:SetTextColor(unpack(COLOR.ok))
+        elseif ui.kind == "last" or ui.kind == "last_diag" then
+            ui.footerStatus:SetText(self:L("footer.last_snapshot"))
+            ui.footerStatus:SetTextColor(unpack(COLOR.info))
+        elseif ui.kind == "help" then
+            ui.footerStatus:SetText(self:L("title.help"))
+            ui.footerStatus:SetTextColor(unpack(COLOR.muted))
         else
-            item:Hide()
+            ui.footerStatus:SetText(self:L("footer.ready", presetName, enabledCount, #self.order))
+            ui.footerStatus:SetTextColor(unpack(COLOR.secondary))
         end
     end
 end
 
-local function refreshDynamicButtonWidths(ui)
-    fitButtonWidth(ui.resultTab, 54, 24, 72)
-    fitButtonWidth(ui.sectionsTab, 72, 34, 92)
-    fitButtonWidth(ui.prefsTab, 68, 24, 90)
-    fitButtonWidth(ui.exportBtn, 74, 24, 88)
-
-    fitButtonWidth(ui.select, 96, 22, 118)
-    fitButtonWidth(ui.kindButtons.report, 52, 18, 66)
-    fitButtonWidth(ui.kindButtons.diag, 74, 18, 96)
-    layoutSegContainer(ui.outputKindGroup, { ui.kindButtons.report, ui.kindButtons.diag }, 2)
-    fitButtonWidth(ui.lastBtn, 70, 20, 86)
-    fitButtonWidth(ui.playedBtn, 86, 20, 108)
-
-    fitButtonWidth(ui.scopeButtons.account, 84, 18, 102)
-    fitButtonWidth(ui.scopeButtons.character, 82, 18, 102)
-    layoutSegContainer(ui.scopeGroup, { ui.scopeButtons.account, ui.scopeButtons.character }, 2)
-    fitButtonWidth(ui.syncBtn, 112, 20, 136)
-
-    local presetList = {}
-    for _, preset in ipairs(Addon.presetChoices) do
-        local b = ui.presetButtons[preset]
-        fitButtonWidth(b, 44, 16, 60)
-        presetList[#presetList + 1] = b
+local function styleRailActionButton(btn, isCaptured, disabled)
+    if isCaptured then
+        btn.fill:SetColorTexture(unpack(COLOR.okBg))
+        btn.border:SetColorTexture(unpack(COLOR.ok))
+        setButtonLabelColor(btn, COLOR.ok)
+    else
+        btn.fill:SetColorTexture(unpack(COLOR.btnBg))
+        btn.border:SetColorTexture(unpack(COLOR.btnBorder))
+        setButtonLabelColor(btn, COLOR.text)
     end
-    layoutSegContainer(ui.presetGroup, presetList, 2)
+    setButtonEnabled(btn, not disabled)
+end
 
-    fitButtonWidth(ui.clickMode, 150, 22, 190)
-    fitButtonWidth(ui.launcherVisibility, 116, 22, 144)
-    fitButtonWidth(ui.resetWindowBtn, 140, 22, 174)
+refreshSideRail = function(self, ui)
+    if not ui or not ui.railBody then return end
+    local combat = inCombat()
+    if combat then ui.combatBanner:Show() else ui.combatBanner:Hide() end
+
+    -- 1. Legacy Challenges row
+    local legacyState = probeLegacyState(self, ui)
+    local legacyBtnText = self:L("btn.open")
+    if legacyState == "captured" then
+        ui.qcLegacy.sub:SetText(self:L("rail.captured"))
+        ui.qcLegacy.sub:SetTextColor(unpack(COLOR.ok))
+        legacyBtnText = self:L("rail.done_mark")
+    elseif legacyState == "filtered" then
+        ui.qcLegacy.sub:SetText(self:L("rail.legacy_filtered"))
+        ui.qcLegacy.sub:SetTextColor(unpack(COLOR.action))
+    elseif legacyState == "loading" then
+        ui.qcLegacy.sub:SetText(self:L("rail.waiting"))
+        ui.qcLegacy.sub:SetTextColor(unpack(COLOR.info))
+    elseif legacyState == "locked" then
+        ui.qcLegacy.sub:SetText(self:L("rail.legacy_locked"))
+        ui.qcLegacy.sub:SetTextColor(unpack(COLOR.muted))
+    else
+        ui.qcLegacy.sub:SetText(self:L("rail.not_captured"))
+        ui.qcLegacy.sub:SetTextColor(unpack(COLOR.action))
+    end
+    ui.qcLegacy.btn:SetText(legacyBtnText)
+    fitButtonWidth(ui.qcLegacy.btn, 48, 16, 56)
+    styleRailActionButton(ui.qcLegacy.btn, legacyState == "captured", combat or legacyState == "locked")
+
+    -- 2. Craftable Professions rows
+    local profs, coverage = {}, "unavailable"
+    if type(self.GetCraftableProfessions) == "function" then
+        profs, coverage = self:GetCraftableProfessions()
+    end
+    local visibleProfs = 0
+    if #profs > 0 then
+        for index = 1, math.min(#profs, MAX_PROF_ROWS) do
+            local entry = profs[index]
+            local row = ui.qcProfRows[index]
+            row.name:SetText(entry.name)
+            row.btn.professionID = entry.professionID
+            local pending = ui.capturePending["prof:" .. tostring(entry.professionID)]
+            local isCaptured = false
+            if entry.scanResult == "active_filter" then
+                row.sub:SetText(self:L("rail.clear_filter"))
+                row.sub:SetTextColor(unpack(COLOR.action))
+            elseif pending then
+                row.sub:SetText(self:L("rail.waiting"))
+                row.sub:SetTextColor(unpack(COLOR.info))
+            elseif entry.sessionCaptured then
+                isCaptured = true
+                row.sub:SetText(self:L("rail.captured"))
+                row.sub:SetTextColor(unpack(COLOR.ok))
+            elseif entry.captured then
+                row.sub:SetText(self:L("rail.saved_age", self:FormatAge(entry.capturedAt)))
+                row.sub:SetTextColor(unpack(COLOR.info))
+            else
+                row.sub:SetText(self:L("rail.not_captured"))
+                row.sub:SetTextColor(unpack(COLOR.action))
+            end
+            row.btn:SetText(isCaptured and self:L("rail.done_mark") or self:L("btn.open"))
+            fitButtonWidth(row.btn, 48, 16, 56)
+            styleRailActionButton(row.btn, isCaptured, combat)
+            row.btn:Show()
+            row:Show()
+            visibleProfs = visibleProfs + 1
+        end
+    else
+        local row = ui.qcProfRows[1]
+        row.name:SetText(self:L("section.professions"))
+        row.btn.professionID = nil
+        if coverage == "confirmed" then
+            row.sub:SetText(self:L("status.recipe_no_professions"))
+            row.sub:SetTextColor(unpack(COLOR.muted))
+            row.btn:Hide()
+        else
+            row.sub:SetText(self:L("rail.not_captured"))
+            row.sub:SetTextColor(unpack(COLOR.muted))
+            row.btn:SetText(self:L("btn.open"))
+            fitButtonWidth(row.btn, 48, 16, 56)
+            styleRailActionButton(row.btn, false, combat)
+            row.btn:Show()
+        end
+        row:Show()
+        visibleProfs = 1
+    end
+    for index = visibleProfs + 1, MAX_PROF_ROWS do
+        ui.qcProfRows[index]:Hide()
+    end
+    ui.visibleProfRows = visibleProfs
+
+    -- 3. /played row (never combat-blocked)
+    local playedDone = false
+    if self.playedError then
+        ui.qcPlayed.sub:SetText(self:L("rail.played_unavailable"))
+        ui.qcPlayed.sub:SetTextColor(unpack(COLOR.error))
+    elseif self.playedPending then
+        ui.qcPlayed.sub:SetText(self:L("rail.waiting"))
+        ui.qcPlayed.sub:SetTextColor(unpack(COLOR.info))
+    elseif type(self.playedInfo) == "table" then
+        playedDone = true
+        local short = formatShortPlayed(self.playedInfo.total)
+        ui.qcPlayed.sub:SetText(short and self:L("rail.captured_val", short) or self:L("rail.captured"))
+        ui.qcPlayed.sub:SetTextColor(unpack(COLOR.ok))
+    else
+        local savedPlayed = self:Persisted("played")
+        if savedPlayed then
+            ui.qcPlayed.sub:SetText(self:L("rail.saved_age", self:FormatAge(savedPlayed.capturedAt)))
+            ui.qcPlayed.sub:SetTextColor(unpack(COLOR.info))
+        else
+            ui.qcPlayed.sub:SetText(self:L("rail.optional"))
+            ui.qcPlayed.sub:SetTextColor(unpack(COLOR.muted))
+        end
+    end
+    ui.qcPlayed.btn:SetText(playedDone and self:L("rail.done_mark") or self:L("btn.request"))
+    fitButtonWidth(ui.qcPlayed.btn, 56, 16, 64)
+    styleRailActionButton(ui.qcPlayed.btn, playedDone, self.playedPending == true)
+
+    -- 4. World-Only (Passive): Bank & Flight Paths
+    local bankSnap = self:Persisted("bank")
+    if self.bankOpen then
+        ui.worldBank:SetText(self:L("rail.bank_open"))
+        ui.worldBank:SetTextColor(unpack(COLOR.ok))
+    elseif bankSnap then
+        ui.worldBank:SetText(self:L("rail.bank_saved", self:FormatAge(bankSnap.capturedAt)))
+        ui.worldBank:SetTextColor(unpack(COLOR.info))
+    else
+        ui.worldBank:SetText(self:L("rail.bank_missing"))
+        ui.worldBank:SetTextColor(unpack(COLOR.muted))
+    end
+
+    local flightSnap = self:Persisted("flightpaths")
+    if flightSnap then
+        ui.worldFlight:SetText(self:L("rail.flight_saved", self:FormatAge(flightSnap.capturedAt)))
+        ui.worldFlight:SetTextColor(unpack(COLOR.info))
+    else
+        ui.worldFlight:SetText(self:L("rail.flight_missing"))
+        ui.worldFlight:SetTextColor(unpack(COLOR.muted))
+    end
+
+    -- 5. Export Scope live preset switcher
+    local effPreset = self:GetCharacterPreset() or self:GetPreset()
+    for name, btn in pairs(ui.railPresetButtons) do
+        styleSegButton(btn, name == effPreset, false)
+    end
+    local enabledCount = 0
+    for _, name in ipairs(self.order) do
+        if self:IsSectionEnabled(name) then enabledCount = enabledCount + 1 end
+    end
+    ui.railScopeCount:SetText(self:L("ui.sections_count", enabledCount, #self.order))
+end
+
+local function layoutRail(ui, railW)
+    local body = ui.railBody
+    local innerW = math.max(160, railW - 32)
+    body:SetWidth(innerW)
+
+    local y = 0
+    ui.qcHeading:ClearAllPoints()
+    ui.qcHeading:SetPoint("TOPLEFT", 0, -y)
+    ui.qcHeading:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 18
+
+    if ui.combatBanner:IsShown() then
+        ui.combatBanner:ClearAllPoints()
+        ui.combatBanner:SetPoint("TOPLEFT", 0, -y)
+        ui.combatBanner:SetPoint("TOPRIGHT", 0, -y)
+        y = y + 28
+    end
+
+    local function placeRow(row)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -y)
+        row:SetPoint("TOPRIGHT", 0, -y)
+        y = y + 40
+    end
+    placeRow(ui.qcLegacy)
+    for index = 1, ui.visibleProfRows or 0 do
+        placeRow(ui.qcProfRows[index])
+    end
+    placeRow(ui.qcPlayed)
+    ui.qcPlayed.line:Hide()
+
+    y = y + 6
+    ui.worldDiv:ClearAllPoints()
+    ui.worldDiv:SetPoint("TOPLEFT", 0, -y)
+    ui.worldDiv:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 10
+
+    ui.worldHeading:ClearAllPoints()
+    ui.worldHeading:SetPoint("TOPLEFT", 0, -y)
+    ui.worldHeading:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 18
+
+    ui.worldBank:ClearAllPoints()
+    ui.worldBank:SetPoint("TOPLEFT", 0, -y)
+    ui.worldBank:SetPoint("TOPRIGHT", 0, -y)
+    y = y + math.max(16, math.ceil(ui.worldBank:GetStringHeight())) + 4
+
+    ui.worldFlight:ClearAllPoints()
+    ui.worldFlight:SetPoint("TOPLEFT", 0, -y)
+    ui.worldFlight:SetPoint("TOPRIGHT", 0, -y)
+    y = y + math.max(16, math.ceil(ui.worldFlight:GetStringHeight())) + 10
+
+    ui.scopeDiv:ClearAllPoints()
+    ui.scopeDiv:SetPoint("TOPLEFT", 0, -y)
+    ui.scopeDiv:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 10
+
+    ui.scopeHeading:ClearAllPoints()
+    ui.scopeHeading:SetPoint("TOPLEFT", 0, -y)
+    ui.scopeHeading:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 18
+
+    ui.railPresetGroup:ClearAllPoints()
+    ui.railPresetGroup:SetPoint("TOPLEFT", 0, -y)
+    ui.railPresetGroup:SetPoint("TOPRIGHT", 0, -y)
+    local segW = math.max(40, math.floor((innerW - 8) / 3))
+    local prev
+    for _, preset in ipairs(Addon.presetChoices) do
+        local btn = ui.railPresetButtons[preset]
+        btn:SetWidth(segW)
+        btn:ClearAllPoints()
+        if prev then
+            btn:SetPoint("LEFT", prev, "RIGHT", 2, 0)
+        else
+            btn:SetPoint("LEFT", 2, 0)
+        end
+        prev = btn
+    end
+    y = y + 32
+
+    ui.railScopeCount:ClearAllPoints()
+    ui.railScopeCount:SetPoint("TOPLEFT", 0, -y - 3)
+    fitButtonWidth(ui.railSectionsLink, 64, 14, 88)
+    ui.railSectionsLink:ClearAllPoints()
+    ui.railSectionsLink:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 26
+
+    body:SetHeight(y)
+end
+
+refreshDiagnosticsCard = function(self, ui)
+    if not ui or not ui.diagEdit then return end
+    local report = self.lastReport
+    local errorCount = 0
+    if report then
+        for _, entry in ipairs(self:SectionSummary(report)) do
+            if entry.level == "error" then errorCount = errorCount + 1 end
+        end
+    end
+    if type(self.handlerErrors) == "table" then errorCount = errorCount + #self.handlerErrors end
+    ui.diagErrorBadge:SetText(self:L("sum.error", errorCount))
+    ui.diagErrorBadge:SetTextColor(unpack(errorCount > 0 and COLOR.error or COLOR.ok))
+
+    for mode, btn in pairs(ui.diagModeBtns) do
+        styleSegButton(btn, mode == ui.diagMode, false)
+        fitButtonWidth(btn, 58, 16, 76)
+    end
+    layoutSegContainer(ui.diagSeg, { ui.diagModeBtns.summary, ui.diagModeBtns.section, ui.diagModeBtns.full }, 2)
+
+    local text
+    if not report then
+        text = self:L("diag.no_report")
+        ui.diagCycleBtn:Hide()
+    elseif ui.diagMode == "section" then
+        local secName = self.order[ui.diagSectionIndex] or self.order[1]
+        ui.diagCycleBtn:SetText(self:L("diag.section_pick", self:SectionLabel(secName)))
+        fitButtonWidth(ui.diagCycleBtn, 96, 18, 128)
+        ui.diagCycleBtn:Show()
+        text = self:DiagnosticSection(report, secName)
+    elseif ui.diagMode == "full" then
+        ui.diagCycleBtn:Hide()
+        text = self:Export(report, false)
+    else
+        ui.diagCycleBtn:Hide()
+        text = self:DiagnosticSummary(report)
+    end
+
+    ui.diagRawText = text
+    ui.diagEdit:SetText(text)
+    ui.diagEdit:SetCursorPosition(0)
+    ui.diagScroll:SetVerticalScroll(0)
+    fitButtonWidth(ui.diagSelectBtn, 78, 18, 96)
 end
 
 local function positionInfoHint(row)
@@ -1431,6 +2008,319 @@ local function positionInfoHint(row)
     row.infoHint:Show()
 end
 
+local function layoutSections(_, ui, width, pad, isNarrow)
+    local ctrlCard = ui.sectionsCard
+    ctrlCard:ClearAllPoints()
+    ctrlCard:SetPoint("TOPLEFT", pad, -10)
+    ctrlCard:SetPoint("TOPRIGHT", -pad, -10)
+
+    local cardH
+    ui.scopeGroup:ClearAllPoints()
+    ui.scopeGroup:SetPoint("TOPLEFT", 12, -10)
+    ui.syncBtn:ClearAllPoints()
+    ui.syncBtn:SetPoint("LEFT", ui.scopeGroup, "RIGHT", 8, 0)
+
+    ui.presetGroup:ClearAllPoints()
+    ui.presetLabel:ClearAllPoints()
+    if isNarrow then
+        ui.presetLabel:SetPoint("TOPLEFT", 12, -48)
+        ui.presetGroup:SetPoint("LEFT", ui.presetLabel, "RIGHT", 8, 0)
+        ui.sectionsTimeline:ClearAllPoints()
+        ui.sectionsTimeline:SetPoint("TOPLEFT", 12, -76)
+        ui.sectionsTimeline:SetPoint("TOPRIGHT", -12, -76)
+        cardH = 98
+    else
+        ui.presetGroup:SetPoint("TOPRIGHT", -12, -10)
+        ui.presetLabel:SetPoint("RIGHT", ui.presetGroup, "LEFT", -8, 0)
+        ui.sectionsTimeline:ClearAllPoints()
+        ui.sectionsTimeline:SetPoint("TOPLEFT", 12, -44)
+        ui.sectionsTimeline:SetPoint("TOPRIGHT", -12, -44)
+        cardH = 66
+    end
+    ctrlCard:SetHeight(cardH)
+
+    local colTop = 10 + cardH + 8
+    ui.colBar:ClearAllPoints()
+    ui.colBar:SetPoint("TOPLEFT", pad, -colTop)
+    ui.colBar:SetPoint("TOPRIGHT", -pad, -colTop)
+    if isNarrow then
+        ui.statusHeading:Hide()
+    else
+        ui.statusHeading:Show()
+    end
+
+    local panelTop = colTop + 26
+    ui.sectionsPanel:ClearAllPoints()
+    ui.sectionsPanel:SetPoint("TOPLEFT", pad, -panelTop)
+    ui.sectionsPanel:SetPoint("BOTTOMRIGHT", -pad, 12)
+
+    local listW = math.max(200, width - 2 * pad - 22)
+    ui.sectionList:SetWidth(listW)
+
+    local rowH = isNarrow and ROW_HEIGHT_NARROW or ROW_HEIGHT
+    local yOffset = 0
+    for _, group in ipairs(SECTION_GROUPS) do
+        local hdr = ui.groupHeaders[group.id].frame
+        hdr:ClearAllPoints()
+        hdr:SetPoint("TOPLEFT", 0, -yOffset)
+        hdr:SetPoint("TOPRIGHT", 0, -yOffset)
+        yOffset = yOffset + GROUP_HEIGHT
+
+        for _, name in ipairs(group.sections) do
+            local row = ui.rows[name]
+            local line = row.line
+            line:ClearAllPoints()
+            line:SetPoint("TOPLEFT", 0, -yOffset)
+            line:SetPoint("TOPRIGHT", 0, -yOffset)
+            line:SetHeight(rowH)
+
+            row.toggle:ClearAllPoints()
+            row.nameButton:ClearAllPoints()
+            row.inherit:ClearAllPoints()
+            row.statusArea:ClearAllPoints()
+
+            if isNarrow then
+                row.toggle:SetPoint("TOPLEFT", 8, -5)
+                row.inherit:SetPoint("TOPRIGHT", -6, -5)
+                row.nameButton:SetPoint("TOPLEFT", row.toggle, "TOPRIGHT", 2, 0)
+                row.nameButton:SetPoint("BOTTOMLEFT", row.toggle, "BOTTOMRIGHT", 2, 0)
+                row.nameButton:SetPoint("RIGHT", row.leftMostRight, "LEFT", -6, 0)
+                row.statusArea:SetPoint("TOPLEFT", 34, -29)
+                row.statusArea:SetPoint("BOTTOMRIGHT", -10, 4)
+            else
+                row.toggle:SetPoint("LEFT", 8, 0)
+                row.inherit:SetPoint("RIGHT", -6, 0)
+                row.nameButton:SetPoint("TOPLEFT", row.toggle, "TOPRIGHT", 2, 4)
+                row.nameButton:SetPoint("BOTTOMLEFT", row.toggle, "BOTTOMRIGHT", 2, -4)
+                row.nameButton:SetPoint("RIGHT", line, "LEFT", NAME_COL_WIDTH, 0)
+                row.statusArea:SetPoint("TOPLEFT", line, "TOPLEFT", STATUS_X, 0)
+                row.statusArea:SetPoint("BOTTOMRIGHT", row.leftMostRight, "BOTTOMLEFT", -8, 0)
+            end
+            yOffset = yOffset + rowH
+        end
+    end
+    ui.sectionList:SetHeight(yOffset)
+end
+
+local function layoutPreferences(ui, width, pad, bp)
+    ui.prefsScroll:ClearAllPoints()
+    ui.prefsScroll:SetPoint("TOPLEFT", pad, -12)
+    ui.prefsScroll:SetPoint("BOTTOMRIGHT", -pad - 16, 12)
+
+    local prefsW = math.max(200, width - 2 * pad - 18)
+    ui.prefsBody:SetWidth(prefsW)
+
+    -- Card 1: Responsive 2 / 3 / 4 column language grid
+    local cols = bp == "narrow" and 2 or (bp == "wide" and 4 or 3)
+    local gap, padX, topY, btnH = 6, 14, 52, 28
+    local cellW = math.max(80, math.floor((prefsW - 2 * padX - (cols - 1) * gap) / cols))
+    for index, key in ipairs(ui.languageOrder) do
+        local idx0 = index - 1
+        local col = idx0 % cols
+        local row = math.floor(idx0 / cols)
+        local btn = ui.languageButtons[key]
+        btn:SetWidth(cellW)
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", padX + col * (cellW + gap), -topY - row * (btnH + gap))
+    end
+    local langRows = math.ceil(#ui.languageOrder / cols)
+    local langH = topY + langRows * btnH + (langRows - 1) * gap + 14
+    ui.langCard:SetHeight(langH)
+
+    -- Card 2: Row-based Minimap & Window settings
+    local rowY = 38
+    for _, row in ipairs({ ui.prefClickRow, ui.prefVisRow, ui.prefResetRow }) do
+        local descH = math.max(16, math.ceil(row.desc:GetStringHeight()))
+        local rowH = math.max(46, 26 + descH + 8)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 14, -rowY)
+        row:SetPoint("TOPRIGHT", -14, -rowY)
+        row:SetHeight(rowH)
+        rowY = rowY + rowH
+    end
+    local miniH = rowY + 8
+    ui.minimapCard:SetHeight(miniH)
+
+    -- Card 3: Support & Diagnostics
+    local subH = math.max(16, math.ceil(ui.diagSub:GetStringHeight()))
+    local barY = 36 + subH + 8
+    ui.diagBar:ClearAllPoints()
+    ui.diagBar:SetPoint("TOPLEFT", 14, -barY)
+    ui.diagBar:SetPoint("TOPRIGHT", -14, -barY)
+
+    local boxY = barY + 34
+    local boxH = 152
+    ui.diagBox:ClearAllPoints()
+    ui.diagBox:SetPoint("TOPLEFT", 14, -boxY)
+    ui.diagBox:SetPoint("TOPRIGHT", -14, -boxY)
+    ui.diagBox:SetHeight(boxH)
+    ui.diagEdit:SetWidth(math.max(120, prefsW - 64))
+
+    local hintY = boxY + boxH + 6
+    ui.diagHint:ClearAllPoints()
+    ui.diagHint:SetPoint("TOPRIGHT", -14, -hintY)
+    local diagH = hintY + 20
+    ui.diagCard:SetHeight(diagH)
+
+    ui.prefsBody:SetHeight(langH + 12 + miniH + 12 + diagH)
+end
+
+layoutWindow = function(self, frame, ui)
+    local width, height = frame:GetWidth(), frame:GetHeight()
+    local bp = breakpointFor(width)
+    local isNarrow = bp == "narrow"
+    local pad = padFor(bp)
+    local headerH = isNarrow and HEADER_NARROW or HEADER_WIDE
+
+    -- Header responsive placement
+    ui.header:SetHeight(headerH - 2)
+    ui.brandTitle:ClearAllPoints()
+    ui.brandVersion:ClearAllPoints()
+    ui.closeBtn:ClearAllPoints()
+    ui.railToggleBtn:ClearAllPoints()
+    ui.tabBar:ClearAllPoints()
+
+    if isNarrow then
+        ui.brandTitle:SetPoint("TOPLEFT", pad, -12)
+        ui.brandVersion:SetPoint("LEFT", ui.brandTitle, "RIGHT", 6, -1)
+        ui.closeBtn:SetPoint("TOPRIGHT", -pad, -7)
+        ui.railToggleBtn:SetPoint("RIGHT", ui.closeBtn, "LEFT", -6, 0)
+        ui.tabBar:SetPoint("BOTTOMLEFT", pad, 1)
+        ui.tabBar:SetPoint("BOTTOMRIGHT", -pad, 1)
+        ui.tabDivider:Show()
+    else
+        ui.brandTitle:SetPoint("LEFT", pad, 0)
+        ui.brandVersion:SetPoint("LEFT", ui.brandTitle, "RIGHT", 6, -1)
+        ui.closeBtn:SetPoint("RIGHT", -pad, 0)
+        ui.railToggleBtn:SetPoint("RIGHT", ui.closeBtn, "LEFT", -8, 0)
+        ui.tabBar:SetPoint("LEFT", ui.brandVersion, "RIGHT", 16, 0)
+        ui.tabBar:SetPoint("RIGHT", ui.railToggleBtn, "LEFT", -8, 0)
+        ui.tabDivider:Hide()
+    end
+
+    for _, pane in ipairs({ ui.main, ui.sections, ui.prefs }) do
+        pane:ClearAllPoints()
+        pane:SetPoint("TOPLEFT", 0, -headerH - 1)
+        pane:SetPoint("BOTTOMRIGHT")
+    end
+
+    -- Results: Studio 2-column vs Narrow stacked vs Rail collapsed
+    local railOpen = self:IsSideRailOpen()
+    local bodyTop = 12
+    local bodyBottom = FOOTER_HEIGHT + 12
+    local gutter = bp == "wide" and 14 or 12
+
+    ui.resultPanel:ClearAllPoints()
+    ui.railPanel:ClearAllPoints()
+    if railOpen then
+        ui.railPanel:Show()
+        if isNarrow then
+            local availH = math.max(180, height - headerH - FOOTER_HEIGHT - 36)
+            local railH = math.min(200, math.max(120, math.floor(availH * 0.42)))
+            ui.railPanel:SetPoint("TOPLEFT", pad, -bodyTop)
+            ui.railPanel:SetPoint("TOPRIGHT", -pad, -bodyTop)
+            ui.railPanel:SetHeight(railH)
+            ui.resultPanel:SetPoint("TOPLEFT", pad, -(bodyTop + railH + 10))
+            ui.resultPanel:SetPoint("BOTTOMRIGHT", -pad, bodyBottom)
+            layoutRail(ui, width - 2 * pad)
+            ui.edit:SetWidth(math.max(120, width - 2 * pad - 40))
+        else
+            local railW = bp == "wide" and 276 or 260
+            ui.railPanel:SetWidth(railW)
+            ui.railPanel:SetPoint("TOPRIGHT", -pad, -bodyTop)
+            ui.railPanel:SetPoint("BOTTOMRIGHT", -pad, bodyBottom)
+            ui.resultPanel:SetPoint("TOPLEFT", pad, -bodyTop)
+            ui.resultPanel:SetPoint("BOTTOMRIGHT", ui.railPanel, "BOTTOMLEFT", -gutter, 0)
+            layoutRail(ui, railW)
+            local panelW = math.max(160, width - 2 * pad - railW - gutter)
+            ui.edit:SetWidth(math.max(120, panelW - 40))
+        end
+    else
+        ui.railPanel:Hide()
+        ui.resultPanel:SetPoint("TOPLEFT", pad, -bodyTop)
+        ui.resultPanel:SetPoint("BOTTOMRIGHT", -pad, bodyBottom)
+        ui.edit:SetWidth(math.max(120, width - 2 * pad - 40))
+    end
+
+    layoutSections(self, ui, width, pad, isNarrow)
+    layoutPreferences(ui, width, pad, bp)
+    refreshFooter(self, ui)
+end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Window build & state refresh
+
+function Addon:BuildWindow()
+    if self.window then return self.window end
+    local frame = CreateFrame("Frame", WINDOW_NAME, UIParent)
+    if type(UISpecialFrames) == "table" then
+        local found
+        for _, name in pairs(UISpecialFrames) do
+            if name == WINDOW_NAME then found = true break end
+        end
+        if not found then table.insert(UISpecialFrames, WINDOW_NAME) end
+    end
+    frame:SetFrameStrata("HIGH")
+    if frame.SetToplevel then frame:SetToplevel(true) end
+    frame:EnableMouse(true)
+    frame:SetMovable(true)
+    frame:SetResizable(true)
+    frame:SetClampedToScreen(true)
+    surface(frame, COLOR.window, COLOR.borderOuter)
+    local ui = { localeStrings = {} }
+    self.window, self.ui = frame, ui
+    applyGeometry(self, frame)
+    buildMain(self, frame, ui)
+    buildSections(self, frame, ui)
+    buildPreferences(self, frame, ui)
+    buildHeader(self, frame, ui)
+    frame:SetScript("OnSizeChanged", function() layoutWindow(self, frame, ui) end)
+    showView(self, ui, "result", true)
+    setButtonEnabled(ui.select, false)
+    self:RefreshLocaleUI()
+    return frame
+end
+
+local function statusText(self, entry, enabled, hasReport)
+    if not enabled then
+        if hasReport and (not entry or entry.level ~= "off") then
+            return "off", self:L("status.off_next"), entry and entry.reason
+        end
+        return "off", self:L("status.off"), entry and entry.reason
+    end
+    if not hasReport then return "none", self:L("status.pending") end
+    if not entry then return "none", self:L("status.missing") end
+    if entry.level == "off" then return "stale", self:L("status.on_next"), entry.reason end
+    return entry.level, entry.text or self:L("status.missing"), entry.reason
+end
+
+local function refreshDynamicButtonWidths(ui)
+    fitButtonWidth(ui.resultTab, 54, 24, 72)
+    fitButtonWidth(ui.sectionsTab, 64, 24, 86)
+    fitButtonWidth(ui.prefsTab, 68, 24, 92)
+    fitButtonWidth(ui.railToggleBtn, 76, 20, 96)
+
+    fitButtonWidth(ui.select, 128, 28, 162)
+    fitButtonWidth(ui.refreshBtn, 72, 20, 88)
+
+    fitButtonWidth(ui.scopeButtons.account, 84, 18, 102)
+    fitButtonWidth(ui.scopeButtons.character, 82, 18, 102)
+    layoutSegContainer(ui.scopeGroup, { ui.scopeButtons.account, ui.scopeButtons.character }, 2)
+    fitButtonWidth(ui.syncBtn, 112, 20, 136)
+
+    local presetList = {}
+    for _, preset in ipairs(Addon.presetChoices) do
+        local b = ui.presetButtons[preset]
+        fitButtonWidth(b, 44, 16, 60)
+        presetList[#presetList + 1] = b
+    end
+    layoutSegContainer(ui.presetGroup, presetList, 2)
+
+    fitButtonWidth(ui.clickMode, 150, 22, 190)
+    fitButtonWidth(ui.launcherVisibility, 116, 22, 148)
+    fitButtonWidth(ui.resetWindowBtn, 140, 22, 174)
+end
+
 function Addon:RefreshSettingsUI()
     local ui = self.ui
     if not ui then return end
@@ -1439,6 +2329,13 @@ function Addon:RefreshSettingsUI()
         for _, entry in ipairs(self:SectionSummary(report)) do summary[entry.name] = entry end
     end
 
+    -- Rail toggle button active highlight
+    local railOpen = self:IsSideRailOpen()
+    ui.railToggleBtn.fill:SetColorTexture(unpack(railOpen and COLOR.accentSoft or COLOR.btnBg))
+    ui.railToggleBtn.border:SetColorTexture(unpack(railOpen and COLOR.accentBorder or COLOR.btnBorder))
+    setButtonLabelColor(ui.railToggleBtn, railOpen and COLOR.accent or COLOR.secondary)
+
+    -- Sections scope & preset buttons
     local scope = ui.settingsScope
     local activePreset = scope == "character" and self:GetCharacterPreset() or self:GetPreset()
     for name, button in pairs(ui.presetButtons) do
@@ -1461,22 +2358,16 @@ function Addon:RefreshSettingsUI()
         ui.syncBtn:SetText(hasOv and self:L("btn.sync_char", charOvCount) or self:L("btn.synced_char"))
         setButtonEnabled(ui.syncBtn, hasOv)
         ui.syncBtn.fill:SetColorTexture(unpack(hasOv and COLOR.syncBg or COLOR.syncDisabled))
-        ui.syncBtn.border:SetColorTexture(unpack(hasOv and COLOR.accent or COLOR.line))
+        ui.syncBtn.border:SetColorTexture(unpack(hasOv and COLOR.accent or COLOR.borderInner))
     else
         local hasOv = accOvCount > 0
         ui.syncBtn:SetText(hasOv and self:L("btn.reset_acc", accOvCount) or self:L("btn.using_preset"))
         setButtonEnabled(ui.syncBtn, hasOv)
         ui.syncBtn.fill:SetColorTexture(unpack(hasOv and COLOR.syncBg or COLOR.syncDisabled))
-        ui.syncBtn.border:SetColorTexture(unpack(hasOv and COLOR.accent or COLOR.line))
-    end
-
-    local activeKind = (ui.kind == "diag" or ui.kind == "last_diag") and "diag" or "report"
-    for kind, button in pairs(ui.kindButtons) do
-        styleSegButton(button, kind == activeKind, false)
+        ui.syncBtn.border:SetColorTexture(unpack(hasOv and COLOR.accent or COLOR.borderInner))
     end
 
     local enabledCount, scopeEnabled = 0, 0
-    local stripCounts = { ok = 0, stale = 0, action = 0, warn = 0, error = 0 }
     for _, name in ipairs(self.order) do
         local row = ui.rows[name]
         local enabled = self:IsSectionEnabled(name)
@@ -1485,7 +2376,7 @@ function Addon:RefreshSettingsUI()
         if options.enabled then scopeEnabled = scopeEnabled + 1 end
 
         row.toggle:SetChecked(options.enabled)
-        row.labelWidget:SetTextColor(unpack(options.enabled and COLOR.text or COLOR.dim))
+        row.labelWidget:SetTextColor(unpack(options.enabled and COLOR.text or COLOR.muted))
 
         local level, status, reason = statusText(self, summary[name], enabled, report ~= nil)
         row.statusText = status
@@ -1496,20 +2387,6 @@ function Addon:RefreshSettingsUI()
         row.status:SetText(status)
         row.status:SetTextColor(unpack(LEVELS[level] or COLOR.muted))
         positionInfoHint(row)
-
-        if enabled and report then
-            if level == "error" then
-                stripCounts.error = stripCounts.error + 1
-            elseif level == "action" then
-                stripCounts.action = stripCounts.action + 1
-            elseif level == "warn" or level == "unsupported" then
-                stripCounts.warn = stripCounts.warn + 1
-            elseif level == "stale" then
-                stripCounts.stale = stripCounts.stale + 1
-            else
-                stripCounts.ok = stripCounts.ok + 1
-            end
-        end
 
         local hasOv = self:HasSectionOverride(name, scope)
         if hasOv then
@@ -1544,7 +2421,6 @@ function Addon:RefreshSettingsUI()
         end
     end
 
-    -- Master checkbox & group counts
     local totalSections = #self.order
     ui.masterCheck:SetChecked(scopeEnabled == totalSections)
     if scopeEnabled > 0 and scopeEnabled < totalSections then
@@ -1562,19 +2438,7 @@ function Addon:RefreshSettingsUI()
         grp.count:SetText(onInGroup .. "/" .. #grp.sections)
     end
 
-    -- Sections tab status dot
-    if report and stripCounts.error > 0 then
-        ui.sectionsDot:SetColorTexture(unpack(LEVELS.error))
-        ui.sectionsDot:Show()
-    elseif report and (stripCounts.action + stripCounts.warn) > 0 then
-        ui.sectionsDot:SetColorTexture(unpack(LEVELS.action))
-        ui.sectionsDot:Show()
-    else
-        ui.sectionsDot:Hide()
-    end
-
-    -- Summary strip & Result meta pill
-    refreshSummaryStrip(self, ui, stripCounts, report ~= nil)
+    -- Report panel meta info
     local effPreset = self:GetCharacterPreset() or self:GetPreset()
     local presetName = self:L("preset." .. effPreset)
     if charOvCount > 0 then presetName = presetName .. self:L("ui.char_override_tag") end
@@ -1597,30 +2461,10 @@ function Addon:RefreshSettingsUI()
         and "btn.show_launcher" or "btn.hide_launcher"))
     setButtonEnabled(ui.launcherVisibility, type(minimap) == "table")
 
-    -- Action notice box
-    local notices = {}
-    if report and (ui.kind == "report" or ui.kind == "diag" or ui.kind == "last" or ui.kind == "last_diag") then
-        for _, line in ipairs(self:NeedsAction(report)) do
-            if type(line) == "string" and line ~= "" then
-                notices[#notices + 1] = self:L("notice.item", line)
-            end
-        end
-    end
-    local actions = table.concat(notices, "\n")
-    if actions ~= ui.actionText then
-        ui.actionText = actions
-        ui.actions:SetText(actions)
-        ui.noticeScroll:SetVerticalScroll(0)
-    end
-    if #notices > 0 then
-        ui.noticeTitle:SetText(self:L("notice.title", #notices))
-        ui.notice:Show()
-    else
-        ui.notice:Hide()
-    end
-
+    refreshSideRail(self, ui)
+    if ui.activeView == "prefs" then refreshDiagnosticsCard(self, ui) end
     refreshDynamicButtonWidths(ui)
-    layoutResult(self.window, ui)
+    layoutWindow(self, self.window, ui)
 end
 
 local function refreshResultHeader(self, ui)
@@ -1632,8 +2476,6 @@ local function refreshResultHeader(self, ui)
         ui.resultSize:SetText("")
         ui.resultSize:Hide()
     end
-    ui.copyHint:SetText(self:L("ui.copy"))
-    ui.copyHint:SetTextColor(unpack(COLOR.muted))
 end
 
 local function refreshBindingLabels(self)
@@ -1664,9 +2506,9 @@ function Addon:RefreshLocaleUI()
         local selected = (preference and ui.localeNames[preference]) and preference or "auto"
         for code, button in pairs(ui.languageButtons) do
             local isSel = code == selected
-            button.fill:SetColorTexture(unpack(isSel and COLOR.primary or COLOR.button))
-            button.border:SetColorTexture(unpack(isSel and COLOR.accent or COLOR.line))
-            setButtonLabelColor(button, isSel and COLOR.accentText or COLOR.text)
+            button.fill:SetColorTexture(unpack(isSel and COLOR.primaryBg or COLOR.btnBg))
+            button.border:SetColorTexture(unpack(isSel and COLOR.accent or COLOR.btnBorder))
+            setButtonLabelColor(button, isSel and COLOR.primaryText or COLOR.text)
         end
         refreshResultHeader(self, ui)
         if ui.messageKey then
@@ -1682,16 +2524,16 @@ function Addon:RefreshLocaleUI()
     end
 end
 
-local function openWindow(self, view)
+local function openWindow(self, view, skipAutoCollect)
     local frame = self:BuildWindow()
     clampSize(frame, frame:GetWidth(), frame:GetHeight())
-    showView(self.ui, view or "result")
+    showView(self, self.ui, view or "result", skipAutoCollect)
     frame:Show()
     return frame
 end
 
 function Addon:ShowWindow(view)
-    local frame = openWindow(self, view)
+    local frame = openWindow(self, view, false)
     self:RefreshSettingsUI()
     return frame
 end
@@ -1700,13 +2542,12 @@ function Addon:ToggleWindow()
     if self.window and self.window:IsShown() then
         self.window:Hide()
     else
-        self:ShowWindow()
+        self:ShowWindow("result")
     end
 end
 
 local function resultSize(text)
     local characters, lines = 0, 0
-    -- Each valid UTF-8 code point has one byte outside the continuation-byte range.
     for byte in text:gmatch("[^\128-\191]") do
         characters = characters + 1
         if byte == "\n" then lines = lines + 1 end
@@ -1716,11 +2557,13 @@ local function resultSize(text)
 end
 
 function Addon:ShowText(text, kind, autoSelect, messageKey)
-    local frame = openWindow(self, "result")
+    local frame = openWindow(self, "result", true)
     local ui = self.ui
     ui.kind = kind or "report"
     ui.messageKey = messageKey
     ui.rawText = text
+    ui.isSelected = false
+    ui.pendingRefresh = nil
     ui.resultLines, ui.resultCharacters = nil, nil
     if not messageKey and ui.kind ~= "help" then
         ui.resultLines, ui.resultCharacters = resultSize(text)
@@ -1732,28 +2575,94 @@ function Addon:ShowText(text, kind, autoSelect, messageKey)
     frame.edit:SetText(text)
     frame.edit:SetCursorPosition(0)
     self:RefreshSettingsUI()
-    if autoSelect then selectResult(frame.edit) end
+    if autoSelect then selectResult(frame.edit, ui) end
     ui.scroll:SetVerticalScroll(0)
 end
 
 -- Run("last") reuses the last in-session snapshot. Report and diagnostic exports collect current data.
-function Addon:Run(mode)
+function Addon:Run(mode, autoSelect)
+    local shouldSelect = autoSelect ~= false
     if mode == "last" then
         if not self.lastReport then
             showMessage(self, "ui.no_snapshot", "last")
         elseif self.lastMode == "diag" then
-            self:ShowText(self:Export(self.lastReport, true), "last_diag", true)
+            self:ShowText(self:Export(self.lastReport, true), "last_diag", shouldSelect)
         else
-            self:ShowText(self:Report(self.lastReport, true), "last", true)
+            self:ShowText(self:Report(self.lastReport, true), "last", shouldSelect)
         end
     else
-        local report = self:Collect()
+        self.captureDirty = nil
+        local report = self:Collect("manual command")
         self.lastMode = mode == "diag" and "diag" or "report"
         if mode == "diag" then
-            self:ShowText(self:Export(report, false), "diag", true)
+            self:ShowText(self:Export(report, false), "diag", shouldSelect)
         else
-            self:ShowText(self:Report(report, false), "report", true)
+            self:ShowText(self:Report(report, false), "report", shouldSelect)
         end
+    end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Real-time event synchronization (protects active user text selection!)
+
+local function applyLiveRefresh(self)
+    local ui = self.ui
+    if not ui then return end
+    ui.refreshScheduled = nil
+    if not self.window or not self.window:IsShown() then
+        self.captureDirty = true
+        return
+    end
+    if ui.activeView == "result" and ui.kind == "report" and not ui.messageKey then
+        local editFocused = ui.isSelected or (ui.edit.HasFocus and ui.edit:HasFocus())
+        if editFocused then
+            ui.pendingRefresh = true
+            refreshSideRail(self, ui)
+            refreshFooter(self, ui)
+            return
+        end
+        self.captureDirty = nil
+        local report = self:Collect("live capture update")
+        self.lastMode = "report"
+        self:ShowText(self:Report(report, false), "report", false)
+        return
+    end
+    self.captureDirty = true
+    self:RefreshSettingsUI()
+end
+
+local function onLiveCaptureEvent(self)
+    local ui = self.ui
+    if not ui or not self.window or not self.window:IsShown() then
+        self.captureDirty = true
+        return
+    end
+    refreshSideRail(self, ui)
+    if ui.activeView == "result" and ui.kind == "report" and not ui.messageKey then
+        local editFocused = ui.isSelected or (ui.edit.HasFocus and ui.edit:HasFocus())
+        if editFocused then
+            ui.pendingRefresh = true
+            refreshFooter(self, ui)
+            return
+        end
+        if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+            if not ui.refreshScheduled then
+                ui.refreshScheduled = true
+                C_Timer.After(0.15, function() applyLiveRefresh(self) end)
+            end
+        else
+            applyLiveRefresh(self)
+        end
+    else
+        self.captureDirty = true
+        self:RefreshSettingsUI()
+    end
+end
+
+local function clearPendingPrefix(ui, prefix)
+    if not ui or not ui.capturePending then return end
+    for key in pairs(ui.capturePending) do
+        if key:sub(1, #prefix) == prefix then ui.capturePending[key] = nil end
     end
 end
 
@@ -1821,7 +2730,6 @@ function Addon:CreateLauncher()
     self.launcher = button
 end
 
--- Compartment left-click follows LeftClickAction() just like the minimap button.
 function ForeverCharacterExport_CompartmentClick(_, buttonName)
     if buttonName == "RightButton" then
         Addon:ShowWindow("sections")
@@ -1848,7 +2756,6 @@ function ForeverCharacterExport_CompartmentLeave(_, button)
     if button then hideTooltip(button) end
 end
 
--- Register one lazy canvas at login. Contents are built only when first shown.
 local function registerNativeSettings(self)
     if self.nativeSettingsPanel or type(Settings) ~= "table"
         or type(Settings.RegisterCanvasLayoutCategory) ~= "function"
@@ -1860,7 +2767,7 @@ local function registerNativeSettings(self)
         if not canvas.openButton then
             local title = makeLabel(canvas, "", COLOR.accent, "GameFontHighlightLarge")
             title:SetPoint("TOPLEFT", 16, -16)
-            local desc = makeLabel(canvas, "", COLOR.muted, "GameFontHighlight")
+            local desc = makeLabel(canvas, "", COLOR.secondary, "GameFontHighlight")
             desc:SetPoint("TOPLEFT", 16, -46)
             desc:SetPoint("TOPRIGHT", -16, -46)
             desc:SetJustifyV("TOP")
@@ -1890,7 +2797,9 @@ function ForeverCharacterExport_ExportNow()
     Addon:Run("report")
 end
 
--- Native Keybindings can rebuild its categories as soon as it sees ADDON_LOADED.
+-- ---------------------------------------------------------------------------------------------------------------
+-- Events
+
 refreshBindingLabels(Addon)
 Addon:On("ADDON_LOADED", function(self, _, loaded)
     if loaded == self.name then refreshBindingLabels(self) end
@@ -1902,14 +2811,51 @@ Addon:On("PLAYER_LOGIN", function(self)
 end)
 
 Addon:On("TIME_PLAYED_MSG", function(self)
+    self.playedPending = nil
+    self.playedError = nil
+    onLiveCaptureEvent(self)
     if not self.ui then return end
-    self:RefreshSettingsUI()
     local source = hoveredTooltip
     if source and source == self.ui.playedBtn and GameTooltip:IsOwned(source) and GameTooltip:IsShown() then
         GameTooltip:Hide()
         source:GetScript("OnEnter")(source)
     end
 end)
+
+Addon:On("ACHIEVEMENT_SEARCH_UPDATED", function(self)
+    if self.ui and self.ui.capturePending then self.ui.capturePending.legacy = nil end
+    onLiveCaptureEvent(self)
+end)
+
+for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "NEW_RECIPE_LEARNED", "TRADE_SKILL_CLOSE" }) do
+    Addon:On(event, function(self)
+        clearPendingPrefix(self.ui, "prof:")
+        onLiveCaptureEvent(self)
+    end)
+end
+
+for _, event in ipairs({ "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
+    "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "TAXIMAP_OPENED" }) do
+    Addon:On(event, function(self)
+        onLiveCaptureEvent(self)
+    end)
+end
+
+Addon:On("SKILL_LINES_CHANGED", function(self)
+    if self.ui and self.window and self.window:IsShown() then
+        refreshSideRail(self, self.ui)
+        layoutWindow(self, self.window, self.ui)
+    end
+end)
+
+for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
+    Addon:On(event, function(self)
+        if self.ui and self.window and self.window:IsShown() then
+            refreshSideRail(self, self.ui)
+            layoutWindow(self, self.window, self.ui)
+        end
+    end)
+end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Slash command. Keep export immediate for macros.
@@ -1949,7 +2895,7 @@ function Addon:HandleSlash(message)
     elseif command == "help" then
         showMessage(self, "slash.help", "help")
     elseif command == "played" then
-        requestPlayedTime(self)
+        requestPlayedTime(self, false)
     else
         showMessage(self, "slash.unknown", "help")
     end

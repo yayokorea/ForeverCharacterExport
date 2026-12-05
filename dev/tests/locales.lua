@@ -145,8 +145,8 @@ Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
                 local actions = Addon:NeedsAction(report)
                 assert(#actions == 2 and actions[1] == locale["action.bank"]
                     and actions[2] == locale["action.flight"], code .. " collection actions")
-                assert(Addon.ui.notice:IsShown() and Addon.ui.actions.text == "- " .. table.concat(actions, "\n- "),
-                    code .. " rendered collection actions")
+                assert(Addon.ui.worldBank.text == locale["rail.bank_missing"], code .. " rail bank status")
+                assert(Addon.ui.worldFlight.text == locale["rail.flight_missing"], code .. " rail flight status")
                 assert(Addon:Report(report, false) == baseline, code .. " changed the default English report")
                 assert(frame.edit.text == baseline, code .. " changed the report displayed in the window")
             end)
