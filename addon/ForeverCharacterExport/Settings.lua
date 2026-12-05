@@ -348,6 +348,20 @@ function Addon:ToggleLeftClickAction()
     return d.ui.leftClick
 end
 
+function Addon:IsSideRailOpen()
+    local d = db(self)
+    if d and type(d.ui) == "table" and d.ui.railCollapsed == true then return false end
+    return true
+end
+
+function Addon:ToggleSideRail()
+    local d = db(self)
+    if not d then return true end
+    if type(d.ui) ~= "table" then d.ui = {} end
+    d.ui.railCollapsed = self:IsSideRailOpen()
+    return not d.ui.railCollapsed
+end
+
 -- ---------------------------------------------------------------------------------------------------------------
 -- Status describes the exported report, including the saved data it actually carried.
 -- Defer translation so one status evaluation can serve both the UI and the English report.
@@ -391,6 +405,10 @@ local function age(capturedAt, reportTime)
     if seconds < 3600 then return message("age.minutes", math.floor(seconds / 60)) end
     if seconds < 86400 then return message("age.hours", math.floor(seconds / 3600)) end
     return message("age.days", math.floor(seconds / 86400))
+end
+
+function Addon:FormatAge(capturedAt, now)
+    return render(self, self.L, age(capturedAt, now or self:Now()))
 end
 
 local function snapshotData(snapshot)

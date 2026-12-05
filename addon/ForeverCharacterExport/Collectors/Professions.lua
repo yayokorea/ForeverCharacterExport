@@ -363,6 +363,10 @@ local function captureLearnedRecipes(self, event)
     local observations, countOrReason = scanLearnedRecipes(self, prof.skillLineId)
     if observations then
         scan.result = saveLearnedRecipes(self, prof, name, observations, countOrReason)
+        if scan.result == "saved" then
+            self.sessionProfessionsCaptured = self.sessionProfessionsCaptured or {}
+            self.sessionProfessionsCaptured[prof.effectiveId] = self:Now() or true
+        end
     else
         scan.result = countOrReason
         if scan.result == "no_learned_observed" then scan.observedCount = 0 end
@@ -428,6 +432,28 @@ local function learnedRecipesSection(self)
         coverage = "observational", confirmation = "client_learned",
         lastScan = self.tradeSkillWindow and self.tradeSkillWindow.lastScan,
     }
+end
+
+function Addon:GetCraftableProfessions()
+    local expected, coverage = expectedCraftLines(self)
+    local saved = self:Persisted(SNAPSHOT_KEY)
+    local savedData = saved and saved.data or {}
+    local session = self.sessionProfessionsCaptured or {}
+    local scan = self.tradeSkillWindow and self.tradeSkillWindow.lastScan
+    local list = {}
+    for _, line in ipairs(expected) do
+        local entry = savedData[line.professionID]
+        local scanResult = scan and scan.professionID == line.professionID and scan.result or nil
+        list[#list + 1] = {
+            professionID = line.professionID,
+            name = self:Clean(line.name),
+            captured = entry ~= nil,
+            capturedAt = entry and entry.capturedAt or nil,
+            sessionCaptured = session[line.professionID] ~= nil,
+            scanResult = scanResult,
+        }
+    end
+    return list, coverage
 end
 
 local function writeLearnedRecipes(self, learned, out)

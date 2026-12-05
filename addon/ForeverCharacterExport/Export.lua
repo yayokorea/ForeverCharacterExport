@@ -47,6 +47,70 @@ function Addon:Export(report, cached)
     }, 0)
 end
 
+function Addon:DiagnosticSummary(report)
+    if type(report) ~= "table" then return "No report collected yet." end
+    local out = self:NewWriter()
+    local build = report.build and report.build.values or {}
+    out:Add("=== Diagnostic Summary (Fast & Safe) ===")
+    out:Add("Addon: ForeverCharacterExport " .. tostring(report.addonVersion or self.version)
+        .. " | WoW " .. tostring(build[1]) .. " (build " .. tostring(build[2])
+        .. ", interface " .. tostring(build[4]) .. ")")
+    local registered, failedEvents = 0, 0
+    for _, status in pairs(self.eventStatus or {}) do
+        if status == "registered" then
+            registered = registered + 1
+        else
+            failedEvents = failedEvents + 1
+        end
+    end
+    local handlerErrs = type(self.handlerErrors) == "table" and #self.handlerErrors or 0
+    out:Add("Events: " .. registered .. " registered, " .. failedEvents .. " unavailable | Handler errors: "
+        .. handlerErrs)
+
+    local tallies = { ok = 0, stale = 0, action = 0, warn = 0, unsupported = 0, error = 0, off = 0, info = 0 }
+    local notable = {}
+    for _, entry in ipairs(self:SectionSummary(report)) do
+        local level = entry.level or "warn"
+        tallies[level] = (tallies[level] or 0) + 1
+        if level ~= "ok" and level ~= "off" then
+            local detail = entry.reportText or level
+            if entry.reportReason and entry.reportReason ~= "" then
+                detail = detail .. " - " .. entry.reportReason
+            end
+            notable[#notable + 1] = "  - " .. entry.name .. " [" .. level .. "]: " .. detail
+        end
+    end
+    out:Add("Sections (" .. #self.order .. "): OK=" .. tallies.ok .. " Saved=" .. tallies.stale
+        .. " Action=" .. tallies.action .. " Warn=" .. tallies.warn .. " Unsupported=" .. tallies.unsupported
+        .. " Error=" .. tallies.error .. " Off=" .. tallies.off)
+    if #notable > 0 then
+        out:Add("Non-OK sections:")
+        for _, line in ipairs(notable) do out:Add(line) end
+    else
+        out:Add("All enabled sections reported OK.")
+    end
+    if handlerErrs > 0 then
+        out:Add("Handler errors:")
+        for _, err in ipairs(self.handlerErrors) do out:Add("  - " .. tostring(err)) end
+    end
+    return out:Output()
+end
+
+function Addon:DiagnosticSection(report, name)
+    if type(report) ~= "table" then return "No report collected yet." end
+    local section = report.sections and report.sections[name]
+    local counts = section and self:Tally(section) or {}
+    return "ForeverCharacterExport diagnostic [section=" .. tostring(name) .. "]\n" .. serialize({
+        section = name,
+        addonVersion = report.addonVersion or self.version,
+        viewedAt = self:Timestamp(),
+        apiCounts = counts,
+        scope = report.scope and report.scope[name] or nil,
+        data = section,
+        handlerErrors = self.handlerErrors,
+    }, 0)
+end
+
 local LIMITS = {
     "Unaccepted quests and NPC quest availability",
     "Auction and vendor prices",

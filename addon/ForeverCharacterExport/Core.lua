@@ -75,17 +75,18 @@ Addon:On("ADDON_LOADED", function(self, _, loaded)
     self:InitializeSettings(character, account, legacyCharacter)
 end)
 
-function Addon:Collect()
+function Addon:Collect(trigger)
     local options = self:SnapshotOptions()
     local previousOptions = self.collectionOptions
     self.collectionOptions = options
+    local source = type(trigger) == "string" and trigger ~= "" and trigger or "manual command"
     local report = {
         schema = 2,
         addonVersion = self.version,
         uiSourceCommit = "eac30af597e5aaa43a60f6675ef5fdcea100375f",
         mode = "snapshot",
         startedAt = self:Timestamp(),
-        conditions = "manual command; player only; no UI expansion or data requests",
+        conditions = source .. "; player only; no UI expansion or data requests",
         sections = {},
         disabled = {},
         options = options,
