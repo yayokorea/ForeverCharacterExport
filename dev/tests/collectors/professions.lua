@@ -411,7 +411,8 @@ end
 Tests["collector.professions.skill_line_filter_excludes_other_lines"] = function()
     reset()
     local o = { ids = { 101, 102, 103 }, outsideLine = { [102] = true } }
-    WithGlobals({ C_TradeSkillUI = trade(o), C_Item = items() }, function()
+    local frame = { CraftingPage = { RecipeList = { SearchBox = { HasText = function() return false end } } } }
+    WithGlobals({ C_TradeSkillUI = trade(o), C_Item = items(), ProfessionsFrame = frame }, function()
         openWindow()
         local text, section = run()
         assert(section.list.mode == "applied" and section.list.excluded == 1 and section.list.eligible == 2)
@@ -930,8 +931,10 @@ Tests["collector.professions.unsafe_refreshes_keep_previous_snapshot"] = functio
             "unresolved_profession")
 
         Addon:SetSectionEnabled("professions", false)
+        o.api.GetFilteredRecipeIDs = function() return { 103 } end
         updateList()
-        assert(Addon:Persisted("learnedRecipes") == before)
+        local saved = assert(Addon:Persisted("learnedRecipes"))
+        assert(saved ~= before and #saved.data[164].recipes == 3)
     end)
     reset()
 end
@@ -1019,6 +1022,83 @@ Tests["collector.professions.camelot_craft_tabs_identify_expected_secondary_prof
         assert(summary.expectedCoverage == "partial" and #summary.expected == 0 and #summary.entries == 2)
         has(partialText, "Craftable profession slot check: partial "
             .. "(checks which professions have crafting windows, not recipe completeness)")
+    end)
+    reset()
+end
+
+Tests["collector.professions.numeric_search_preserves_native_cross_profession_results"] = function()
+    local o = { searchActive = true, outsideLine = { [102] = true } }
+    recipeWindows(o, function()
+        openWindow()
+        assert(not Addon:Persisted("learnedRecipes"))
+        local _, section = run()
+        assert(section.list.mode == "not_applied" and section.list.eligible == 2 and section.list.excluded == 0)
+        assert(section.learnedRecipes.lastScan.filter == "searchBox")
+    end)
+    reset()
+end
+
+Tests["collector.professions.false_only_removes_observed_id_and_retained_date_is_not_refreshed"] = function()
+    local o = { now = 100 }
+    recipeWindows(o, function()
+        Addon:SetSectionEnabled("professions", false)
+        openWindow()
+        o.now = 200
+        o.api.GetFilteredRecipeIDs = function() return { 101 } end
+        o.api.GetRecipeInfo = function(id) return { recipeID = id, learned = false } end
+        updateList()
+        local entry = Addon:Persisted("learnedRecipes").data[164]
+        assert(entry.capturedAt == 200 and entry.observedCount == 0 and #entry.recipes == 1)
+        assert(entry.recipes[1].id == 102 and entry.recipes[1].retained and entry.recipes[1].observedAt == 100)
+        local text = run()
+        has(text, "Recipe 102 | earlier observation | last observed: " .. Addon:Date(100))
+    end)
+    reset()
+end
+
+Tests["collector.professions.burst_scans_latest_state_without_reading_closed_windows"] = function()
+    local timers = {}
+    local o = { now = 100, globals = { C_Timer = { After = function(_, f) timers[#timers + 1] = f end } } }
+    recipeWindows(o, function()
+        openWindow()
+        local first = Addon:Persisted("learnedRecipes")
+        for _ = 1, 40 do
+            openWindow()
+            updateList()
+        end
+        assert(#timers == 1 and count(o.calls, "GetFilteredRecipeIDs") == 1)
+        assert(Addon:Persisted("learnedRecipes") == first)
+        o.now = 101
+        o.api.GetFilteredRecipeIDs = function() return { 103 } end
+        table.remove(timers, 1)()
+        local entry = Addon:Persisted("learnedRecipes").data[164]
+        assert(entry.capturedAt == 101 and #entry.recipes == 3 and entry.recipes[3].observedAt == 101)
+        updateList()
+        Addon.Dispatch(nil, "TRADE_SKILL_CLOSE")
+        local calls = #o.calls
+        for _, cb in ipairs(timers) do cb() end
+        updateList()
+        assert(#o.calls == calls)
+    end)
+    reset()
+end
+
+Tests["collector.professions.direct_profession_switch_captures_before_close_despite_queued_old_updates"] = function()
+    local timers, line = {}, { professionID = 164, professionName = "Blacksmithing" }
+    local o = { fn = {
+        GetChildProfessionInfo = function() return line end,
+        GetBaseProfessionInfo = function() return line end,
+        GetFilteredRecipeIDs = function() return { line.professionID + 1 } end,
+    }, globals = { C_Timer = { After = function(_, f) timers[#timers + 1] = f end } } }
+    recipeWindows(o, function()
+        openWindow()
+        updateList()
+        line = { professionID = 185, professionName = "Cooking" }
+        openWindow()
+        Addon.Dispatch(nil, "TRADE_SKILL_CLOSE")
+        for _, cb in ipairs(timers) do cb() end
+        local saved = Addon:Persisted("learnedRecipes").data
+        assert(saved[164].recipes[1].id == 165 and saved[185].recipes[1].id == 186)
     end)
     reset()
 end

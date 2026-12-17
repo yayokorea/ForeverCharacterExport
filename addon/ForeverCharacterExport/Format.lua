@@ -78,7 +78,7 @@ function Addon:LinkInfo(link)
 end
 
 local function dateText(epoch)
-    if type(epoch) == "number" and type(date) == "function" then
+    if Addon:IsValidEpoch(epoch) and type(date) == "function" then
         local ok, text = pcall(date, "%Y-%m-%d %H:%M:%S", epoch)
         if ok and type(text) == "string" then return text end
     end
@@ -87,7 +87,7 @@ end
 function Addon:Date(epoch)
     local text = dateText(epoch)
     if text then return text .. " (client local)" end
-    return type(epoch) == "number" and ("epoch " .. epoch) or "unknown time"
+    return self:IsValidEpoch(epoch) and ("epoch " .. epoch) or "unknown time"
 end
 
 function Addon:UIDate(epoch)
@@ -96,7 +96,7 @@ end
 
 function Addon:Age(epoch)
     local now = self:Now()
-    if type(epoch) ~= "number" or type(now) ~= "number" or now < epoch then return "age unknown" end
+    if not self:IsValidEpoch(epoch) or not self:IsValidEpoch(now) or now < epoch then return "age unknown" end
     local seconds = now - epoch
     if seconds < 90 then return seconds .. "s ago" end
     if seconds < 5400 then return math.floor(seconds / 60) .. "m ago" end
@@ -164,8 +164,9 @@ function Writer:Output()
 end
 
 -- Walk a raw section and count every status-carrying node (Probe results and State tables).
-function Addon:Tally(section)
-    local counts, problems, seen = {}, {}, {}
+-- The default also returns the historical per-problem list. Hot paths request counts only.
+function Addon:Tally(section, withProblems)
+    local counts, problems, seen = {}, withProblems ~= false and {} or nil, {}
     for status in pairs(KNOWN) do counts[status] = 0 end
     local function walk(node, depth)
         if type(node) ~= "table" or depth > 10 or seen[node] then return end
@@ -175,12 +176,12 @@ function Addon:Tally(section)
         -- info = true: an informational note, not an unread value (kept out of the counts).
         if KNOWN[node.status] and not node.info and (node.api or node.reason or node.values) then
             counts[node.status] = counts[node.status] + 1
-            if node.status ~= "ok" then
+            if problems and node.status ~= "ok" then
                 problems[#problems + 1] = { status = node.status, api = node.api, reason = node.reason }
             end
         end
         for key, child in pairs(node) do
-            if key ~= "values" or not node.api then
+            if type(child) == "table" and (key ~= "values" or not node.api) then
                 walk(child, depth + 1)
             end
         end

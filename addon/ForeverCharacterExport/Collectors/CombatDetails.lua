@@ -229,7 +229,9 @@ end
 local function collectPlayer(self)
     local player = {}
     player.dualWielding = self:Probe("IsDualWielding")
-    player.offhandHitModifier = self:Probe("GetOffhandHitModifier")
+    if self:Val(player.dualWielding) == true then
+        player.offhandHitModifier = self:Probe("GetOffhandHitModifier")
+    end
     player.shieldBlock = self:Probe("GetShieldBlock")
     player.offhandHasShield = self:Probe("C_PaperDollInfo.OffhandHasShield")
     player.resistances = readResistances(self, PLAYER)
@@ -281,12 +283,6 @@ local function weaponSlot(self, ctx, slot)
     if ctx.classToken == "DRUID" then
         if not isNumber(ctx.form) then
             rec.state = self:State("not_collected", "druid, but GetShapeshiftForm was not read as a number")
-            return rec
-        end
-        if ctx.form ~= 0 then
-            rec.kind, rec.skillLineID = "skill", FERAL_SKILL
-            rec.basis = "druid shapeshift form " .. ctx.form
-            rec.skill = skillSummary(self, FERAL_SKILL)
             return rec
         end
     end
@@ -368,8 +364,14 @@ local function collect(self)
     section.pet = collectPet(self, ctx)
     section.player = collectPlayer(self)
     section.weaponSkills = {}
-    for _, slot in ipairs(WEAPON_SLOTS) do
-        section.weaponSkills[#section.weaponSkills + 1] = weaponSlot(self, ctx, slot)
+    if ctx.classToken == "DRUID" and isNumber(ctx.form) and ctx.form ~= 0 then
+        -- The native skill lookup returns before inspecting any slot. This is a form skill, not three weapons.
+        section.weaponSkills[1] = { label = "Effective form weapon skill", kind = "skill", skillLineID = FERAL_SKILL,
+            basis = "druid shapeshift form " .. ctx.form, skill = skillSummary(self, FERAL_SKILL) }
+    else
+        for _, slot in ipairs(WEAPON_SLOTS) do
+            section.weaponSkills[#section.weaponSkills + 1] = weaponSlot(self, ctx, slot)
+        end
     end
     section.completeness = "fixed field list; no truncation"
     return section
@@ -484,7 +486,7 @@ local function formatPlayer(self, section, out)
     local p = section.player
     out:Add("### Additional player combat stats")
     out:Result("Dual wielding", p.dualWielding)
-    out:Result("Off-hand hit modifier", p.offhandHitModifier, pct)
+    if p.offhandHitModifier then out:Result("Off-hand hit modifier", p.offhandHitModifier, pct) end
     -- Off-hand hit display: PaperDollFrameStats.lua:525.
     -- Conflicting block descriptions: PaperDollFrameStats.lua:530-535.
     out:Result("Shield block", p.shieldBlock, num)
@@ -514,7 +516,10 @@ local function formatPlayer(self, section, out)
 end
 
 local function formatSkillLink(self, out, rec)
-    local label = rec.label .. " (" .. rec.slotName .. (rec.slotID and (", slot " .. rec.slotID) or "") .. ")"
+    local label = rec.label
+    if rec.slotName then
+        label = label .. " (" .. rec.slotName .. (rec.slotID and (", slot " .. rec.slotID) or "") .. ")"
+    end
     if rec.state then
         out:Add(label .. ": " .. self:Describe(rec.state))
         return

@@ -125,7 +125,7 @@ local function listSpells(self, section, bank)
             if isNumber(offset) and isNumber(size) and offset >= 0 and size >= 0 then
                 for slot = offset + 1, offset + size do
                     counts.slotsRead = counts.slotsRead + 1
-                    local result = self:Probe("C_SpellBook.GetSpellBookItemInfo", slot, bank)
+                    local result = self:ProbeSpellBookItemInfo(slot, bank)
                     local item = self:Val(result)
                     if type(item) ~= "table" then
                         counts.unreadable = counts.unreadable + 1
@@ -196,7 +196,7 @@ local function rangeText(self, entry, info)
     if min == 0 and max == 0 then
         local hasRange = self:Val(entry.hasRange)
         if hasRange == false then return "<empty: no range reported>" end
-        if hasRange == true then return "melee (0–0, SpellHasRange=true)" end
+        if hasRange == true then return "<not_collected: distance unknown, SpellHasRange=true and bounds 0–0>" end
         return self:Describe(entry.hasRange) or "<not_collected: range unknown, API returned 0–0>"
     elseif type(min) == "number" and type(max) == "number" and min >= 0 and max >= min then
         return min .. "–" .. max

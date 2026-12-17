@@ -384,7 +384,7 @@ Tests["collector.bank.tooltip_updates_are_relevant_coalesced_and_do_not_requeue_
         fire("BANKFRAME_OPENED")
         assert(#queued == 0)
         fire("TOOLTIP_DATA_UPDATE", 999)
-        fire("TOOLTIP_DATA_UPDATE", 703)
+        fire("TOOLTIP_DATA_UPDATE", 9999) -- unrelated ID, not an actual ready tooltip ID
         fire("TOOLTIP_DATA_UPDATE", FCE_SECRET)
         assert(#queued == 0)
         fire("TOOLTIP_DATA_UPDATE", 701)
@@ -474,16 +474,19 @@ Tests["collector.bank.unrelated_bag_events_do_not_probe_bank_item_details"] = fu
     end
     withBank(layout, {
         C_TooltipInfo = { GetBagItem = count({ lines = {{ leftText = "Ready tooltip" }} }) },
-        C_Item = { GetItemInfo = count("Ready"), GetItemStats = count({}) },
+        C_Item = { GetItemInfo = function()
+            reads = reads + 1
+            return "Ready", nil, 1, 1, 1, "", "", 1000, "", 1, 4, 0, 0, 1
+        end, GetItemStats = count({}) },
         Auctionator = { API = { v1 = { GetAuctionPriceByItemLink = count(5) } } },
     }, function()
         fire("BANKFRAME_OPENED")
-        assert(reads == 4 * 294)
+        assert(reads == 294 + 3)
         local before = Addon:Persisted("bank")
         fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 67) -- duplicate signal for the same interaction
         fire("BAG_UPDATE", 0)
         fire("BAG_UPDATE_DELAYED")
-        assert(reads == 4 * 294 and Addon:Persisted("bank") == before)
+        assert(reads == 294 + 3 and Addon:Persisted("bank") == before)
         layout[15].items[1].count = 8
         fire("BAG_UPDATE", 15)
         fire("BAG_UPDATE_DELAYED")
@@ -686,7 +689,11 @@ Tests["collector.bank.empty_and_nil_tab_lists_are_distinct"] = function()
         fire("BANKFRAME_OPENED")
         local _, text = report()
         has(text, "tabs: none purchased (C_Bank.FetchPurchasedBankTabData returned an empty list)")
-        assert(not Addon:Persisted("bank"), "a bank with no readable container is not stored")
+        local empty = assert(Addon:Persisted("bank"))
+        assert(empty.data.observedKinds == 2 and empty.data.types[1].observed == "empty")
+        fire("BANKFRAME_CLOSED")
+        local _, stale = report()
+        has(stale, "tabs: none purchased")
     end)
 end
 
@@ -827,5 +834,82 @@ Tests["collector.bank.legacy_dated_row_renders_and_can_supply_proven_slot_toolti
         has(stale, "Historical detail only")
         has(stale, "Legacy actual slot tooltip")
         hasNot(stale, "Prior slot contents only")
+    end)
+end
+
+Tests["collector.bank.kind_observations_keep_dates_and_empty_supersedes_prior_stock"] = function()
+    local now, access, pending, empty = 100, true, false, false
+    local base = mockBank()
+    local bank = mockBank({
+        CanViewBank = function(t) return t == 0 or access end,
+        FetchPurchasedBankTabData = function(t)
+            if t ~= 0 then
+                if pending then return end
+                if empty then return {} end
+            end
+            return base.FetchPurchasedBankTabData(t)
+        end,
+    })
+    withBank(bankLayout(), { GetServerTime = function() return now end, C_Bank = bank }, function()
+        fire("BANKFRAME_OPENED")
+        fire("BANKFRAME_CLOSED")
+        for _, when in ipairs({200, 300}) do
+            now, access, pending = when, when ~= 200, when == 300
+            fire("BANKFRAME_OPENED")
+            local section, text = report()
+            assert(#section.live.types[2].tabs == 0 and not section.live.priorTypes)
+            local prior = section.snapshot.data.priorTypes.Account
+            assert(prior.capturedAt == 100 and prior.data.tabs[1].items[1].itemID == 6948)
+            local at = assert(text:find("Earlier Account bank only (not current inventory)", 1, true))
+            hasNot(text:sub(1, at - 1), "Hearthstone")
+            has(text:sub(at), Addon:Date(100))
+            has(text:sub(at), "Hearthstone")
+            fire("BANKFRAME_CLOSED")
+            local _, stale = report()
+            has(stale, "Earlier Account bank only (not current inventory)")
+        end
+        now, access, pending, empty = 400, true, false, true
+        fire("BANKFRAME_OPENED")
+        fire("BANKFRAME_CLOSED")
+        local section, text = report()
+        assert(not section.snapshot.data.priorTypes)
+        has(text, "tabs: none purchased")
+        hasNot(text, "Hearthstone")
+    end)
+end
+
+Tests["collector.bank.close_during_debounce_preserves_unresolved_final_update_without_live_read"] = function()
+    local layout, calls, queued = bankLayout(), 0, {}
+    local bag = mockContainer(layout)
+    local old = bag.GetContainerNumSlots
+    bag.GetContainerNumSlots = function(...) calls = calls + 1; return old(...) end
+    withBank(layout, { C_Container = bag, C_Timer = { After = function(_, fn) queued[#queued + 1] = fn end } },
+        function()
+            fire("BANKFRAME_OPENED")
+            fire("BAG_UPDATE", 6)
+            local before = calls
+            fire("BANKFRAME_CLOSED")
+            for _, cb in ipairs(queued) do cb() end
+            Addon.bankSnapshotNote = nil -- still visible after reload
+            local _, text = report()
+            assert(calls == before)
+            has(text, "final bank update unresolved")
+        end)
+end
+
+Tests["collector.bank.switching_banker_kinds_preserves_dated_account_or_character_independently"] = function()
+    local now, visible = 10, 0
+    withBank(bankLayout(), { GetServerTime = function() return now end,
+        C_Bank = mockBank({ CanViewBank = function(t) return t == visible end }) }, function()
+        fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 67)
+        now, visible = 20, 2
+        fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 68)
+        fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 67)
+        assert(Addon.bankOpen)
+        local saved = Addon:Persisted("bank").data
+        assert(saved.types[1].viewable == false and saved.types[2].tabs[1].items[1].itemID == 6948)
+        assert(saved.priorTypes.Character.capturedAt == 10)
+        fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 68)
+        assert(not Addon.bankOpen)
     end)
 end

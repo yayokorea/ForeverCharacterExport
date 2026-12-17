@@ -312,9 +312,8 @@ Tests["collector.combatdetails.weapon_skill_druid_form_rule"] = function()
         GetShapeshiftForm = function() return 1 end,
     }
     run(druid, function(section, text)
-        for _, rec in ipairs(section.weaponSkills) do
-            check(rec.skillLineID == 3014 and has(rec.basis, "druid shapeshift form 1"), "feral skill for every slot")
-        end
+        check(#section.weaponSkills == 1 and not section.weaponSkills[1].slotName, "one form skill, not slot skills")
+        check(section.weaponSkills[1].skillLineID == 3014 and has(text, "Effective form weapon skill"), text)
         check(has(text, "skillLineID 3014 Feral Combat"), text)
     end)
     druid.GetShapeshiftForm = function() return 0 end
@@ -432,4 +431,15 @@ Tests["collector.combatdetails.pet_identity_falls_back_when_the_pet_section_cann
         check(has(render(pet), "Name: Cat"), "unreadable pet name")
         check(combat.pet.name.values[1] == "Cat", "raw combat identity retained")
     end)
+end
+
+Tests["collector.combatdetails.unverified_offhand_never_uses_modifier"] = function()
+    for _, dual in ipairs({ function() return false end, function() return FCE_SECRET end }) do
+        local calls = 0
+        run({ IsDualWielding = dual, GetOffhandHitModifier = function() calls = calls + 1; return 99 end },
+            function(section, text)
+                check(calls == 0 and section.player.offhandHitModifier == nil, "unverified offhand should not be read")
+                check(not has(text, "Off-hand hit modifier: 99"), text)
+            end)
+    end
 end

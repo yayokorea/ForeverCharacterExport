@@ -18,11 +18,28 @@ local function isNumber(v)
     return type(v) == "number"
 end
 
+local function isIndex(v)
+    return isNumber(v) and v >= 0 and v < math.huge and v == math.floor(v)
+end
+
 local function playerBank()
     local banks = type(Enum) == "table" and Enum.SpellBookSpellBank
     if type(banks) == "table" and isNumber(banks.Player) then
         return banks.Player
     end
+end
+
+-- A collection owns this optional cache; standalone collectors still probe afresh.
+function Addon:ProbeSpellBookItemInfo(slot, bank)
+    local cache = self.spellBookProbeCache
+    local slots = cache and cache[bank]
+    if slots and slots[slot] then return slots[slot] end
+    local result = self:Probe("C_SpellBook.GetSpellBookItemInfo", slot, bank)
+    if cache then
+        slots = slots or {}
+        slots[slot], cache[bank] = result, slots
+    end
+    return result
 end
 
 Addon:RegisterCollector("spells", function(self)
@@ -33,11 +50,10 @@ Addon:RegisterCollector("spells", function(self)
         section.bank = self:State("unsupported", "Enum.SpellBookSpellBank.Player unavailable at runtime")
         return section
     end
-    if not isNumber(count) or count < 0 or count ~= math.floor(count) then
+    if not isIndex(count) then
         return section
     end
     section.lines = {}
-    local total = 0
     for index = 1, count do
         local line = { index = index, info = self:Probe("C_SpellBook.GetSpellBookSkillLineInfo", index), items = {} }
         section.lines[#section.lines + 1] = line
@@ -46,15 +62,14 @@ Addon:RegisterCollector("spells", function(self)
             local offset, size = info.itemIndexOffset, info.numSpellBookItems
             if info.shouldHide == true or info.offSpecID ~= nil then
                 line.skipped = info.shouldHide == true and "hidden" or "off-spec"
-            elseif not isNumber(offset) or not isNumber(size) or offset < 0 or size < 0 then
+            elseif not isIndex(offset) or not isIndex(size) then
                 line.info = self:State("error", "skill line has unusable itemIndexOffset/numSpellBookItems")
                 line.info.api = "C_SpellBook.GetSpellBookSkillLineInfo"
             else
                 for slot = offset + 1, offset + size do
-                    total = total + 1
                     line.items[#line.items + 1] = {
                         slot = slot,
-                        info = self:Probe("C_SpellBook.GetSpellBookItemInfo", slot, bank),
+                        info = self:ProbeSpellBookItemInfo(slot, bank),
                     }
                 end
             end
@@ -83,7 +98,7 @@ end, function(self, section, out)
 
     local listed, future, offSpec, unreadable, hiddenLines, offSpecLines = 0, 0, 0, 0, 0, 0
     local spellEntries, flyoutCount, nameCounts = 0, 0, {}
-    local body, futureEntries = {}, {}
+    local body, futureEntries, unreadableLines = {}, {}, 0
     local function emit(text)
         body[#body + 1] = text
     end
@@ -92,8 +107,10 @@ end, function(self, section, out)
         local lineTag = self:Describe(line.info)
         local info = self:Val(line.info)
         if lineTag then
+            unreadableLines = unreadableLines + 1
             emit("### skill line " .. line.index .. ": " .. lineTag)
         elseif type(info) ~= "table" then
+            unreadableLines = unreadableLines + 1
             emit("### skill line " .. line.index .. ": <error: unexpected skill line shape>")
         elseif line.skipped == "hidden" then
             hiddenLines = hiddenLines + 1
@@ -112,6 +129,9 @@ end, function(self, section, out)
                 elseif type(spell) ~= "table" then
                     unreadable = unreadable + 1
                     entries[#entries + 1] = "slot " .. item.slot .. " <error: unexpected item shape>"
+                elseif not isNumber(spell.itemType) then
+                    unreadable = unreadable + 1
+                    entries[#entries + 1] = "slot " .. item.slot .. " <not_collected: item type missing>"
                 elseif spell.itemType == ITEM_FUTURE then
                     -- Not learned yet (usually needs a trainer). Own block below, never mixed with known spells.
                     future = future + 1
@@ -210,7 +230,10 @@ end, function(self, section, out)
             current = current .. piece
         end
         if #current > 2 then out:Add(current) end
+    elseif unreadable > 0 or unreadableLines > 0 then
+        out:Add("not yet learned: none identified in readable entries; incomplete scan, other entries unknown")
     elseif future == 0 then
-        out:Add("not yet learned: none in top-level spellbook (unlearned flyout spells appear under Planning)")
+        out:Add("not yet learned: none in scanned top-level skill lines "
+            .. "(flyouts under Planning; hidden/off-spec excluded)")
     end
 end)

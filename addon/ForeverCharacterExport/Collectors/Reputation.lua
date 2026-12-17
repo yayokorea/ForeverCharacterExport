@@ -19,6 +19,74 @@ local function isCount(value)
     return type(value) == "number" and value >= 0 and value == math.floor(value)
 end
 
+-- Camelot/ReputationFrame.lua: GetReputationTypeFromElementData checks friendship first, then major.
+-- Paragon is a separate reward overlay (ReputationUtil.AddParagonRewardsToTooltip).
+local function readKind(self, row, id)
+    if type(id) ~= "number" or id <= 0 then return end
+    row.friend = nilMeansEmpty(self:ProbeFields("C_GossipInfo.GetFriendshipReputation",
+        { "friendshipFactionID", "reaction", "reactionThreshold", "nextThreshold", "standing" }, id), "no friendship")
+    local friend = self:Val(row.friend)
+    if type(friend) == "table" and type(friend.friendshipFactionID) == "number" and friend.friendshipFactionID > 0 then
+        row.kind = "friendship"
+    elseif row.friend.status == "empty" or (type(friend) == "table" and friend.friendshipFactionID == 0) then
+        row.major = self:Probe("C_Reputation.IsMajorFaction", id)
+        local major = self:Val(row.major)
+        if major == false then
+            row.kind = "standard"
+        elseif major == true then
+            row.kind = "renown"
+            row.renown = self:ProbeFields("C_MajorFactions.GetMajorFactionData",
+                { "renownLevel", "renownLevelThreshold", "renownReputationEarned" }, id)
+            row.maxRenown = self:Probe("C_MajorFactions.HasMaximumRenown", id)
+        end
+    end
+    row.paragon = self:Probe("C_Reputation.IsFactionParagonForCurrentPlayer", id)
+    if self:Val(row.paragon) == true then row.paragonInfo = self:Probe("C_Reputation.GetFactionParagonInfo", id) end
+end
+
+local function progress(parts, low, high, current)
+    if type(low) == "number" and type(high) == "number" and type(current) == "number" and high > low then
+        parts[#parts + 1] = "progress=" .. (current - low) .. "/" .. (high - low)
+    else
+        parts[#parts + 1] = "progress=unknown"
+    end
+end
+
+local function standingParts(self, section, row, data)
+    local parts = {}
+    if row.kind == "standard" then
+        local reaction = data.reaction
+        local text = self:Val(section.standingText[reaction])
+        local standing = "standing=" .. self:Fmt(reaction)
+        if type(text) == "string" then standing = standing .. " (" .. self:Clean(text) .. ")" end
+        local capped = type(MAX_REPUTATION_REACTION) == "number" and reaction == MAX_REPUTATION_REACTION
+        parts[1] = standing .. (capped and " [max reaction]" or "")
+        local low, high, current = data.currentReactionThreshold, data.nextReactionThreshold, data.currentStanding
+        if not capped then progress(parts, low, high, current) end
+        parts[#parts + 1] = "value=" .. self:Fmt(current) .. " range=" .. self:Fmt(low) .. ".." .. self:Fmt(high)
+    elseif row.kind == "friendship" then
+        local f = self:Val(row.friend)
+        parts[1] = "friendship=" .. self:Fmt(f.reaction)
+        if f.nextThreshold == nil then parts[#parts + 1] = "[max friendship rank]"
+        else progress(parts, f.reactionThreshold, f.nextThreshold, f.standing) end
+    elseif row.kind == "renown" then
+        local f = self:Val(row.renown)
+        parts[1] = "renown=" .. (type(f) == "table" and self:Fmt(f.renownLevel)
+            or self:Describe(row.renown) or "unknown")
+        if self:Val(row.maxRenown) == true then parts[#parts + 1] = "[max renown]"
+        elseif type(f) == "table" then progress(parts, 0, f.renownLevelThreshold, f.renownReputationEarned) end
+    else
+        parts[1] = "reputation type unknown; raw reaction=" .. self:Fmt(data.reaction)
+            .. " raw standing=" .. self:Fmt(data.currentStanding)
+    end
+    if row.paragonInfo then
+        local v, threshold = self:Val(row.paragonInfo), self:Val(row.paragonInfo, 2)
+        parts[#parts + 1] = "paragon total=" .. self:Fmt(v) .. " reward threshold=" .. self:Fmt(threshold)
+            .. " reward pending=" .. self:Fmt(self:Val(row.paragonInfo, 4))
+    end
+    return parts
+end
+
 Addon:RegisterCollector("reputation", function(self)
     local section = {}
     local size = self:Probe("C_Reputation.GetNumFactions")
@@ -58,9 +126,12 @@ Addon:RegisterCollector("reputation", function(self)
         if type(data) == "table" and data.isHeader == true and data.isCollapsed == true then
             section.collapsed[#section.collapsed + 1] = { index = index, factionID = data.factionID }
         end
+        if type(data) == "table" and (not data.isHeader or data.isHeaderWithRep == true) then
+            readKind(self, row, data.factionID)
+        end
         -- Readable standing text: the Camelot UI looks up the global string FACTION_STANDING_LABEL<reaction>
         -- through GetText(token, gender) (Camelot/ReputationFrame.lua:524).
-        if type(data) == "table" and type(data.reaction) == "number"
+        if row.kind == "standard" and type(data.reaction) == "number"
             and (data.isHeader ~= true or data.isHeaderWithRep == true)
             and section.standingText[data.reaction] == nil then
             section.standingText[data.reaction] =
@@ -140,23 +211,7 @@ end, function(self, section, out)
                 end
             end
             if not isHeader or data.isHeaderWithRep == true then
-                local parts = {}
-                local reaction = data.reaction
-                local text = self:Val(section.standingText[reaction], 1)
-                local standing = "standing=" .. self:Fmt(reaction)
-                if type(text) == "string" then standing = standing .. " (" .. self:Clean(text) .. ")" end
-                if type(MAX_REPUTATION_REACTION) == "number" and reaction == MAX_REPUTATION_REACTION then
-                    standing = standing .. " [max reaction]"
-                end
-                parts[#parts + 1] = standing
-                local low, high, current = data.currentReactionThreshold, data.nextReactionThreshold,
-                    data.currentStanding
-                if type(low) == "number" and type(high) == "number" and type(current) == "number" then
-                    parts[#parts + 1] = "progress=" .. (current - low) .. "/" .. (high - low)
-                    parts[#parts + 1] = "value=" .. current .. " range=" .. low .. ".." .. high
-                else
-                    parts[#parts + 1] = "values=<not_collected: threshold/standing fields missing>"
-                end
+                local parts = standingParts(self, section, row, data)
                 if data.isWatched == true then parts[#parts + 1] = "watched" end
                 if data.atWarWith == true then parts[#parts + 1] = "at war" end
                 if data.canToggleAtWar == true then parts[#parts + 1] = "can toggle war" end

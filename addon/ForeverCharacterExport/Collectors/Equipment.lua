@@ -148,7 +148,7 @@ local function tooltipHasUseSpell(self, tooltip)
     return false
 end
 
-local function readDetails(self, slot, previous)
+local function readDetails(self, slot, previous, memo)
     local function needs(key)
         local prior = previous and previous[key]
         if prior and (prior.status == "ok" or prior.status == "unsupported" or prior.status == "empty") then
@@ -166,7 +166,7 @@ local function readDetails(self, slot, previous)
             slot.stats = self:State("empty", "ammo slot has no item link; see tooltip")
             slot.stats.info = true
         else
-            slot.stats = type(link) == "string" and self:Probe("C_Item.GetItemStats", link)
+            slot.stats = type(link) == "string" and self:ItemFact(memo, link, "stats", "C_Item.GetItemStats", link)
                 or self:State("not_collected", "item link unavailable")
             if returnedNothing(slot.stats) then
                 slot.stats = resultState(self, slot.stats, "not_collected", "item stats unavailable")
@@ -193,10 +193,10 @@ local function readDetails(self, slot, previous)
     end
 end
 
-local function readSlot(self, entry, isAmmo)
+local function readSlot(self, entry, isAmmo, memo)
     local slot = readIdentity(self, entry, isAmmo)
     if slot.occupied ~= true then return slot end
-    readDetails(self, slot)
+    readDetails(self, slot, nil, memo)
     local id = slot.slotID
     slot.quality = self:Probe("GetInventoryItemQuality", "player", id)
     slot.count = self:Probe("GetInventoryItemCount", "player", id)
@@ -210,12 +210,12 @@ local function readSlot(self, entry, isAmmo)
     if returnedNothing(slot.broken) then slot.broken.info = true end
     local linkText = self:Val(slot.link)
     if type(linkText) == "string" then
-        slot.itemLevel = self:Probe("C_Item.GetDetailedItemLevelInfo", linkText)
+        slot.itemLevel = self:ItemFact(memo, linkText, "level", "C_Item.GetDetailedItemLevelInfo", linkText)
     else
         slot.itemLevel = self:State("not_collected", "no item link to query the item level with")
     end
     if type(slot.itemID) == "number" then
-        slot.itemType = self:Probe("C_Item.GetItemInfoInstant", slot.itemID)
+        slot.itemType = self:ItemFact(memo, linkText, "type", "C_Item.GetItemInfoInstant", slot.itemID)
     else
         slot.itemType = self:State("not_collected", "no item ID to query the item type with")
     end
@@ -227,7 +227,8 @@ local function readSlot(self, entry, isAmmo)
     return slot
 end
 
-local function collect(self)
+local function collect(self, _, capture)
+    local memo = capture and capture.itemFacts or {}
     local section = { detail = self:IsDetailFull("equipment") and "full" or "summary" }
     self:Read(section, "rangedSlotShown", "C_PaperDollInfo.IsRangedSlotShown")
     self:Read(section, "ammoNeeded", "C_PaperDollInfo.AmmoNeeded")
@@ -237,7 +238,7 @@ local function collect(self)
     section.slots = {}
     local summary = { total = #SLOTS, equipped = 0, empty = 0, unresolved = 0, durabilityRead = 0, broken = 0 }
     for index, entry in ipairs(SLOTS) do
-        local slot = readSlot(self, entry, false)
+        local slot = readSlot(self, entry, false, memo)
         section.slots[index] = slot
         if slot.occupied == true then
             summary.equipped = summary.equipped + 1
@@ -260,7 +261,7 @@ local function collect(self)
         end
     end
     section.summary = summary
-    section.ammo = readSlot(self, AMMO, true)
+    section.ammo = readSlot(self, AMMO, true, memo)
     return section
 end
 
@@ -298,7 +299,7 @@ end
 
 function Addon:CollectEquipmentDetails(report)
     local equipment = capturedEquipment(report)
-    local items = {}
+    local items, memo = {}, {}
     local function fallback(entry, isAmmo, original)
         local slot = original
         local priorLink = original and original.link
@@ -324,7 +325,7 @@ function Addon:CollectEquipmentDetails(report)
                 slot = {}
                 for key, value in pairs(original) do slot[key] = value end
             end
-            readDetails(self, slot, previous)
+            readDetails(self, slot, previous, memo)
         end
         if slot == original then return end
         if not previous or slot.itemName ~= original.itemName then

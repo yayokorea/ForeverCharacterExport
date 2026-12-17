@@ -45,20 +45,6 @@ local function copy(value, seen, depth, budget)
     return result
 end
 
-function Addon:Failure(value)
-    if type(issecretvalue) ~= "function" or type(canaccessvalue) ~= "function" then
-        return self:State("error", "error detail unavailable: access guards missing")
-    end
-    if not accessible(value) then
-        return self:State("restricted", "inaccessible error value")
-    end
-    if type(value) == "string" and value == "FCE_RESTRICTED" then
-        return self:State("restricted", "API returned a secret or inaccessible value")
-    end
-    -- Do not infer a restriction merely from a localized error message.
-    return self:State("error", type(value) == "string" and value or "non-string error")
-end
-
 local function pickObject(value, fields, depth, budget)
     if not accessible(value) then
         error("FCE_RESTRICTED", 0)
@@ -182,8 +168,18 @@ function Addon:First(result)
     end
 end
 
+-- SystemTimeDocumentation.lua (71139): GetServerTime returns a number. A persisted capture needs
+-- a comparable epoch; an invalid or regressing clock must never replace useful dated data.
+function Addon:IsValidEpoch(value)
+    return type(value) == "number" and value > 0 and value < math.huge and value == math.floor(value)
+end
+
 function Addon:Timestamp()
-    return self:Probe("GetServerTime")
+    local result = self:Probe("GetServerTime")
+    if result.status == "ok" and not self:IsValidEpoch(self:First(result)) then
+        result.status, result.reason = "error", "invalid server epoch"
+    end
+    return result
 end
 
 function Addon:Read(section, key, api, ...)
@@ -208,7 +204,9 @@ function Addon:Sanitize(value)
     if type(issecretvalue) ~= "function" or type(canaccessvalue) ~= "function" then
         return false, "access guards unavailable"
     end
-    return pcall(copy, value, {}, 0, { count = 0 })
+    local ok, safe = pcall(copy, value, {}, 0, { count = 0 })
+    if not ok then return false, self:Failure(safe).reason end
+    return true, safe
 end
 
 -- Persisted snapshots (SavedVariablesPerCharacter). Rules:
@@ -216,14 +214,20 @@ end
 --  * Always read back with its capture time and printed as stale. Never a fallback for a failed live read.
 function Addon:Persist(key, data)
     local db = self.db
-    if type(db) ~= "table" then
+    if type(db) ~= "table" or type(db.snapshots) ~= "table" then
         return false, "saved variables not loaded"
+    end
+    local capturedAt = self:Now()
+    if not self:IsValidEpoch(capturedAt) then return false, "capture time unavailable" end
+    local previous = self:Persisted(key)
+    if previous and self:IsValidEpoch(previous.capturedAt) and previous.capturedAt > capturedAt then
+        return false, "capture time predates saved snapshot"
     end
     local ok, safe = self:Sanitize(data)
     if not ok then
-        return false, tostring(safe)
+        return false, safe
     end
-    db.snapshots[key] = { capturedAt = self:Now(), data = safe }
+    db.snapshots[key] = { capturedAt = capturedAt, data = safe }
     return true
 end
 

@@ -2,7 +2,19 @@
 
 Local checks verify syntax, linting, and mocked contracts only; they do not validate live WoW loading, rendering, combat restrictions, or taint. Install by copying `addon/ForeverCharacterExport/` into `Interface/AddOns/` (`dev/`, `docs/`, and `references/` are not runtime dependencies).
 
-## Local Verification (0.6.0)
+## Running the current offline checks
+
+Use CPython 3.12 (tested locally with 3.12) and Lua 5.1 via Lupa 2.6. If these are not already installed, from the repository root use an empty virtual environment and the fixed Luacheck source:
+
+```text
+python -m pip install --only-binary=:all: --no-deps lupa==2.6
+git clone --branch v1.2.0 --depth 1 https://github.com/lunarmodules/luacheck.git dev/.tools/luacheck-1.2.0
+git -C dev/.tools/luacheck-1.2.0 rev-parse HEAD
+```
+
+The last command must print `cc089e3f65acdd1ef8716cc73a3eca24a6b845e4`. Do not replace an existing tool checkout without checking its version. Run the two checks below; the historical benchmark additionally requires its original baseline in Git history. Use `python dev/measure_reports.py --baseline a9bda62` to compare the working tree to the pre-change revision on the same synthetic fixture (text length, not runtime or frame rate).
+
+## Local Verification (historical 0.6.0)
 
 Run from the repository root:
 
@@ -57,6 +69,12 @@ Record build, class, level, locale, combat state, expected vs. actual output, an
    - Verify **Select Text**, `Ctrl+C`, read-only protection against typing/pasting/deleting, and `Esc` closing from both tabs (with/without edit focus and when opened over Blizzard Settings).
 7. **Account export**
    - Enable **Save on Logout or Reload**, run `/reload` on one character and log out of a second character with the option enabled. Inspect `WTF/Account/<account>/SavedVariables/ForeverCharacterExport.lua` for both reports, their timestamps, and sections that the manual report has disabled. Reload the first character again and confirm that its report is replaced while the second report remains. After logging back in, compare the character count (two on a fresh account), latest capture time (client local), and account-level path in Preferences with the file. Turn the option off, reload, and verify that both reports and their timestamps remain unchanged. Check the file hint and path in a narrow window and in the selected UI language.
+
+## Next live checks (unreleased changes, not verified in-game)
+
+- On an existing install, compare a one-section and an all-disabled report with raw diagnostics. Switched-off sections must have no readable bodies, yet diagnostics must retain explicit off states.
+- Confirm event registration status in diagnostics and that a new manual capture updates `/fce last` while a logout/reload capture does not change the active manual settings.
+- Verify a fresh Full account export, then inspect its timestamp and report text in Preferences and the account file. A genuine critical collection/render failure must leave the good text intact; expected closed-window or partial data must not create a failure marker. Invalid clock/secret/exception fixtures are exercised offline instead of forcing faults in a live client.
 
 ## Earlier Live Observations (Historical Baseline)
 

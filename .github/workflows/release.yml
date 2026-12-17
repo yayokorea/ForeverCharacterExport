@@ -9,7 +9,35 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12.8"
+      - name: Check out the exact Luacheck source used by dev/check.py
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: lunarmodules/luacheck
+          ref: cc089e3f65acdd1ef8716cc73a3eca24a6b845e4 # v1.2.0
+          path: dev/.tools/luacheck-1.2.0
+          persist-credentials: false
+      - name: Install the pinned CPython 3.12 Linux x86-64 wheel
+        run: |
+          echo 'lupa==2.6 --hash=sha256:cf3bda96d3fc41237e964a69c23647d50d4e28421111360274d4799832c560e9' |
+            python -m pip install --only-binary=:all: --no-deps --require-hashes -r /dev/stdin
+      - name: Check Lua syntax, lint, mocked contracts and offline packaging tests
+        run: |
+          python dev/check.py
+          python -m unittest discover -s dev/tests -p test_release.py
+
   release:
+    needs: verify
     runs-on: ubuntu-latest
     env:
       CF_PROJECT_ID: "1787685"

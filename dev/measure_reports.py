@@ -1,5 +1,6 @@
 """Compare readable reports with a fixed mock character. Run python dev/measure_reports.py."""
 
+import argparse
 from pathlib import Path
 import subprocess
 import sys
@@ -54,16 +55,21 @@ def counts(report):
 
 
 def main():
-    baseline, parameters = render(BASELINE, "summary")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", default=BASELINE, help="Git revision of the comparison add-on")
+    args = parser.parse_args()
+    revision = git("rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}").decode("ascii").strip()
+    baseline, parameters = render(revision, "summary")
     print(parameters)
-    print(f"Baseline {BASELINE}")
+    print(f"Baseline {revision}")
     print(f"Current working tree at {git('rev-parse', 'HEAD').decode('ascii').strip()}")
-    print("Baseline retains native fixed output for equipment, bags, bank, quests and skills.")
+    if revision == BASELINE:
+        print("Baseline retains native fixed output for equipment, bags, bank, quests and skills.")
     print("Reduction = (baseline - current) / baseline. Code points include line breaks.\n")
     print(f"{'Mode':<9} {'Metric':<13} {'Baseline':>9} {'Current':>9} {'Reduction':>10}")
     for mode in ("summary", "full"):
         if mode == "full":
-            baseline, _ = render(BASELINE, mode)
+            baseline, _ = render(revision, mode)
         current, _ = render(None, mode)
         for metric, before, after in zip(("Lines", "Code points"), counts(baseline), counts(current)):
             reduction = (before - after) / before

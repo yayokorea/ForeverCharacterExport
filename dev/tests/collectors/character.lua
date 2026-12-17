@@ -35,6 +35,7 @@ local function fullApis(overrides)
         UnitDefenseSkill = function() return 210, 5 end,
         UnitAttackPower = function() return 100, 10, -2 end,
         UnitRangedAttackPower = function() return 300, 20, -5 end,
+        IsDualWielding = function() return false end,
         UnitDamage = function() return 10, 20, 0, 0, 1, -1, 1 end,
         UnitRangedDamage = function() return 2.3, 50, 90, 0, 0, 1 end,
         UnitAttackSpeed = function() return 2.6, nil, 2.3 end,
@@ -133,7 +134,7 @@ Tests["collector.character.normal"] = function()
         has(text, "melee attack power: effective=108 base=100 posBuff=10 negBuff=-2")
         has(text, "ranged attack power: effective=315 base=300 posBuff=20 negBuff=-5")
         has(text, "ranged damage: 50-90, speed 2.30")
-        has(text, "attack speed: mainhand=2.60 offhand=<nil> ranged=2.30")
+        has(text, "attack speed: mainhand=2.60 ranged=2.30")
         has(text, "crit melee: 5.50%")
         has(text, "crit ranged: 12.25%")
         has(text, "crit spell: 3.00%")
@@ -141,7 +142,7 @@ Tests["collector.character.normal"] = function()
         has(text, "hit ranged: 9.00% (rating bonus 7.00% + modifier 2.00%)")
         has(text, "hit spell: 11.00% (rating bonus 8.00% + modifier 3.00%)")
         has(text, "haste ranged: UI sum 5.00% / effective multiplicative 5.06% (base 2.00%, quiver 3.00%)")
-        has(text, "expertise: mainhand=1.00% offhand=2.00% ranged=3.00%")
+        has(text, "expertise: mainhand=1.00% ranged=3.00%")
         has(text, "dodge: 6.50%")
         has(text, "spell power by school: school 2=20, school 3=30, school 4=40, school 5=50, school 6=60, school 7=70")
         has(text, "mana regen: base=4 casting=2 per sec (UI per 5s: 20 / casting 10)")
@@ -326,7 +327,9 @@ Tests["collector.character.played_live_and_stale"] = function()
         has(text, "played: <not_collected: no TIME_PLAYED_MSG received this session")
         has(text, "played refresh: use /fce played or /played, then export again")
         -- A stored snapshot from an earlier session is printed as stale, never as live.
-        Addon:Persist("played", { total = 90061, level = 3600 })
+        WithGlobals({ GetServerTime = function() return 900 end }, function()
+            assert(Addon:Persist("played", { total = 90061, level = 3600 }))
+        end)
         text = render(apis)
         has(text, "played time: [stale snapshot captured")
         has(text, "played total: 1d 1h 1m 1s (90061 seconds)")
@@ -420,4 +423,17 @@ Tests["collector.character.forever_unit_stat_posbuff_and_ranged_haste"] = functi
         has(text, "agility: effective=62 base=52 posBuff=+10 negBuff=0 (raw stat=62)")
         has(text, "haste ranged: UI sum 25.00% / effective multiplicative 26.50% (base 15.00%, quiver 10.00%)")
     end)
+end
+
+Tests["collector.character.offhand_only_when_dual_wielding_is_verified"] = function()
+    local function capture(dual)
+        return render(fullApis({ IsDualWielding = dual, UnitDamage = function() return 4, 8, 53, 74, 0, 0, 1 end }))
+    end
+    local known, section = capture(function() return false end)
+    assert(not string.find(known, "offhand 53-74", 1, true))
+    assert(section.stats.meleeDamage.values[3] == 53, "raw tuple remains in diagnostics")
+    has(capture(function() return true end), "offhand 53-74")
+    local unknown = capture(false)
+    has(unknown, "off-hand applicability: <unsupported")
+    assert(not string.find(unknown, "offhand 53-74", 1, true))
 end

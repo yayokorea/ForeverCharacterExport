@@ -65,11 +65,11 @@ local function mock(overrides)
         C_SpellBook = spellbookApi(items),
         C_Spell = {
             GetSpellCooldown = function(id)
-                if id == 100 then return { startTime = 990, duration = 30, isEnabled = true, modRate = 1 } end
-                if id == 101 then return { startTime = 0, duration = 0, isEnabled = true, modRate = 1 } end
+                if id == 100 then return { startTime = 990, duration = 30, isActive = true, isEnabled = true, modRate = 1 } end
+                if id == 101 then return { startTime = 0, duration = 0, isActive = false, isEnabled = true, modRate = 1 } end
             end,
             GetSpellCharges = function(id)
-                if id == 101 then return { someChargeField = 2, other = 3 } end
+                if id == 101 then return { currentCharges = 2, maxCharges = 3, isActive = true } end
             end,
         },
         GetFlyoutInfo = function(id)
@@ -169,13 +169,13 @@ Tests["collector.planning.normal"] = function()
             -- cooldowns: one active spell, one not-on-cooldown spell with charges, passive/off-spec never checked
             has(text, "Spells checked: 2 | not on cooldown: 1, on cooldown: 1")
             has(text, "Arcane Shot (spellID 100) remaining 20s | total 30s (start 990)")
-            has(text, "Hunter's Mark (spellID 101) not on cooldown | Charge data: {other=3,someChargeField=2}")
+            has(text, "Hunter's Mark (spellID 101) not on cooldown | charges available=2/3 recharging=true")
             lacks(text, "Passive Thing")
             lacks(text, "Off Spec")
-            has(text, "Global cooldowns cannot be identified.")
+            has(text, "Global cooldown identity is unverified")
             -- items (equipped slots only)
             has(text, "Trinket0Slot item 5000 remaining 55s | total 1m 0s (start 995) enableCooldownTimer=true")
-            has(text, "Slots: 19 | empty: 0, unresolved: 17, checked: 2 (not on cooldown: 1, on cooldown: 1")
+            has(text, "Slots: 19 | empty: 0, unresolved: 17, checked: 2 (not on cooldown: 0, on cooldown: 1, timer disabled: 1")
             -- pvp
             has(text, "Rank 3 / season max 10 | points at current rank: 40 / 150")
             has(text, "Weekly rank cap: 6 / last week: 4")
@@ -351,7 +351,7 @@ Tests["collector.planning.unknown_gcd_and_extra_fields_are_shown_not_interpreted
         C_Spell = {
             GetSpellCooldown = function(id)
                 if id == 100 or id == 101 then
-                    return { startTime = 999, duration = 1.5, isEnabled = true, modRate = 1, mysteryFlag = true }
+                    return { startTime = 999, duration = 1.5, isActive = true, isEnabled = true, modRate = 1, mysteryFlag = true }
                 end
             end,
             GetSpellCharges = function() end,
@@ -370,7 +370,7 @@ Tests["collector.planning.cooldown_list_is_capped_with_marker"] = function()
     WithGlobals(mock({
         C_SpellBook = spellbookApi(items),
         C_Spell = {
-            GetSpellCooldown = function() return { startTime = 990, duration = 30, isEnabled = true } end,
+            GetSpellCooldown = function() return { startTime = 990, duration = 30, isActive = true, isEnabled = true } end,
             GetSpellCharges = function() end,
         },
     }), function()
@@ -592,5 +592,39 @@ Tests["collector.planning.dedupes_matching_active_group_and_retains_both_raw_rea
         has(render({ status = "error" }), "Group 1 (active): config 310")
         talents.trees[1].currency = Addon:State("restricted", "combat")
         has(render(talents), "tree 77: spent 5")
+    end)
+end
+
+Tests["collector.planning.server_epoch_not_session_uptime"] = function()
+    WithGlobals(mock({ GetTime = function() return 15 end, GetServerTime = function() return 1700000000 end }),
+        function()
+            local _, section = run()
+            assert(section.pvp.seasonEndsAtServerTime == 1700000000 + 3 * 86400)
+        end)
+    WithGlobals(mock({ GetServerTime = function() return nil end }), function()
+        local text, section = run()
+        assert(section.pvp.seasonEndsAtServerTime == nil)
+        has(text, "Season ends in: 3d"); lacks(text, "estimated from server time")
+    end)
+end
+
+Tests["collector.planning.held_timer_and_readable_charges_do_not_imply_ready"] = function()
+    WithGlobals(mock({ C_Spell = {
+        GetSpellCooldown = function(id)
+            if id == 100 then return FCE_SECRET end
+            return { startTime = 1000, duration = 30, isEnabled = false, isActive = false, isOnGCD = true }
+        end,
+        GetSpellCharges = function(id)
+            return { currentCharges = id == 100 and 1 or 2, maxCharges = 2, isActive = id == 100,
+                cooldownStartTime = 999, cooldownDuration = 3, chargeModRate = 1 }
+        end,
+    } }), function()
+        local text, section = run()
+        local counts = section.cooldowns.spells.counts
+        assert(counts.held == 1 and counts.ready == 0 and counts.active == 0 and counts.restricted == 1)
+        has(text, "Arcane Shot (spellID 100) cooldown unknown: <restricted")
+        has(text, "charges available=1/2 recharging=true")
+        has(text, "on hold (cooldown timer disabled) | charges available=2/2 recharging=false")
+        lacks(text, "isOnGCD=true")
     end)
 end

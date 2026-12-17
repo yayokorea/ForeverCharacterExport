@@ -15,11 +15,31 @@ Addon.order = {
     "legacy", "classstate", "combatdetails", "professions", "spelldetails", "planning",
 }
 
--- collector(self, report) -> raw section table. report.sections holds completed sections from this collection.
+-- collector(self, report, capture) -> raw section table; capture holds transient caches, never exported.
 -- formatter(self, section, out, report) writes the readable text. Direct callers may omit report.
 function Addon:RegisterCollector(name, collector, formatter)
     self.collectors[name] = collector
     self.formatters[name] = formatter
+end
+
+-- Loaded before Compat.lua: even the first RegisterEvent can fail. Never format an opaque error object.
+local function readable(value)
+    if type(issecretvalue) ~= "function" or type(canaccessvalue) ~= "function" then return false end
+    local ok, secret = pcall(issecretvalue, value)
+    if not ok or secret then return false end
+    local checked, allowed = pcall(canaccessvalue, value)
+    return checked and allowed
+end
+
+function Addon:Failure(value)
+    if type(issecretvalue) ~= "function" or type(canaccessvalue) ~= "function" then
+        return { status = "error", reason = "error detail unavailable: access guards missing" }
+    end
+    if not readable(value) then return { status = "restricted", reason = "inaccessible error value" } end
+    if type(value) == "string" and value == "FCE_RESTRICTED" then
+        return { status = "restricted", reason = "API returned a secret or inaccessible value" }
+    end
+    return { status = "error", reason = type(value) == "string" and value or "non-string error" }
 end
 
 -- Event registration. handler(self, event, ...) runs under pcall. Failures are kept in the raw diagnostics.
@@ -33,8 +53,15 @@ function Addon:On(event, handler)
         list = {}
         self.handlers[event] = list
         if frame then
-            local ok, err = pcall(frame.RegisterEvent, frame, event)
-            self.eventStatus[event] = ok and "registered" or ("unavailable: " .. tostring(err))
+            -- SimpleFrameAPIDocumentation.lua (71139): the non-nil boolean return is the registration result.
+            local ok, result = pcall(frame.RegisterEvent, frame, event)
+            if not ok then
+                self.eventStatus[event] = "unavailable: " .. self:Failure(result).reason
+            elseif readable(result) and result == true then
+                self.eventStatus[event] = "registered"
+            else
+                self.eventStatus[event] = "unavailable: registration not confirmed"
+            end
         else
             self.eventStatus[event] = "unavailable: no frame"
         end
@@ -48,7 +75,7 @@ local function dispatch(_, event, ...)
     for _, handler in ipairs(list) do
         local ok, err = pcall(handler, Addon, event, ...)
         if not ok and #Addon.handlerErrors < 20 then
-            Addon.handlerErrors[#Addon.handlerErrors + 1] = event .. ": " .. tostring(err)
+            Addon.handlerErrors[#Addon.handlerErrors + 1] = event .. ": " .. Addon:Failure(err).reason
         end
     end
 end
@@ -75,11 +102,7 @@ Addon:On("ADDON_LOADED", function(self, _, loaded)
     self:InitializeSettings(character, account, legacyCharacter)
 end)
 
--- An explicitly configured collection is used for background exports and leaves /fce last alone.
-function Addon:Collect(trigger, exportOptions)
-    local options = exportOptions or self:SnapshotOptions()
-    local previousOptions = self.collectionOptions
-    self.collectionOptions = options
+local function collect(self, trigger, options)
     local source = type(trigger) == "string" and trigger ~= "" and trigger or "manual command"
     local report = {
         schema = 2,
@@ -93,6 +116,7 @@ function Addon:Collect(trigger, exportOptions)
         options = options,
         scope = {},
     }
+    local capture = { itemFacts = {} }
     report.build = self:Probe("GetBuildInfo")
     for _, name in ipairs(self.order) do
         local collector = self.collectors[name]
@@ -106,14 +130,28 @@ function Addon:Collect(trigger, exportOptions)
         elseif not collector then
             report.sections[name] = self:State("not_collected", "collector not registered")
         else
-            local ok, section = pcall(collector, self, report)
-            if not ok then section = self:Failure(section) end
+            local ok, section = pcall(collector, self, report, capture)
+            if not ok then
+                section = self:Failure(section)
+            elseif type(section) ~= "table" then
+                section = self:State("error", "collector returned no section table")
+            end
             report.sections[name] = section
         end
         report.scope[name] = self:SectionScope(sectionOptions, report.sections[name])
     end
     report.finishedAt = self:Timestamp()
-    self.collectionOptions = previousOptions
+    return report
+end
+
+-- Explicit options leave /fce last alone. Nested/failed collections cannot leak their spell-book cache.
+function Addon:Collect(trigger, exportOptions)
+    local options = exportOptions or self:SnapshotOptions()
+    local previousOptions, previousCache = self.collectionOptions, self.spellBookProbeCache
+    self.collectionOptions, self.spellBookProbeCache = options, {}
+    local ok, report = pcall(collect, self, trigger, options)
+    self.collectionOptions, self.spellBookProbeCache = previousOptions, previousCache
+    if not ok then error(self:Failure(report).reason, 0) end
     if not exportOptions then self.lastReport = report end
     return report
 end

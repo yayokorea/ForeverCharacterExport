@@ -49,7 +49,7 @@ end, function(self, section, out)
         return
     end
     local listed, blizzardLoaded, notLoaded, unreadable = {}, 0, {}, {}
-    local notLoadedTotal, firstUnreadable = 0, nil
+    local notLoadedTotal, firstUnreadable, unknownRunning = 0, nil, {}
     for _, entry in ipairs(section.entries) do
         local name = label(self, self:Val(entry.info, 1))
         local loadedTag = self:Describe(entry.loaded)
@@ -61,7 +61,9 @@ end, function(self, section, out)
                 or "<not_collected: name missing>"
         end
         if state then
-            if isBlizzard(name) then
+            if not name then
+                unknownRunning[#unknownRunning + 1] = entry
+            elseif isBlizzard(name) then
                 blizzardLoaded = blizzardLoaded + 1
             else
                 listed[#listed + 1] = { entry = entry, name = name, state = state }
@@ -73,8 +75,10 @@ end, function(self, section, out)
             notLoadedTotal = notLoadedTotal + 1
         end
     end
-    out:Add("installed: " .. total .. " | running: " .. (#listed + blizzardLoaded) .. " (third-party "
-        .. #listed .. ", Blizzard_* " .. blizzardLoaded .. " collapsed) | not running: " .. notLoadedTotal)
+    out:Add("installed: " .. total .. " | running: " .. (#listed + blizzardLoaded + #unknownRunning) .. " (third-party "
+        .. #listed .. ", Blizzard_* " .. blizzardLoaded .. " collapsed"
+        .. (#unknownRunning > 0 and (", unknown vendor " .. #unknownRunning) or "")
+        .. ") | not running: " .. notLoadedTotal)
     local reasons = {}
     for reason, count in pairs(notLoaded) do reasons[#reasons + 1] = reason .. "=" .. count end
     table.sort(reasons)
@@ -84,6 +88,13 @@ end, function(self, section, out)
     if #unreadable > 0 then
         out:Add("unreadable addon entries: " .. #unreadable .. " (first index " .. unreadable[1] .. "): "
             .. tostring(firstUnreadable))
+    end
+    if #unknownRunning > 0 then
+        out:Add("### Running addons with unknown vendor")
+        for _, entry in ipairs(unknownRunning) do
+            local version = entry.version and label(self, self:Val(entry.version))
+            out:Add("- <index " .. entry.index .. ", name unreadable>" .. (version and (" | " .. version) or ""))
+        end
     end
     if #listed == 0 then
         out:Add("running third-party addons: " .. (#unreadable == 0 and "none" or "none identified"))

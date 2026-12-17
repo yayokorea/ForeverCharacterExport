@@ -26,6 +26,7 @@
 
 - **Access guards:** Values are checked with `issecretvalue` / `canaccessvalue` before inspection. Restricted values are never leaked into output or saved variables.
 - **Projected reads:** `Compat.lua` refuses to copy function or userdata members (depth limit `16`, total value budget `100,000`). Use `ProbeFields` for structs containing mixin methods (e.g., color mixins) and `ProbeListField` for list fields whose rows carry mixin/function fields (e.g., `C_TooltipInfo` lines).
+- **Report-scoped caches:** Collectors receive a shared, transient third argument for item facts. Spell-book slot probes use a separate per-collection cache. Neither is part of the raw report or SavedVariables, and nested collects restore the outer context.
 - **Isolated failures:** Errors in one API call or event handler never abort the rest of the report; handler errors are recorded in raw diagnostics (capped at 20).
 
 ## Report Status Tags and Scope Flags
@@ -39,18 +40,22 @@ Every reported value is either concrete data or an explicit status tag:
 - `<error: ...>` — Exception, unexpected shape, or copy limit exceeded.
 - `[stale snapshot captured ...]` — Persisted snapshot from an earlier capture rather than a live read.
 
+Disabled collectors do not run. The readable report lists switched-off section names once, without empty headings; raw and section diagnostics retain the explicit disabled status. Informational states are separate from missing/invalid reads.
+
 Scope flags (`disabled`, `summary`, `filtered`, `trimmed`) are tracked independently in `report.scope` so reduced detail or caps are never conflated with read failures.
 
 ## SavedVariables and Snapshot Rules
 
 - `ForeverCharacterExportAccountDB` (`schema = 1`): account preset (`compact`, `standard`, `full`), account-level section overrides, UI locale preference (`nil` follows client locale), the opt-in `autoSave` setting, and `characterSnapshots` keyed by player GUID. Each entry contains the character name and realm when available, server capture epoch, and the complete formatted Full report.
 - `ForeverCharacterExportDB` (`schema = 2`): per-character overrides, migration state, window/minimap/UI preferences, and character snapshots.
+- A Custom configuration is kept independently at account and per-character scope when switching to a built-in preset. The Results quick preset previews a report without changing saved settings. The displayed and exported preset choice belongs to that capture, so subsequent edits do not rewrite what `/fce last` reports.
 
 Snapshot persistence rules:
 
 1. The per-character collector cache persists UI-gated or event-only data (bank, flight paths, professions, played time). Bank captures include item tooltips even when the current report uses Summary mode.
 2. Always label restored snapshots as stale with capture timestamp and age.
 3. Never silently substitute a saved snapshot when a live read fails; when a UI (such as the bank) is open, report the live read explicitly.
-4. Sanitize snapshots through the access guard before writing; if sanitization fails, preserve the previous snapshot.
+4. Sanitize snapshots through the access guard before writing; if sanitization fails, the clock is invalid (not a positive finite integer), or the new capture predates the previous one, preserve the previous snapshot.
 5. `/fce last` (`Addon.lastReport`) lives in session memory only and clears on `/reload` or relog.
 6. Opt-in account exports collect a fresh Full report on `PLAYER_LOGOUT`, which also runs on `/reload`. WoW writes the account SavedVariables file. The background collection uses the Full preset independent of section overrides and preserves the session report used by `/fce last`.
+7. A whole critical character/equipment collection or formatter failure does not replace the last good account report. With a readable player GUID and valid server epoch, `characterSnapshotAttempts[guid] = {capturedAt = epoch, status = "error"}` records the latest failure without a second report. A successful save clears that character’s failure. Individual restricted values, confirmed empty slots, and closed UIs do not disqualify a report. Without a trustworthy GUID/time no attempt or snapshot is written.

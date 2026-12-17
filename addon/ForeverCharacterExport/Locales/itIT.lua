@@ -101,7 +101,8 @@ Addon:RegisterLocale("itIT", {
     ["detail_tip.skills.full"] = "Riepilogo + sotto-abilità delle professioni",
     ["detail_tip.legacy.summary"] = "Percorso ricompense, alberi e fino a 80 sfide senza descrizioni",
     ["detail_tip.legacy.full"] = "Fino a 400 sfide con descrizioni complete",
-    ["detail_tip.legacy.relevant"] = "Solo sfide completate o in corso (nasconde non iniziate)",
+    ["detail_tip.legacy.relevant"] = "Nasconde solo le sfide che risultano non iniziate. I progressi sconosciuti "
+        .. "restano visibili.",
     ["detail_tip.legacy.all"] = "Include anche sfide non ancora iniziate",
     ["detail_tip.spelldetails.summary"] = "Fino a 10 incantesimi (attivi prima), 1 riga senza descrizioni",
     ["detail_tip.spelldetails.full"] = "Fino a 250 incantesimi con descrizioni complete",
@@ -161,7 +162,8 @@ Addon:RegisterLocale("itIT", {
     ["age.range"] = "%s-%s",
     ["action.bank"] = "Apri la banca e ripeti l'esportazione.",
     ["action.flight"] = "Apri la mappa presso un maestro di volo e ripeti l'esportazione.",
-    ["action.legacy"] = "Apri Sfide eredità (ricerca vuota) ed esporta di nuovo quando appare la lista.",
+    ["action.legacy"] = "Se necessario, apri le sfide retaggio, controlla il filtro ed esporta di nuovo quando "
+        .. "compaiono i risultati.",
     ["action.recipe_open"] = "Apri la finestra di produzione per %s e ripeti l'esportazione.",
     ["action.recipe_filter"] = "Rimuovi i filtri di produzione per %s e ripeti l'esportazione.",
     ["action.combined"] = "%s %s",
@@ -169,8 +171,8 @@ Addon:RegisterLocale("itIT", {
         .. "di nuovo per aggiornare.",
     ["reason.bank_snapshot_unread"] = "La lettura attuale non ha letto borse banca; uso la cattura salvata.",
     ["reason.flight_snapshot"] = "Uso catture salvate dei percorsi di volo. Gli orari variano per mappa.",
-    ["reason.legacy_open_window"] = "La ricerca Blizzard non restituisce risultati a finestra chiusa. Apri Sfide "
-        .. "eredità (ricerca vuota) ed esporta di nuovo.",
+    ["reason.legacy_open_window"] = "Blizzard non ha restituito sfide. L'elenco potrebbe essere filtrato o ancora "
+        .. "in caricamento.",
     ["reason.legacy_locked"] = "Il Retaggio è bloccato al livello di fama 0; i risultati di"
         .. " ricerca delle sfide non sono disponibili finché non viene sbloccato.",
     ["reason.recipe_snapshot"] = "La finestra professione è chiusa; uso le ricette apprese salvate. Apri una "
@@ -192,8 +194,10 @@ Addon:RegisterLocale("itIT", {
     ["tooltip.summary_strip"] = "Clicca per controllare lo stato per sezione",
     ["tooltip.settings_scope_account"] = "Modifica le impostazioni dell’account ereditate dai personaggi.",
     ["tooltip.settings_scope_character"] = "Modifica questo personaggio. Sinc. cancella le modifiche locali.",
-    ["tooltip.sync_char"] = "Cancella tutte le modifiche del personaggio e segui l'account.",
-    ["tooltip.reset_acc"] = "Cancella tutte le modifiche dell'account e ripristina il profilo.",
+    ["tooltip.sync_char"] = "Dopo la conferma, elimina le impostazioni personalizzate di questo personaggio e usa "
+        .. "quelle dell'account.",
+    ["tooltip.reset_acc"] = "Dopo la conferma, elimina le impostazioni personalizzate dell'account e ripristina il "
+        .. "preset di base.",
     ["tooltip.preset_compact"] = "Solo 8 sezioni principali in Riepilogo (output più breve).",
     ["tooltip.preset_standard"] = "21 sezioni in Riepilogo; Professioni +Reagenti (15); Eredità rilevante.",
     ["tooltip.preset_full"] = "21 sezioni Completo; tutte le missioni; 250 incantesimi; 200 ricette.",
@@ -265,12 +269,13 @@ Comandi alternativi: /charexport, /fce all (esporta), /fce window, /fce toggle]]
     ["prefs.reset_window_desc"] = "Ripristina le dimensioni predefinite (920x600) al centro.",
     ["prefs.autosave_title"] = "Esportazione account",
     ["prefs.autosave_row"] = "Salva alla disconnessione o al ricaricamento",
-    ["prefs.autosave_desc"] = "Salva un rapporto completo per ogni personaggio. Disattivando l'opzione, i rapporti"
-        .. " esistenti vengono conservati.",
+    ["prefs.autosave_desc"] = "Prima di condividere: il file dell'account contiene GUID, nome, reame e rapporto "
+        .. "completo di ogni personaggio salvato, incluse le sezioni disattivate. Disattivare non cancella i "
+        .. "rapporti.",
     ["prefs.autosave_status"] = "Personaggi salvati: %d / Ultima acquisizione (ora locale): %s",
     ["prefs.autosave_empty"] = "Personaggi salvati: 0. Nessun rapporto disponibile.",
     ["prefs.autosave_unreadable"] = "Impossibile leggere alcuni dati dei rapporti dell'account.",
-    ["prefs.autosave_file"] = "File da caricare (nella cartella di WoW Forever):\n%s",
+    ["prefs.autosave_file"] = "File dell'account (dalla cartella di WoW Forever):\n%s",
     ["prefs.autosave_on"] = "Sì",
     ["prefs.autosave_off"] = "No",
     ["prefs.diag_title"] = "Supporto e diagnostica (Dati grezzi)",
@@ -283,7 +288,7 @@ Comandi alternativi: /charexport, /fce all (esporta), /fce window, /fce toggle]]
     ["tooltip.side_rail"] = "Mostra o nasconde il pannello Acquisizione rapida e Ambito.",
     ["tooltip.select"] = "Seleziona tutto il testo del report per copiarlo con Ctrl+C.",
     ["tooltip.refresh"] = "Raccoglie i dati aggiornati del personaggio e ricrea il report.",
-    ["tooltip.qc_legacy"] = "Apre le Sfide Legacy per caricare i risultati di ricerca Blizzard.",
+    ["tooltip.qc_legacy"] = "Apri le sfide retaggio senza modificare il filtro di ricerca.",
     ["tooltip.qc_prof"] = "Apre la finestra di creazione di questa professione per le ricette.",
     ["rail.quick_capture"] = "Acquisizione rapida",
     ["rail.combat_lock"] = "Bloccato in combattimento",
@@ -304,12 +309,20 @@ Comandi alternativi: /charexport, /fce all (esporta), /fce window, /fce toggle]]
     ["rail.bank_open"] = "Banca: Aperta ora",
     ["rail.bank_saved"] = "Banca: Salvata (%s)",
     ["rail.bank_missing"] = "Banca: Visita un banchiere",
-    ["rail.flight_saved"] = "Voli: Salvati (%s)",
+    ["rail.flight_saved"] = "Rotte di volo: ultima acquisizione (%s)",
     ["rail.flight_missing"] = "Voli: Visita un maestro di volo",
     ["rail.export_scope"] = "Ambito esportazione",
     ["rail.manage_sections"] = "Sezioni ->",
     ["footer.ready"] = "Pronto - %s (%d/%d)",
-    ["footer.new_data"] = "Nuovi dati - selezione mantenuta",
+    ["footer.new_data"] = "Nuova acquisizione disponibile",
     ["footer.last_snapshot"] = "Istantanea precedente della sessione",
     ["sections.timeline"] = "Stato dell'ultimo report - Modifiche attive dal prossimo report",
+    ["preset.custom"] = "Personale",
+    ["tooltip.preset_custom"] = "Usa le sezioni personalizzate salvate e il loro preset di base.",
+    ["tooltip.preview_preset"] = "In Risultati cambia solo il rapporto manuale, non le impostazioni.",
+    ["btn.confirm_reset"] = "Conferma",
+    ["prefs.autosave_failed"] = "Ultima acquisizione non riuscita (ora locale): %s. I rapporti precedenti restano "
+        .. "disponibili.",
+    ["status.legacy_no_results"] = "Nessun risultato",
+    ["btn.clear_custom"] = "Elimina il preset personale",
 })

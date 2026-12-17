@@ -1,17 +1,17 @@
 local _, Addon = ...
 
 -- Action bar section: which spell / item / macro sits in every action slot, plus the pet bar.
--- Evidence (paths under references/upstream/Interface/AddOns/):
+-- Evidence (paths under references/upstream-71139/Interface/AddOns/):
 --  * GetPetActionInfo(i) -> name, texture, isToken, isActive, autoCastAllowed, autoCastEnabled, spellID
 --    (Blizzard_ActionBar/Shared/PetActionBar.lua:110,354,370). NUM_PET_ACTION_SLOTS = 10 (:1). A nil first return
 --    means "no action" (PetActionButtonMixin:HasAction, :348-349). When isToken is true, name/texture are global
 --    string names that the UI resolves through _G (:371-376).
 --  * C_ActionBar.GetActionBarPage() (Blizzard_ChatFrameBase/Shared/SlashCommands.lua:467).
 --  * C_Spell.GetSpellName (SpellDocumentation.lua:518), C_Item.GetItemNameByID (ItemDocumentation.lua:846).
---  * NO SOURCE in the mirror: HasAction(slot), GetActionInfo(slot) -> actionType, id, subType, GetMacroInfo(index)
---    and the 120-slot range. They are the long-standing client globals; every read goes through Probe, so a
---    missing or different function shows up as <unsupported>/<error>, never as an empty bar. In-game verification
---    is pending (docs/game-validation.md).
+--  * C_ActionBar.HasAction(slot) -> bool: ActionBarFrameDocumentation.lua:467. Deprecated_ActionBar.lua
+--    wraps it as HasAction. GetActionInfo(slot) -> kind, id, subType: ActionButton.lua:958.
+--    120 slots is the configured scan window, not a verified client-wide maximum.
+--  * C_ActionBar.GetActionText(slot): ActionBarFrameDocumentation.lua:253, ActionButton.lua:626.
 --  * Which slot range belongs to which on-screen bar is NOT verified, so slots are grouped by 12 only.
 
 local SLOTS = 120
@@ -24,22 +24,28 @@ local function noValue(result)
 end
 
 -- The id is resolved to a name only for the three kinds whose lookup is known; others keep the raw id.
-local function nameProbe(self, kind, id)
+local function nameProbe(self, kind, id, slot)
+    if kind == "macro" then
+        return self:Probe("C_ActionBar.GetActionText", slot) -- label only; never request macro contents
+    end
     if type(id) ~= "number" then return nil end
     if kind == "spell" then
         return self:Probe("C_Spell.GetSpellName", id)
     elseif kind == "item" then
         return self:Probe("C_Item.GetItemNameByID", id)
-    elseif kind == "macro" then
-        return self:Probe("GetMacroInfo", id)
     end
 end
 
 local function collectSlots(self, section)
-    local slots = { entries = {}, okReads = 0, emptyByNil = 0 }
+    local slots = { entries = {}, okReads = 0, unresolvedByNil = 0 }
+    local hasAPI = "C_ActionBar.HasAction"
     section.slots = slots
     for slot = 1, SLOTS do
-        local has = self:Probe("HasAction", slot)
+        local has = self:Probe(hasAPI, slot)
+        if slot == 1 and has.status == "unsupported" then
+            hasAPI = "HasAction"
+            has = self:Probe(hasAPI, slot)
+        end
         local filled = false
         local info
         if has.status == "ok" then
@@ -47,12 +53,12 @@ local function collectSlots(self, section)
             filled = has.values[1] ~= false and has.values[1] ~= nil
             if filled then info = self:Probe("GetActionInfo", slot) end
         elseif noValue(has) then
-            -- HasAction answered nil: ask GetActionInfo; nil from both is read as an empty slot (noted in output).
+            -- Neither an absent flag nor two nil replies prove an empty slot.
             info = self:Probe("GetActionInfo", slot)
             if info.status == "ok" then
                 filled = true
             elseif noValue(info) then
-                slots.emptyByNil = slots.emptyByNil + 1
+                slots.unresolvedByNil = slots.unresolvedByNil + 1
                 info = nil
             end
         else
@@ -64,9 +70,9 @@ local function collectSlots(self, section)
             end
         end
         if filled or (info and info.status ~= "ok") then
-            local entry = { slot = slot, info = info }
+            local entry = { slot = slot, info = info, occupied = filled }
             if info.status == "ok" then
-                entry.name = nameProbe(self, info.values[1], info.values[2])
+                entry.name = nameProbe(self, info.values[1], info.values[2], slot)
             end
             slots.entries[#slots.entries + 1] = entry
         end
@@ -124,20 +130,22 @@ local function formatSlots(self, section, out)
     out:Add("### Action slots (1-" .. SLOTS .. "; only slots holding an action are listed)")
     out:Result("current action bar page", section.page)
     local byGroup, counts, filled = {}, {}, 0
+    local partial = slots.unresolvedByNil > 0
     for _, entry in ipairs(slots.entries) do
         local group = math.floor((entry.slot - 1) / GROUP)
         byGroup[group] = byGroup[group] or {}
         byGroup[group][#byGroup[group] + 1] = entry
         local kind = entry.info and entry.info.status == "ok" and entry.info.values[1]
+        if entry.occupied then filled = filled + 1 else partial = true end
         if kind then
-            filled = filled + 1
             counts[kind] = (counts[kind] or 0) + 1
         end
     end
     local parts = {}
     for kind, count in pairs(counts) do parts[#parts + 1] = tostring(kind) .. " " .. count end
     table.sort(parts)
-    out:Add("filled slots: " .. filled .. (#parts > 0 and (" (" .. table.concat(parts, ", ") .. ")") or ""))
+    out:Add((partial and "filled slots (known; total unknown): " or "filled slots: ") .. filled
+        .. (#parts > 0 and (" (" .. table.concat(parts, ", ") .. ")") or ""))
     local groups = {}
     for group in pairs(byGroup) do groups[#groups + 1] = group end
     table.sort(groups)
@@ -149,9 +157,9 @@ local function formatSlots(self, section, out)
         out:Add("incomplete: sweep stopped at slot " .. slots.stoppedAt .. " because HasAction is unsupported; "
             .. "the rest is NOT proof of empty slots")
     end
-    if slots.emptyByNil > 0 then
-        out:Add("note: " .. slots.emptyByNil .. " slots where HasAction and GetActionInfo both returned no value "
-            .. "are read as empty (the nil contract is not documented in the source mirror)")
+    if slots.unresolvedByNil > 0 then
+        out:Add("note: " .. slots.unresolvedByNil .. " slots where HasAction and GetActionInfo both returned no value "
+            .. "are unresolved, not counted as confirmed empty")
     end
 end
 

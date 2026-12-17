@@ -135,7 +135,9 @@ Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
                 end
                 assert(Addon.window == frame and Addon.lastReport == report)
                 assert(Addon.ui.sectionsTab.text == locale["tab.sections"], code .. " sections tab")
-                assert(Addon.ui.rows.flightpaths.label == locale["section.flightpaths"], code .. " flight paths label")
+                Addon:ShowWindow("sections")
+                assert(Addon.ui.rows.flightpaths.labelWidget:GetText() == locale["section.flightpaths"],
+                    code .. " flight paths label")
                 assert(Addon.ui.rows.bank.status.text == locale["status.bank_missing"], code .. " bank status")
                 assert(Addon.ui.rows.bank.reason:find(string.format(locale["scope.label"], locale["scope.summary"]),
                     1, true), code .. " bank scope")
@@ -145,6 +147,7 @@ Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
                 local actions = Addon:NeedsAction(report)
                 assert(#actions == 2 and actions[1] == locale["action.bank"]
                     and actions[2] == locale["action.flight"], code .. " collection actions")
+                Addon:ShowWindow("result")
                 assert(Addon.ui.worldBank.text == locale["rail.bank_missing"], code .. " rail bank status")
                 assert(Addon.ui.worldFlight.text == locale["rail.flight_missing"], code .. " rail flight status")
                 assert(Addon:Report(report, false) == baseline, code .. " changed the default English report")
@@ -152,4 +155,21 @@ Tests["locales.localized_ui_and_collectors_keep_report_english"] = function()
             end)
         end
     end)
+end
+
+Tests["locales.account_sharing_and_preset_copy_describe_actual_scope"] = function()
+    local ko, en = translations("koKR"), translations("enUS")
+    for _, code in ipairs(locales) do
+        local t = translations(code)
+        assert(t["prefs.autosave_desc"]:find("GUID", 1, true), code .. " should identify the shared identifiers")
+        assert(t["prefs.autosave_file"]:find("%s", 1, true))
+        for _, key in ipairs({ "prefs.autosave_failed", "btn.confirm_reset", "tooltip.preview_preset",
+            "tooltip.preset_custom", "preset.custom", "status.legacy_no_results" }) do
+            assert(t[key] and t[key] ~= "", code .. " " .. key)
+        end
+    end
+    assert(ko["tooltip.preset_standard"]:find("도안 최대 15개", 1, true))
+    assert(ko["tooltip.preset_full"]:find("도안 최대 200개", 1, true))
+    assert(ko["detail_tip.legacy.relevant"]:find("알 수 없는", 1, true))
+    assert(not en["reason.legacy_open_window"]:find("closed", 1, true))
 end

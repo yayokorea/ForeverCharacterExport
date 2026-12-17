@@ -226,3 +226,30 @@ Tests["collector.bank.events.broad_callback_from_closed_bank_cannot_read_reopene
         assert(reads[6001] == before, "stale broad callback read a different bank session")
     end)
 end
+
+Tests["collector.bank.events.numeric_update_rechecks_partial_text_even_after_success"] = function()
+    local tip = { key = 777, ready = "Early name only" }
+    local state = { tips = { [6001] = tip } }
+    bankTest(state, function(settle, timers, reads, tabReads)
+        fire("BANKFRAME_OPENED")
+        local first = assert(Addon:Persisted("bank"))
+        local before, account = tabReads(), reads[15001]
+        fire("TOOLTIP_DATA_UPDATE")
+        fire("TOOLTIP_DATA_UPDATE", 776)
+        assert(#timers == 0)
+        tip.ready, state.now = "Name and updated item detail", 200
+        for _ = 1, 20 do fire("TOOLTIP_DATA_UPDATE", 777) end
+        assert(#timers == 1)
+        settle()
+        local after = Addon:Persisted("bank")
+        local detail = after.data.types[1].tabs[1].items[1].details.tooltip
+        assert(after ~= first and after.capturedAt == first.capturedAt)
+        assert(detail.observedAt == 200 and detail.text == tip.ready and not detail.slotDataInstanceID)
+        assert(first.data.types[1].tabs[1].items[1].details.tooltip.text == "Early name only")
+        assert(tabReads() == before and reads[15001] == account and reads[6001] == 2)
+        fire("TOOLTIP_DATA_UPDATE", 777)
+        fire("BANKFRAME_CLOSED")
+        settle()
+        assert(reads[6001] == 2)
+    end)
+end

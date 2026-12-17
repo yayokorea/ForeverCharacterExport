@@ -3,10 +3,8 @@ local _, Addon = ...
 -- Professions collector: live crafting detail and persisted observations of learned recipes. Both use the
 -- crafting window's read-only APIs. The existing `skills` section owns skill levels.
 --
--- Evidence. The brief named references/upstream, but the TradeSkill declarations and Blizzard_Professions* are NOT
--- stored there (only PaperDollFrame.lua:2133 uses C_TradeSkillUI). They are in the research cache
--- dev/.tools/forever-research/Interface/AddOns/ (same pinned commit eac30af597e5aaa43a60f6675ef5fdcea100375f,
--- docs/collection-expansion-research.md "U" sources). Paths below are relative to that Interface/AddOns/ folder:
+-- Build 71139 evidence.
+-- Paths below are relative to references/upstream-71139/Interface/AddOns/.
 --   Doc = Blizzard_APIDocumentationGenerated/TradeSkillUIDocumentation.lua   (retail superset: not proof of Forever)
 --   Types = Blizzard_APIDocumentationGenerated/TradeSkillUITypesDocumentation.lua
 --   PRO = Blizzard_ProfessionsTemplates/Blizzard_Professions.lua
@@ -235,6 +233,12 @@ local function recipeSearchActive()
     return ProfessionsFrame.CraftingPage.RecipeList.SearchBox:HasText()
 end
 
+local function searchBoxState(self)
+    local ok, value = pcall(recipeSearchActive)
+    if ok then ok, value = self:Sanitize(value) end
+    if ok and type(value) == "boolean" then return value end
+end
+
 local function snapshotFilterBlock(self)
     local filters = readFilters(self)
     for _, spec in ipairs(FILTER_APIS) do
@@ -246,9 +250,8 @@ local function snapshotFilterBlock(self)
             if value ~= expected then return "active_filter", key end
         end
     end
-    local ok, active = pcall(recipeSearchActive)
-    if ok then ok, active = self:Sanitize(active) end
-    if not ok or type(active) ~= "boolean" then return "unreadable_filter", "searchBox" end
+    local active = searchBoxState(self)
+    if active == nil then return "unreadable_filter", "searchBox" end
     if active then return "active_filter", "searchBox" end
 
     local count = self:Val(self:Probe("C_PetJournal.GetNumPetSources"))
@@ -295,9 +298,7 @@ local function scanLearnedRecipes(self, skillLineID)
             end
         end
     end
-    if learned == 0 then
-        return nil, next(observations) and "no_learned_observed" or "no_matching_recipes"
-    end
+    if not next(observations) then return nil, "no_matching_recipes" end
     return observations, learned
 end
 
@@ -313,15 +314,34 @@ local function saveLearnedRecipes(self, prof, name, observations, observedCount)
     local entries = {}
     for id, entry in pairs(saved and saved.data or {}) do entries[id] = entry end
     local previous = entries[prof.effectiveId]
-    local recipes, retainedCount = {}, 0
+    local recipes, retainedCount, removed = {}, 0, false
+    local changed = not previous or previous.name ~= name or previous.skillLineID ~= prof.skillLineId
+        or previous.observedCount ~= observedCount
+    local prior = {}
     for _, recipe in ipairs(previous and previous.recipes or {}) do
+        prior[recipe.id] = recipe
         if observations[recipe.id] == nil then
-            recipes[#recipes + 1] = recipe
+            -- Legacy entries with mixed retained/current rows have no reliable per-row date.
+            recipes[#recipes + 1] = { id = recipe.id, name = recipe.name, retained = true,
+                observedAt = recipe.observedAt or (previous.retainedCount == 0 and previous.capturedAt or nil) }
             retainedCount = retainedCount + 1
+            if not recipe.retained then changed = true end
+        elseif observations[recipe.id] == false then
+            removed = true
         end
     end
-    for _, recipe in pairs(observations) do
-        if recipe then recipes[#recipes + 1] = recipe end
+    if observedCount == 0 and not removed then return "no_learned_observed" end
+    for id, recipe in pairs(observations) do
+        if recipe then
+            local old = prior[id]
+            if not old or old.name ~= recipe.name or old.retained or not old.observedAt then changed = true end
+            recipe.observedAt = capturedAt
+            recipes[#recipes + 1] = recipe
+        end
+    end
+    -- A repeated notification in the same open window isn't a new observation worth saving.
+    if not changed and not removed and self.tradeSkillWindow.savedProfession == prof.effectiveId then
+        return "saved"
     end
     table.sort(recipes, function(a, b) return a.id < b.id end)
     entries[prof.effectiveId] = {
@@ -329,16 +349,17 @@ local function saveLearnedRecipes(self, prof, name, observations, observedCount)
         skillLineID = prof.skillLineId, observedCount = observedCount, retainedCount = retainedCount,
     }
     if not self:Persist(SNAPSHOT_KEY, entries) then return "save_failed" end
+    self.tradeSkillWindow.savedProfession = prof.effectiveId
     return "saved"
 end
 
 local function captureLearnedRecipes(self, event)
     local window = self.tradeSkillWindow
-    if not window or not window.open or not self:IsSectionEnabled("professions")
+    if not window or not window.open
         or type(self.db) ~= "table" or type(self.db.snapshots) ~= "table" then return end
 
     local prof = readProfession(self)
-    local scan = { event = event, professionID = prof.effectiveId }
+    local scan = { event = event, professionID = prof.effectiveId, skillLineID = prof.skillLineId }
     window.lastScan = scan
     local base = infoTable(self, prof.base)
     local child = infoTable(self, prof.child)
@@ -363,6 +384,7 @@ local function captureLearnedRecipes(self, event)
     local observations, countOrReason = scanLearnedRecipes(self, prof.skillLineId)
     if observations then
         scan.result = saveLearnedRecipes(self, prof, name, observations, countOrReason)
+        if countOrReason == 0 then scan.observedCount = 0 end
         if scan.result == "saved" then
             self.sessionProfessionsCaptured = self.sessionProfessionsCaptured or {}
             self.sessionProfessionsCaptured[prof.effectiveId] = self:Now() or true
@@ -373,15 +395,48 @@ local function captureLearnedRecipes(self, event)
     end
 end
 
+-- Capture the leading event immediately (even if the player closes right away), then collapse a
+-- same-frame burst into one trailing read of the latest state. Never run a callback after close/reopen.
+-- luacheck: read globals C_Timer
+local function recipeUpdate(self, event)
+    local window = self.tradeSkillWindow
+    if not window or not window.open then return end
+    if window.reading then return end
+    if window.queued then window.trailing = event; return end
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        window.queued = true
+        C_Timer.After(0, function()
+            if self.tradeSkillWindow ~= window or not window.open then return end
+            local trailing = window.trailing
+            window.queued, window.trailing = nil, nil
+            if trailing then recipeUpdate(self, trailing) end
+        end)
+    end
+    window.reading = true
+    local ok, err = pcall(captureLearnedRecipes, self, event)
+    window.reading = nil
+    if not ok then window.lastScan = { event = event, result = "capture_failed", failure = self:Failure(err) } end
+end
+
 Addon:On("TRADE_SKILL_SHOW", function(self, event)
-    self.tradeSkillWindow = { open = true, event = event, at = self:Now() }
-    captureLearnedRecipes(self, event)
+    local window = self.tradeSkillWindow
+    if window and window.reading then return end
+    local replace = not window or not window.open
+    if not replace and window.queued and window.lastScan then
+        -- SHOW also occurs when switching directly between professions. Don't postpone the new
+        -- profession's first observation until a timer that could run after CLOSE.
+        local prof = readProfession(self)
+        replace = prof.effectiveId ~= window.lastScan.professionID or prof.skillLineId ~= window.lastScan.skillLineID
+    end
+    if replace then self.tradeSkillWindow = { open = true, event = event, at = self:Now() } end
+    recipeUpdate(self, event)
 end)
-Addon:On("TRADE_SKILL_LIST_UPDATE", captureLearnedRecipes)
-Addon:On("NEW_RECIPE_LEARNED", captureLearnedRecipes) -- also observed by the schematic form (FORM:81,216)
+Addon:On("TRADE_SKILL_LIST_UPDATE", recipeUpdate)
+Addon:On("NEW_RECIPE_LEARNED", recipeUpdate) -- also observed by the schematic form (FORM:81,216)
 Addon:On("TRADE_SKILL_CLOSE", function(self, event)
     local prior = self.tradeSkillWindow
-    self.tradeSkillWindow = { open = false, event = event, at = self:Now(), lastScan = prior and prior.lastScan }
+    self.tradeSkillWindow = { open = false, event = event, at = self:Now(), lastScan = prior and prior.lastScan,
+        finalUpdate = prior and prior.trailing }
 end)
 
 -- Use the same spellbook test as Camelot's craft tabs. GetProfessions return slots can have nil gaps.
@@ -431,6 +486,7 @@ local function learnedRecipesSection(self)
         entries = entries, expected = expected, expectedCoverage = expectedCoverage,
         coverage = "observational", confirmation = "client_learned",
         lastScan = self.tradeSkillWindow and self.tradeSkillWindow.lastScan,
+        finalUpdate = self.tradeSkillWindow and self.tradeSkillWindow.finalUpdate,
     }
 end
 
@@ -466,7 +522,14 @@ local function writeLearnedRecipes(self, learned, out)
             .. " | skill line " .. entry.skillLineID .. " | observed this scan: " .. entry.observedCount
             .. " | retained from earlier scans: " .. entry.retainedCount)
         for _, recipe in ipairs(entry.recipes) do
-            out:Add("- [recipeID " .. recipe.id .. "] " .. self:Fmt(recipe.name))
+            local history = ""
+            if recipe.retained then
+                history = " | earlier observation | last observed: "
+                    .. (recipe.observedAt and self:Date(recipe.observedAt) or "unknown (legacy snapshot)")
+            elseif not recipe.observedAt and (entry.retainedCount or 0) > 0 then
+                history = " | last observed: unknown (legacy snapshot)"
+            end
+            out:Add("- [recipeID " .. recipe.id .. "] " .. self:Fmt(recipe.name) .. history)
         end
     end
     out:Add("Craftable profession slot check: " .. learned.expectedCoverage
@@ -476,6 +539,10 @@ local function writeLearnedRecipes(self, learned, out)
             out:Add("- " .. self:Fmt(line.name) .. " (professionID " .. line.professionID
                 .. "): <not_collected: no snapshot saved. Open the crafting window>")
         end
+    end
+    if learned.finalUpdate then
+        out:Add("The crafting window closed before the final " .. learned.finalUpdate
+            .. " could be verified. Earlier observations are not refreshed.")
     end
     if learned.lastScan then
         local scan = learned.lastScan
@@ -492,8 +559,9 @@ end
 local function skillLineMode(self, filters, source)
     local text = self:Val(filters.textFilter, 1)
     local npc = self:Val(source.npc, 1)
-    if (type(text) == "string" and text ~= "") or npc == true then return "not_applied" end
-    if type(text) == "string" and npc == false then return "applied" end
+    local search = searchBoxState(self)
+    if search == true or (type(text) == "string" and text ~= "") or npc == true then return "not_applied" end
+    if search == false and npc == false and type(text) == "string" then return "applied" end
     return "unknown"
 end
 

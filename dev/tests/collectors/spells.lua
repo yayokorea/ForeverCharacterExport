@@ -97,7 +97,7 @@ Tests["collector.spells.multi_rank_summary_and_no_future_note"] = function()
     WithGlobals(fixture({ items = items, lines = lines, itemInfo = function(slot) return items[slot] end }), function()
         local text = run()
         has(text, "spell summary: 2 distinct spell names across 3 listed spell entries (1 with multiple ranks)")
-        has(text, "not yet learned: none in top-level spellbook (unlearned flyout spells appear under Planning)")
+        has(text, "not yet learned: none in scanned top-level skill lines (flyouts under Planning; hidden/off-spec excluded)")
     end)
 end
 
@@ -168,6 +168,7 @@ Tests["collector.spells.restricted_item_does_not_erase_others"] = function()
     WithGlobals(mocks, function()
         local text = run()
         has(text, "unreadable slots: 3")
+        has(text, "incomplete scan, other entries unknown")
         has(text, "slot 2 <restricted")
         has(text, "slot 4 <error: item boom [C_SpellBook.GetSpellBookItemInfo]>")
         has(text, "slot 5 <not_collected")
@@ -192,6 +193,8 @@ Tests["collector.spells.failed_skill_line_does_not_erase_others"] = function()
         has(text, "Mount Up(Rank 2,id=1)")
         has(text, "### skill line 2: <error: skill line has unusable itemIndexOffset/numSpellBookItems")
         has(text, "### skill line 3: <not_collected")
+        has(text, "incomplete scan, other entries unknown")
+        lacks(text, "not yet learned: none in scanned")
     end)
 end
 
@@ -202,4 +205,28 @@ Tests["collector.spells.uncached_name_keeps_id"] = function()
         local text = run()
         has(text, "<not_collected: name not cached>(id=55)")
     end)
+end
+
+Tests["collector.spells.shared_probe_cache_keys_banks_and_failures"] = function()
+    local addon, calls = AddonUnderTest, 0
+    local old = addon.spellBookProbeCache
+    local ok, err = pcall(function()
+        WithGlobals({ C_SpellBook = { GetSpellBookItemInfo = function(slot, bank)
+            calls = calls + 1
+            if bank == 1 then return FCE_SECRET end
+            return { spellID = slot + calls }
+        end } }, function()
+            addon.spellBookProbeCache = {}
+            assert(addon:Val(addon:ProbeSpellBookItemInfo(1, 0)).spellID == 2)
+            assert(addon:ProbeSpellBookItemInfo(1, 1).status == "restricted")
+            assert(addon:ProbeSpellBookItemInfo(1, 1).status == "restricted")
+            assert(addon:Val(addon:ProbeSpellBookItemInfo(1, 0)).spellID == 2)
+            assert(calls == 2)
+            addon.spellBookProbeCache = nil
+            assert(addon:Val(addon:ProbeSpellBookItemInfo(1, 0)).spellID == 4)
+            assert(addon:Val(addon:ProbeSpellBookItemInfo(1, 0)).spellID == 5)
+        end)
+    end)
+    addon.spellBookProbeCache = old
+    assert(ok, err)
 end

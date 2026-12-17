@@ -1,14 +1,16 @@
 local _, Addon = ...
 
 -- Shared collector settings contract:
---   GetSectionOptions(name) -> { enabled, detail, maxRecipes?, legacyFilter? }
+--   GetSectionOptions(name) -> { enabled, detail?, maxRecipes?, legacyFilter?, includeUninvested? }
 --   SetSectionOption(name, key, value [, scope]) defaults to account. Account nil inherits the account preset.
 --   SetCharacterSectionOption(name, key, value) writes a character override. nil inherits the account options.
 --   HasSectionOverride and ResetSectionOptions act on "account" (default) or "character".
 --   detail = "summary"|"full" for detailSections, or "summary"|"reagents" for Professions.
 --   maxRecipes is 1..200 for Professions. legacyFilter = "relevant"|"all" for Legacy.
 --   IsSectionEnabled, IsDetailFull, ProfessionSettings (maxRecipes, detail), and GetLegacyFilter are shortcuts.
---   SnapshotOptions() records the account preset, optional characterPreset, and effective sections[name].
+--   SnapshotOptions() records choice, base preset, optional characterPreset and effective sections[name].
+--   SnapshotOptions(built-in or "custom") is a manual preview; selecting a built-in does not erase remembered Custom.
+--   GetPresetChoice(scope) distinguishes Custom from its base; GetPreset/GetCharacterPreset still return the base.
 --   Collect stores the effective copy in report.options. Inspect report.options.sections for historical options.
 --   Collectors may return section.scope = { trimmed = true } when collection or presentation hits a cap.
 --   report.scope[name] records disabled, summary, filtered and trimmed as independent true-or-nil flags.
@@ -61,9 +63,106 @@ local function validRecipeMax(value)
     return type(value) == "number" and value > 0 and value % 1 == 0
 end
 
+local function validOption(name, key, value)
+    if key == "enabled" then return value == nil or type(value) == "boolean" end
+    if name == "talents" and key == "includeUninvested" then return value == nil or type(value) == "boolean" end
+    if key == "detail" then
+        if DETAIL_SECTIONS[name] then return value == nil or value == "summary" or value == "full" end
+        if name == "professions" then return value == nil or value == "summary" or value == "reagents" end
+    end
+    if key == "legacyFilter" and name == "legacy" then
+        return value == nil or value == "relevant" or value == "all"
+    end
+    if key == "maxRecipes" and name == "professions" then
+        return value == nil or (validRecipeMax(value) and value <= 200)
+    end
+    return false
+end
+
+local function presetOptions(preset, name)
+    local options = { enabled = preset.enabledSections == nil or preset.enabledSections[name] == true }
+    if DETAIL_SECTIONS[name] then options.detail = preset.detail end
+    if name == "talents" then options.includeUninvested = preset == PRESETS.full end
+    if name == "legacy" then options.legacyFilter = preset.legacyFilter end
+    if name == "professions" then
+        options.detail, options.maxRecipes = preset.professionDetail, preset.maxRecipes
+    end
+    return options
+end
+
+local function scopeDB(self, scope)
+    if scope == "character" then return self.db end
+    if scope == "account" or scope == nil then return self.accountDB end
+end
+
+-- Active profiles use a base preset plus sparse edits. On a character with a base, "inherit"
+-- explicitly follows the account for that key. A character without a base inherits by default.
+local INHERIT = "inherit"
+
+local function migrateProfile(self, owner, character)
+    if owner.profileVersion == 1 then return end
+    if character and PRESETS[owner.preset] then
+        -- Older character presets materialized every key. A removed key already meant
+        -- follow Account Defaults; do not silently re-pin it during migration.
+        local sparse = {}
+        for _, name in ipairs(self.order) do
+            local base, old = presetOptions(PRESETS[owner.preset], name), sectionOverrides(owner.overrides, name) or {}
+            local edits = {}
+            for k, v in pairs(base) do
+                local saved = old[k]
+                if saved == nil then
+                    -- Before this option existed the collector used the character preset.
+                    if k ~= "includeUninvested" then edits[k] = INHERIT end
+                elseif saved ~= v and validOption(name, k, saved) then
+                    edits[k] = saved
+                end
+            end
+            if next(edits) then sparse[name] = edits end
+        end
+        owner.overrides = sparse
+    end
+    owner.customActive = next(owner.overrides) ~= nil or nil
+    owner.profileVersion = 1
+end
+
+local function selectBuiltin(owner, preset)
+    if not owner or not PRESETS[preset] then return false end
+    if owner.customActive then owner.custom = { preset = owner.preset, overrides = owner.overrides } end
+    owner.preset, owner.overrides, owner.customActive = preset, {}, nil
+    return true
+end
+
+local function customProfile(owner)
+    if not owner then return nil end
+    if owner.customActive then return owner end
+    local saved = owner.custom
+    if type(saved) == "table" and type(saved.overrides) == "table"
+        and (saved.preset == nil or PRESETS[saved.preset]) then return saved end
+end
+
+function Addon:GetPresetChoice(scope)
+    local owner = scopeDB(self, scope)
+    if owner and owner.customActive then return "custom" end
+    if owner and PRESETS[owner.preset] then return owner.preset end
+    if scope ~= "character" then return "standard" end
+end
+
+function Addon:HasCustomPreset(scope)
+    return customProfile(scopeDB(self, scope)) ~= nil
+end
+
+function Addon:SetCustomPreset(scope)
+    local owner = scopeDB(self, scope)
+    local saved = customProfile(owner)
+    if not saved then return false end
+    owner.preset, owner.overrides, owner.customActive, owner.custom = saved.preset, saved.overrides, true, nil
+    return true
+end
+
 function Addon:InitializeSettings(character, account, legacyCharacter)
     self.db, self.accountDB = character, account
     if not PRESETS[account.preset] then account.preset = "standard" end
+    if not PRESETS[character.preset] then character.preset = nil end
     if type(account.overrides) ~= "table" then account.overrides = {} end
     if type(character.overrides) ~= "table" then character.overrides = {} end
     if type(character.migratedOptions) == "table" then
@@ -78,9 +177,7 @@ function Addon:InitializeSettings(character, account, legacyCharacter)
         end
         character.migratedOptions = nil
     end
-    if character.settingsMigrated then return end
-
-    if legacyCharacter then
+    if not character.settingsMigrated and legacyCharacter then
         local enabled = type(character.sections) == "table" and character.sections or {}
         local detail = type(character.detail) == "table" and character.detail or {}
         local professions = type(character.professions) == "table" and character.professions or {}
@@ -100,6 +197,8 @@ function Addon:InitializeSettings(character, account, legacyCharacter)
     end
     character.sections, character.detail, character.professions = nil, nil, nil
     character.settingsMigrated = true
+    migrateProfile(self, account, false)
+    migrateProfile(self, character, true)
 end
 
 function Addon:GetPreset()
@@ -109,9 +208,7 @@ function Addon:GetPreset()
 end
 
 function Addon:SetPreset(preset)
-    if not self.accountDB or not PRESETS[preset] then return false end
-    self.accountDB.preset, self.accountDB.overrides = preset, {}
-    return true
+    return selectBuiltin(self.accountDB, preset)
 end
 
 function Addon:GetLocalePreference()
@@ -140,17 +237,16 @@ end
 function Addon:GetAccountExportSummary()
     if type(self.accountDB) ~= "table" then return nil, nil, true end
     local snapshots = self.accountDB.characterSnapshots
-    if snapshots == nil then return 0 end
-    if type(snapshots) ~= "table" then return nil, nil, true end
-
-    local count, latest, missingTime, unreadable = 0, nil, false, false
-    for guid, entry in pairs(snapshots) do
+    local attempts = self.accountDB.characterSnapshotAttempts
+    local count, latest, failedAt, missingTime, unreadable = 0, nil, nil, false, false
+    if snapshots ~= nil and type(snapshots) ~= "table" then count, unreadable = nil, true end
+    for guid, entry in pairs(type(snapshots) == "table" and snapshots or {}) do
         if type(guid) == "string" and guid ~= "" and type(entry) == "table"
             and type(entry.name) == "string" and entry.name ~= ""
             and type(entry.report) == "string" and entry.report ~= "" then
             count = count + 1
             local at = entry.capturedAt
-            if type(at) == "number" and at > 0 and at < math.huge and at == math.floor(at) then
+            if self:IsValidEpoch(at) then
                 if not latest or at > latest then latest = at end
             else
                 missingTime = true
@@ -159,33 +255,22 @@ function Addon:GetAccountExportSummary()
             unreadable = true
         end
     end
+    if attempts ~= nil and type(attempts) ~= "table" then unreadable = true end
+    for guid, entry in pairs(type(attempts) == "table" and attempts or {}) do
+        if type(guid) == "string" and guid ~= "" and type(entry) == "table"
+            and entry.status == "error" and self:IsValidEpoch(entry.capturedAt) then
+            local success = type(snapshots) == "table" and snapshots[guid]
+            -- Equal seconds are possible. A successful retry clears the failure marker.
+            if type(success) ~= "table" or not self:IsValidEpoch(success.capturedAt)
+                or success.capturedAt <= entry.capturedAt then
+                if not failedAt or entry.capturedAt > failedAt then failedAt = entry.capturedAt end
+            end
+        else
+            unreadable = true
+        end
+    end
     if missingTime then latest = nil end
-    return count, latest, unreadable
-end
-
-local function validOption(name, key, value)
-    if key == "enabled" then return value == nil or type(value) == "boolean" end
-    if key == "detail" then
-        if DETAIL_SECTIONS[name] then return value == nil or value == "summary" or value == "full" end
-        if name == "professions" then return value == nil or value == "summary" or value == "reagents" end
-    end
-    if key == "legacyFilter" and name == "legacy" then
-        return value == nil or value == "relevant" or value == "all"
-    end
-    if key == "maxRecipes" and name == "professions" then
-        return value == nil or (validRecipeMax(value) and value <= 200)
-    end
-    return false
-end
-
-local function presetOptions(preset, name)
-    local options = { enabled = preset.enabledSections == nil or preset.enabledSections[name] == true }
-    if DETAIL_SECTIONS[name] then options.detail = preset.detail end
-    if name == "legacy" then options.legacyFilter = preset.legacyFilter end
-    if name == "professions" then
-        options.detail, options.maxRecipes = preset.professionDetail, preset.maxRecipes
-    end
-    return options
+    return count, latest, unreadable, failedAt
 end
 
 function Addon:GetCharacterPreset()
@@ -195,51 +280,51 @@ function Addon:GetCharacterPreset()
 end
 
 function Addon:SetCharacterPreset(preset)
-    if not self.db or not PRESETS[preset] then return false end
-    local overrides = {}
-    for _, name in ipairs(self.order) do overrides[name] = presetOptions(PRESETS[preset], name) end
-    self.db.preset, self.db.overrides = preset, overrides
-    return true
+    return selectBuiltin(self.db, preset)
 end
 
-local function scopeDB(self, scope)
-    if scope == "character" then return self.db end
-    if scope == "account" or scope == nil then return self.accountDB end
-end
-
-local function applyOverrides(self, options, name, scope)
-    local owner = scopeDB(self, scope)
-    local overrides = sectionOverrides(owner and owner.overrides, name)
-    if not overrides then return end
-    for key in pairs(options) do
-        local value = overrides[key]
-        if value ~= nil and validOption(name, key, value) then options[key] = value end
+local function resolved(name, account, character)
+    local options = presetOptions(PRESETS[account and account.preset] or PRESETS.standard, name)
+    local shared = sectionOverrides(account and account.overrides, name) or {}
+    local edits = sectionOverrides(character and character.overrides, name) or {}
+    local base = PRESETS[character and character.preset]
+    local defaults = base and presetOptions(base, name)
+    for k in pairs(options) do
+        if shared[k] ~= nil and validOption(name, k, shared[k]) then options[k] = shared[k] end
+        local v = edits[k]
+        if v ~= nil and validOption(name, k, v) then
+            options[k] = v
+        elseif defaults and v ~= INHERIT then
+            options[k] = defaults[k]
+        end
     end
+    return options
 end
 
 function Addon:GetAccountSectionOptions(name)
-    local options = presetOptions(PRESETS[self:GetPreset()], name)
-    applyOverrides(self, options, name, "account")
-    return options
+    return resolved(name, self.accountDB)
 end
 
 function Addon:GetSectionOptions(name)
-    if self.collectionOptions then
-        local options = self.collectionOptions.sections[name]
-        if options then
-            return { enabled = options.enabled, detail = options.detail, maxRecipes = options.maxRecipes,
-                legacyFilter = options.legacyFilter }
-        end
+    local options = self.collectionOptions and self.collectionOptions.sections[name]
+    if options then
+        local copy = {}
+        for k, v in pairs(options) do copy[k] = v end
+        return copy
     end
-    local options = self:GetAccountSectionOptions(name)
-    applyOverrides(self, options, name, "character")
-    return options
+    return resolved(name, self.accountDB, self.db)
 end
 
 function Addon:HasSectionOverride(name, scope)
     local owner = scopeDB(self, scope)
-    local overrides = sectionOverrides(owner and owner.overrides, name)
-    return overrides ~= nil and next(overrides) ~= nil
+    local edits = sectionOverrides(owner and owner.overrides, name) or {}
+    if scope == "character" and owner and PRESETS[owner.preset] then
+        for key in pairs(presetOptions(PRESETS[owner.preset], name)) do
+            if edits[key] ~= INHERIT then return true end
+        end
+        return false
+    end
+    return next(edits) ~= nil
 end
 
 function Addon:CountSectionOverrides(scope)
@@ -253,15 +338,22 @@ end
 function Addon:ResetSectionOptions(name, scope)
     local owner = scopeDB(self, scope)
     if not owner or not self.sectionLabels[name] then return false end
-    if owner.overrides then owner.overrides[name] = nil end
-    if scope == "character" and (not owner.overrides or next(owner.overrides) == nil) then owner.preset = nil end
+    local base = scope == "character" and PRESETS[owner.preset]
+    if base then
+        local edits = {}
+        for k in pairs(presetOptions(base, name)) do edits[k] = INHERIT end
+        owner.overrides[name] = edits
+    else
+        owner.overrides[name] = nil
+    end
+    owner.customActive = next(owner.overrides) ~= nil or nil
     return true
 end
 
 function Addon:ResetAllSectionOptions(scope)
     local owner = scopeDB(self, scope)
     if not owner then return false end
-    owner.overrides = {}
+    owner.overrides, owner.custom, owner.customActive = {}, nil, nil
     if scope == "character" then owner.preset = nil end
     return true
 end
@@ -271,9 +363,10 @@ function Addon:SetSectionOption(name, key, value, scope)
     if not owner or not self.sectionLabels[name] or not validOption(name, key, value) then return false end
     if type(owner.overrides) ~= "table" then owner.overrides = {} end
     local options = sectionOverrides(owner.overrides, name) or {}
+    if value == nil and scope == "character" and PRESETS[owner.preset] then value = INHERIT end
     options[key] = value
     owner.overrides[name] = next(options) and options or nil
-    if scope == "character" and next(owner.overrides) == nil then owner.preset = nil end
+    owner.customActive = next(owner.overrides) ~= nil or nil
     return true
 end
 
@@ -318,10 +411,25 @@ end
 
 function Addon:SnapshotOptions(exportPreset)
     local preset = PRESETS[exportPreset]
-    local snapshot = { preset = preset and exportPreset or self:GetPreset(), sections = {} }
-    if not preset then snapshot.characterPreset = self:GetCharacterPreset() end
+    local account, character = self.accountDB, self.db
+    if exportPreset == "custom" then
+        local shared, personal = customProfile(account), customProfile(character)
+        if shared or personal then
+            account, character = shared or account, personal
+        else
+            exportPreset = nil -- no remembered profile to preview
+        end
+    end
+    local snapshot = {
+        preset = preset and exportPreset or (account and account.preset or "standard"),
+        choice = (preset or exportPreset == "custom") and exportPreset
+            or self:GetPresetChoice("character") or self:GetPresetChoice("account"),
+        sections = {},
+    }
+    if not preset and character then snapshot.characterPreset = character.preset end
+    if preset or exportPreset == "custom" then snapshot.previewPreset = exportPreset end
     for _, name in ipairs(self.order) do
-        snapshot.sections[name] = preset and presetOptions(preset, name) or self:GetSectionOptions(name)
+        snapshot.sections[name] = preset and presetOptions(preset, name) or resolved(name, account, character)
     end
     return snapshot
 end
@@ -439,7 +547,7 @@ local function unreadStatus(counts)
 end
 
 local function age(capturedAt, reportTime)
-    if type(capturedAt) ~= "number" or type(reportTime) ~= "number" or capturedAt > reportTime then
+    if not Addon:IsValidEpoch(capturedAt) or not Addon:IsValidEpoch(reportTime) or capturedAt > reportTime then
         return message("age.unknown")
     end
     local seconds = math.floor(reportTime - capturedAt)
@@ -478,20 +586,20 @@ end
 local function bankStatus(self, section, reportTime)
     local live = section.open and section.live
     if type(live) == "table" and type(live.readableBags) == "number" and live.readableBags > 0 then
-        local level, text = unreadStatus(self:Tally(live))
+        local level, text = unreadStatus(self:Tally(live, false))
         return level or "ok", text or message("status.bank_live")
     end
     local snapshot = section.snapshot
     local data = snapshotData(snapshot)
     if data then
         if type(data.types) ~= "table" or #data.types == 0 then return "error", message("status.bank_bad_snapshot") end
-        local _, issue = unreadStatus(self:Tally(section))
+        local _, issue = unreadStatus(self:Tally(section, false))
         local text = message("status.bank_snapshot", age(snapshot.capturedAt, reportTime))
         if issue then text = message("status.with_issue", text, issue) end
         return "stale", text, message(live and "reason.bank_snapshot_unread" or "reason.bank_snapshot")
     end
     if type(live) == "table" then
-        local level, text = unreadStatus(self:Tally(live))
+        local level, text = unreadStatus(self:Tally(live, false))
         if level then return level, text end
         if live.tabListOk then return "ok", message("status.bank_no_tabs") end
         return "warn", message("status.bank_tabs_unread")
@@ -507,17 +615,47 @@ local function flightStatus(self, section, reportTime)
     local data = snapshotData(snapshot)
     if data then
         if type(data.maps) ~= "table" or #data.maps == 0 then return "error", message("status.flight_bad_snapshot") end
-        local _, issue = unreadStatus(self:Tally(section.lastAttempt))
-        local oldest, newest
-        for _, map in ipairs(data.maps) do
-            local capturedAt = type(map) == "table" and map.capturedAt
-            if type(capturedAt) == "number" then
-                if not oldest or capturedAt < oldest then oldest = capturedAt end
-                if not newest or capturedAt > newest then newest = capturedAt end
+        local counts = self:Tally(section.lastAttempt, false)
+        local oldest, newest, unknownTime, usable
+        local function observe(at)
+            if not self:IsValidEpoch(at) or not self:IsValidEpoch(reportTime) or at > reportTime then
+                unknownTime = true
+                return
+            end
+            if not oldest or at < oldest then oldest = at end
+            if not newest or at > newest then newest = at end
+        end
+        local function countSource(source)
+            -- Only the source result itself carries status. Do not traverse its entire node list again.
+            if type(source) == "table" and counts[source.status] then
+                counts[source.status] = counts[source.status] + 1
             end
         end
-        local ageMessage = age(newest or snapshot.capturedAt, reportTime)
-        if oldest and newest and oldest < newest then
+        for _, map in ipairs(data.maps) do
+            local id = type(map) == "table" and map.mapID
+            if type(id) == "number" and id > 0 and id < math.huge and id % 1 == 0 then
+                usable = true
+                if map.taxi or map.forMap then
+                    for _, key in ipairs({ "taxi", "forMap" }) do
+                        local source = map[key]
+                        countSource(source)
+                        countSource(type(map.sourceIssues) == "table" and map.sourceIssues[key])
+                        if type(source) == "table" and source.status == "ok" then
+                            observe(source.capturedAt or (not map.sourceIssues and map.capturedAt))
+                        end
+                    end
+                else
+                    observe(map.capturedAt)
+                end
+            else
+                counts.error = counts.error + 1
+            end
+        end
+        if not usable then return "error", message("status.flight_bad_snapshot") end
+        local _, issue = unreadStatus(counts)
+        if section.partialCoverage and not issue then issue = message("status.partial.not_collected") end
+        local ageMessage = age(not unknownTime and newest, reportTime)
+        if not unknownTime and oldest and newest and oldest < newest then
             local oldestMessage = age(oldest, reportTime)
             if ageMessage[1] ~= oldestMessage[1] or ageMessage[2] ~= oldestMessage[2] then
                 ageMessage = message("age.range", ageMessage, oldestMessage)
@@ -525,10 +663,10 @@ local function flightStatus(self, section, reportTime)
         end
         local text = message("status.flight_snapshot", ageMessage)
         if issue then text = message("status.with_issue", text, issue) end
-        return "stale", text, message("reason.flight_snapshot")
+        return issue and "warn" or "stale", text, message("reason.flight_snapshot")
     end
     if section.lastAttempt then
-        local level, text = unreadStatus(self:Tally(section.lastAttempt))
+        local level, text = unreadStatus(self:Tally(section.lastAttempt, false))
         if level then return level, text, section.lastAttempt.reason end
     elseif type(snapshot) == "table" and snapshot.status == "not_collected" then
         return "action", message("status.flight_missing"), message("action.flight"), message("action.flight")
@@ -539,20 +677,16 @@ local function legacyStatus(self, section)
     local challenges = type(section.challenges) == "table" and section.challenges
     local visibility = challenges and type(challenges.visibility) == "table" and challenges.visibility
     local visState = visibility and type(visibility.state) == "table" and visibility.state
-    if visState and visState.status == "not_collected"
-        and type(visState.reason) == "string"
-        and visState.reason:find("Blizzard challenge search has no results", 1, true) then
-        local counts = self:Tally(section)
-        explainState(counts, {}, visState, "not_collected")
+    local noResults = visState and visState.status == "not_collected" and type(visState.reason) == "string"
+        and visState.reason:find("Blizzard challenge search has no results", 1, true)
+    if noResults or (challenges and challenges.legacyLocked) then
+        local counts = self:Tally(section, false)
+        if noResults then explainState(counts, {}, visState, "not_collected") end
         local level, issue = unreadStatus(counts)
         if challenges.legacyLocked then
-            if level then return level, issue, message("reason.legacy_locked") end
-            return "ok", message("status.ok"), message("reason.legacy_locked")
+            return level or "ok", issue or message("status.ok"), message("reason.legacy_locked")
         end
-        if level then
-            return level, issue, message("reason.legacy_open_window"), message("action.legacy")
-        end
-        return "action", message("status.open_window"), message("reason.legacy_open_window"),
+        return level or "action", issue or message("status.legacy_no_results"), message("reason.legacy_open_window"),
             message("action.legacy")
     end
 end
@@ -596,7 +730,7 @@ local function professionStatus(self, section, reportTime)
     local verdict = section.window and section.window.verdict
     local list = section.list
     local hasLiveList = type(list) == "table" and type(list.shown) == "number"
-    local counts = self:Tally(section)
+    local counts = self:Tally(section, false)
     local closed = verdict == "closed" and not hasLiveList
     if closed then
         explainState(counts, {}, section.state, "not_collected")
@@ -727,7 +861,7 @@ local function sectionStatus(self, name, section, reportTime)
         local level, text, reason, action = windowStatus(self, section, reportTime)
         if level then return level, text, reason, action end
     end
-    local counts = self:Tally(section)
+    local counts = self:Tally(section, false)
     local note, reason = knownGaps(self, name, section, counts)
     local gapReason = note and (reason and message("reason.status_and_reason", note, reason) or note) or reason
     local level, text = unreadStatus(counts)
@@ -745,7 +879,9 @@ function Addon:SectionSummary(report)
     local sections = report and report.sections or {}
     local reportTime = report and (self:Val(report.finishedAt) or self:Val(report.startedAt))
     for _, name in ipairs(self.order) do
-        local level, text, reason = sectionStatus(self, name, sections[name], reportTime)
+        local level, text, reason, action = sectionStatus(self, name, sections[name], reportTime)
+        local options = report and report.options and report.options.sections[name]
+        if options and not options.enabled then action = nil end
         result[#result + 1] = {
             name = name,
             level = level,
@@ -753,6 +889,8 @@ function Addon:SectionSummary(report)
             reason = render(self, self.L, reason),
             reportText = render(self, self.LDefault, text),
             reportReason = render(self, self.LDefault, reason),
+            action = render(self, self.L, action),
+            reportAction = render(self, self.LDefault, action),
             isNormal = level == "ok" and text[1] == "status.ok",
             scopeText = self:ScopeText(report and report.scope and report.scope[name]),
         }
@@ -760,16 +898,11 @@ function Addon:SectionSummary(report)
     return result
 end
 
-function Addon:NeedsAction(report, forReport)
-    local translate = forReport == true and self.LDefault or self.L
+function Addon:NeedsAction(report, forReport, summary)
     local result = {}
-    local sections = report and report.sections or {}
-    for _, name in ipairs(self.order) do
-        local options = report and report.options and report.options.sections[name]
-        if WINDOW_STATUS[name] and (not options or options.enabled) then
-            local _, _, _, action = sectionStatus(self, name, sections[name])
-            if action then result[#result + 1] = render(self, translate, action) end
-        end
+    for _, entry in ipairs(summary or self:SectionSummary(report)) do
+        local action = forReport == true and entry.reportAction or entry.action
+        if action then result[#result + 1] = action end
     end
     return result
 end

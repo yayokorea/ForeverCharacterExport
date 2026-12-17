@@ -127,6 +127,7 @@ Tests["collector.pet.normal"] = function()
         check(has(text, "slot 3: [stance] 공격적"), text)
         check(has(text, 'slot 4: [ability] 포효 (spellID 2649, actionID 3238005337) subName="1 레벨" itemType=3 autoCast=on'), text)
         check(not has(text, "stable level 9"), text)
+        check(has(text, "stable loyalty level=2"), text)
         check(has(text, "slot 2: 곰 (곰) | stable level 12"), text)
         check(has(text, "stable slots (GetNumStableSlots): 2"), text)
     end)
@@ -139,10 +140,13 @@ Tests["collector.pet.stable_level_and_named_abilities_keep_their_stable_source"]
             IsAtStableMaster = function() return false end,
             GetNumStableSlots = function() return 0 end,
             GetNumStablePets = function() return 0 end,
-            GetStablePetInfo = function() return stablePet({ level = 8, petAbilities = { 45671, 45672 } }) end,
+            GetStablePetInfo = function()
+                return stablePet({ level = 8, loyaltyName = "Stable label", petAbilities = { 45671, 45672 } })
+            end,
         },
     }, function(section, text)
         check(has(text, "level (live pet): 9") and has(text, "stable level 8"), text)
+        check(has(text, "stable loyalty level=2 | stable loyalty name=Stable label"), text)
         check(has(text, "Stable source: stable data, freshness unknown"), text)
         check(has(text, "family/learnable abilities (not necessarily trained): Claw, <not_collected: 1 names unavailable>"), text)
         check(not has(text, "45671") and not has(text, "45672"), text)

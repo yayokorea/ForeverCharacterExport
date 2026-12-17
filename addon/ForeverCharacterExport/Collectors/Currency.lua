@@ -112,8 +112,10 @@ end, function(self, section, out, report)
                     parts[#parts + 1] = "capCountsTotalEarned=" .. self:Fmt(info.totalEarned)
                 end
                 if info.canEarnPerWeek == true then
-                    parts[#parts + 1] = "week=" .. self:Fmt(info.quantityEarnedThisWeek) .. "/"
-                        .. self:Fmt(info.maxWeeklyQuantity)
+                    local weekCap = info.maxWeeklyQuantity
+                    parts[#parts + 1] = "week=" .. self:Fmt(info.quantityEarnedThisWeek)
+                        .. (type(weekCap) == "number" and weekCap > 0 and ("/" .. weekCap)
+                            or " (no positive weekly cap reported)")
                 end
                 parts[#parts + 1] = "discovered=" .. yesno(info.discovered)
                 if info.isShowInBackpack == true then parts[#parts + 1] = "backpack=yes" end
@@ -151,7 +153,9 @@ end, function(self, section, out, report)
         out:Result("PvP rank (faction " .. PVP_RANK_POINTS_FACTION_ID .. ")", pvp.rank, function(info)
             if type(info) ~= "table" then return self:Fmt(info) end
             return "level " .. self:Fmt(info.renownLevel) .. "/" .. self:Fmt(info.maxLevel) .. ", points "
-                .. self:Fmt(info.renownReputationEarned) .. "/" .. self:Fmt(info.renownLevelThreshold)
+                .. self:Fmt(info.renownReputationEarned)
+                .. (type(info.renownLevelThreshold) == "number" and info.renownLevelThreshold > 0
+                    and ("/" .. info.renownLevelThreshold) or " (no positive threshold reported)")
         end)
     end
 end)

@@ -24,6 +24,7 @@ local function logApi(rows, overrides)
         end,
         GetMaxNumQuestsCanAccept = function() return 25 end,
         GetInfo = function(index) return rows[index] end,
+        IsFailed = function() return false end,
         IsComplete = function(id) return id == 2002 end,
         ReadyForTurnIn = function(id) return id == 2002 end,
         GetQuestObjectives = function(id)
@@ -266,5 +267,18 @@ Tests["collector.quests.whole_api_missing"] = function()
         assert(text:find("completed quests: <unsupported", 1, true))
         local counts = Addon:Tally(section)
         assert(counts.unsupported >= 3)
+    end)
+end
+
+Tests["collector.quests.failed_unknown_and_no_are_distinct"] = function()
+    local rows = {quest(1, "Failed quest", 1), quest(2, "Unreadable status", 1), quest(3, "Ordinary", 1)}
+    local api = logApi(rows, { IsFailed = function(id)
+        if id == 1 then return true elseif id == 2 then return FCE_SECRET else return false end
+    end })
+    collect(api, function(_, text)
+        assert(text:find("Failed quest (1) | level 1 | FAILED", 1, true))
+        assert(text:find("Unreadable status (2) | level 1 | state unclear", 1, true))
+        assert(text:find("IsFailed=<restricted", 1, true))
+        assert(text:find("Ordinary (3) | level 1 | in progress", 1, true))
     end)
 end

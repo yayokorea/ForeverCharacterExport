@@ -26,7 +26,8 @@ local function barGlobals(actions, extra)
             local action = actions[slot]
             if action then return action[1], action[2], action[3] end
         end,
-        C_ActionBar = { GetActionBarPage = function() return 1 end },
+        C_ActionBar = { GetActionBarPage = function() return 1 end,
+            GetActionText = function(slot) if slot == 13 then return "Heal Macro" end end },
         C_Spell = { GetSpellName = function(id) return id == 133 and "Fireball" or nil end },
         C_Item = { GetItemNameByID = function(id) return id == 6948 and "Hearthstone" or nil end },
         GetMacroInfo = function(index) if index == 2 then return "Heal Macro", 134400, "/cast Heal" end end,
@@ -73,17 +74,18 @@ Tests["collector.actionbars.missing_has_action_is_not_empty_bar"] = function()
         has(text, "slot 1: <unsupported: function unavailable at runtime [HasAction]>")
         has(text, "sweep stopped at slot 1")
         assert(section.slots.stoppedAt == 1 and #section.slots.entries == 1)
-        hasNot(text, "filled slots: 0 (")
+        has(text, "filled slots (known; total unknown): 0")
     end)
 end
 
-Tests["collector.actionbars.nil_from_both_is_empty_but_noted"] = function()
+Tests["collector.actionbars.nil_from_both_is_unknown"] = function()
     local actions = { [3] = { "spell", 133 } }
     WithGlobals(barGlobals(actions, { HasAction = function(slot) if actions[slot] then return true end end }),
         function()
             local text, section = run()
             has(text, "slot 3: [spell] Fireball (spellID 133)")
-            assert(section.slots.emptyByNil == 119)
+            assert(section.slots.unresolvedByNil == 119)
+            has(text, "filled slots (known; total unknown): 1")
             has(text, "119 slots where HasAction and GetActionInfo both returned no value")
         end)
 end
@@ -96,6 +98,7 @@ Tests["collector.actionbars.restricted_slot_is_reported"] = function()
         local text = run()
         has(text, "slot 1: <restricted")
         hasNot(text, "Fireball")
+        has(text, "filled slots: 1")
     end)
 end
 
@@ -151,5 +154,31 @@ Tests["collector.actionbars.pet_unit_unresolved_is_not_empty"] = function()
         local text = run()
         has(text, "UnitExists('pet'): <not_collected")
         hasNot(text, "pet bar: <empty")
+    end)
+end
+
+Tests["collector.actionbars.macro_body_never_collected_or_exported"] = function()
+    local secret, calls = "/run PRIVATE_MACRO_BODY_SENTINEL", 0
+    WithGlobals(barGlobals({ [13] = { "macro", 2 } }, { GetMacroInfo = function()
+        calls = calls + 1
+        return "Heal Macro", 134400, secret
+    end }), function()
+        local text, section = run()
+        local report = { sections = { actionbars = section } }
+        has(text, "Heal Macro")
+        assert(calls == 0)
+        hasNot(Addon:Export(report), secret)
+        hasNot(Addon:DiagnosticSection(report, "actionbars"), secret)
+        hasNot(text, secret)
+    end)
+end
+
+Tests["collector.actionbars.namespaced_occupancy_and_label_without_legacy_global"] = function()
+    local api = barGlobals({ [13] = { "macro", 2 } })
+    api.C_ActionBar.HasAction, api.HasAction = api.HasAction, false
+    WithGlobals(api, function()
+        local text = run()
+        has(text, "filled slots: 1 (macro 1)")
+        has(text, "slot 13: [macro] Heal Macro")
     end)
 end

@@ -308,15 +308,18 @@ Tests["ui.window_opens_on_results_and_settings_own_the_scrollable_rows"] = funct
         assert(frame.name == "ForeverCharacterExportWindow" and frame.kind == "Frame")
         assert(ui.main:IsShown() and not ui.sections:IsShown() and not ui.prefs:IsShown())
         assert(ui.resultTab.underline:IsShown() and not ui.sectionsTab.underline:IsShown())
-        assert(ui.settingsScroll.scrollChild == ui.sectionList)
+        assert(not ui.settingsScroll and not ui.diagEdit, "unused tabs should allocate no controls")
         assert(ui.scroll.scrollChild == frame.edit)
-        assert(ui.sectionList.height > frame.height)
         assert(ui.railPanel:IsShown() and ui.edit.width > frame.width * 0.55)
         -- Collapsing the side rail expands the report viewport to full width
         click(ui.railToggleBtn)
         assert(not ui.railPanel:IsShown() and ui.edit.width > frame.width * 0.85)
         click(ui.railToggleBtn)
         assert(ui.railPanel:IsShown())
+        local resultWidgets = #created
+        click(findButton("Sections"))
+        assert(ui.settingsScroll.scrollChild == ui.sectionList and ui.sectionList.height > frame.height)
+        assert(#created > resultWidgets and not ui.diagEdit)
         for _, name in ipairs(Addon.order) do
             assert(ui.rows[name].toggle.parent.parent == ui.sectionList, name)
         end
@@ -349,6 +352,7 @@ Tests["ui.checkbox_click_saves_section_state"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
         local ui = Addon.ui
+        click(ui.sectionsTab)
         local row = ui.rows.pet
         row.toggle.checked = false
         click(row.toggle)
@@ -371,7 +375,7 @@ end
 
 Tests["ui.detail_buttons_set_spelldetails_legacy_planning_and_professions"] = function()
     withUI(nil, function()
-        Addon:BuildWindow()
+        Addon:ShowWindow("sections")
         for _, name in ipairs(Addon.detailSections) do
             local row = Addon.ui.rows[name]
             assert(row.detailSummaryBtn.text == "Summary" and row.detailFullBtn.text == "Full")
@@ -468,7 +472,13 @@ Tests["ui.settings_scope_switch_edits_and_resets_character_independently"] = fun
         assert(not Addon:IsDetailFull("quests") and Addon:GetCharacterPreset() == "compact")
         assert(Addon:GetPreset() == "full")
         assert(ui.syncBtn.enabled and ui.syncBtn.text == "Sync to Account (21)")
-        -- One-click Sync to Account clears all 21 character overrides
+        -- Reset is destructive, so scope switch cancels it and a second click is required.
+        click(ui.syncBtn)
+        assert(Addon:GetCharacterPreset() == "compact" and ui.syncBtn.text == Addon:L("btn.confirm_reset"))
+        click(ui.scopeButtons.account)
+        click(ui.scopeButtons.character)
+        assert(ui.syncBtn.text ~= Addon:L("btn.confirm_reset"))
+        click(ui.syncBtn)
         click(ui.syncBtn)
         assert(Addon:CountSectionOverrides("character") == 0 and Addon:GetCharacterPreset() == nil)
         assert(Addon:IsDetailFull("quests") and not ui.syncBtn.enabled)
@@ -532,6 +542,10 @@ Tests["ui.account_export_status_survives_toggle_and_relocalizes"] = function()
             Addon:SetLocaleOverride("koKR")
             assert(ui.saveStatus.text == Addon:L("prefs.autosave_status", 1, "2026-12-17 15:30:00"))
             assert(ui.saveFile.text:find(path, 1, true) and ui.saveFile.wordWrap and ui.saveFile.nonSpaceWrap)
+            Addon.accountDB.characterSnapshotAttempts = { ["Player-1-B"] = { capturedAt = 202, status = "error" } }
+            Addon:RefreshSettingsUI()
+            assert(ui.saveStatus.text:find(Addon:L("prefs.autosave_failed", "2026-12-17 15:30:00"), 1, true))
+            assert(ui.saveStatus.text:find(Addon:L("prefs.autosave_status", 1, "2026-12-17 15:30:00"), 1, true))
             Addon.accountDB.characterSnapshots.bad = false
             Addon:RefreshSettingsUI()
             assert(ui.saveStatus.text:find(Addon:L("prefs.autosave_unreadable"), 1, true))
@@ -610,12 +624,14 @@ Tests["ui.last_snapshot_without_a_report_says_so"] = function()
     end)
 end
 
-Tests["ui.disabled_section_shows_off_in_the_report_and_status"] = function()
+Tests["ui.disabled_section_stays_in_status_but_has_no_readable_body"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
         Addon:SetSectionEnabled("legacy", false)
         click(Addon.ui.refreshBtn)
-        assert(Addon.window.edit.text:find("## legacy  [off]", 1, true))
+        assert(not Addon.window.edit.text:find("\n## legacy", 1, true))
+        assert(Addon.lastReport.sections.legacy.disabled and Addon.lastReport.disabled[1] == "legacy")
+        click(Addon.ui.sectionsTab)
         assert(Addon.ui.rows.legacy.status.text == "Off")
         assert(Addon.ui.updated.text:find("20/21", 1, true), Addon.ui.updated.text)
         -- switching it off after the export marks the stale status
@@ -642,6 +658,7 @@ Tests["ui.surfaces_reported_reasons_and_levels_without_redundant_strip_or_notice
         Addon:SetSectionEnabled(Addon.order[2], false)
         Addon:Run("report")
         local ui = Addon.ui
+        click(ui.sectionsTab)
         -- Redundant summary strip, sections tab dot, and bottom notice box are removed
         assert(ui.notice == nil and ui.summaryStrip == nil and ui.sectionsDot == nil)
         for i, level in ipairs(levels) do
@@ -699,7 +716,10 @@ Tests["ui.window_geometry_is_saved_and_restored"] = function()
         again.scripts.OnSizeChanged(again)
         grip.scripts.OnMouseUp(grip, "LeftButton")
         assert(Addon.db.window.width == 900 and not again.sizing)
-        assert(Addon.ui.edit.width == 556 and Addon.ui.sectionList.width == 846)
+        assert(Addon.ui.edit.width == 556)
+        click(Addon.ui.sectionsTab)
+        assert(Addon.ui.sectionList.width == 846)
+        click(Addon.ui.prefsTab)
         -- Preferences Reset Window Position & Size button also resets defaults
         click(Addon.ui.resetWindowBtn)
         assert(again.width == 920 and again.height == 600 and again.points[1][1] == "CENTER")
@@ -734,6 +754,9 @@ Tests["ui.custom_scrollbars_share_native_wheel_and_range_behavior"] = function()
     withUI(nil, function()
         Addon:BuildWindow()
         local ui = Addon.ui
+        click(ui.sectionsTab)
+        click(ui.prefsTab)
+        assert(ui.scroll and ui.settingsScroll and ui.railScroll and ui.diagScroll)
         for _, scroll in ipairs({ ui.scroll, ui.settingsScroll, ui.railScroll, ui.diagScroll }) do
             assert(scroll.kind == "ScrollFrame" and scroll.template == nil)
             local track, thumb = scrollBar(scroll)
@@ -824,6 +847,7 @@ Tests["ui.minimap_clicks_follow_the_setting"] = function()
         assert(not Addon.window:IsShown())
         Addon:LauncherClick("RightButton") -- settings
         assert(Addon.window:IsShown() and Addon.ui.settings:IsShown())
+        click(Addon.ui.prefsTab)
         click(findButton("Left-click: Toggle Window"))
         assert(Addon:LeftClickAction() == "export")
         assert(Addon.ui.clickMode.text == "Left-click: Export Now")
@@ -861,6 +885,7 @@ Tests["ui.launcher_is_created_with_a_current_tooltip"] = function()
         assert(table.concat(lines, "\n"):find("Left-click: Export now", 1, true))
         button.scripts.OnClick(button, "RightButton")
         assert(Addon.window and Addon.window:IsShown())
+        click(Addon.ui.prefsTab)
         click(findButton("Hide Minimap Button"))
         assert(Addon.db.minimap.hide and not button:IsShown())
         click(findButton("Show Minimap Button"))
@@ -957,6 +982,7 @@ Tests["ui.locale_refreshes_owned_hover_tooltips_without_resetting_window_state"]
         assert(GameTooltip:IsOwned(statusArea) and #GameTooltip.lines == 2)
         assert(GameTooltip.lines[1] == Addon:L("section.pet") and GameTooltip.lines[2] == Addon:L("status.pending"))
 
+        click(ui.prefsTab)
         local langBtn = ui.languageButtons.koKR
         langBtn.scripts.OnEnter(langBtn)
         assert(GameTooltip.lines[1] == Addon:L("tooltip.locale"))
@@ -971,7 +997,7 @@ Tests["ui.locale_refreshes_owned_hover_tooltips_without_resetting_window_state"]
         launcher.scripts.OnLeave(launcher)
         assert(Addon:SetLocaleOverride("enUS") and not GameTooltip:IsShown())
 
-        local other = frame.edit
+        local other = frame
         launcher.scripts.OnEnter(launcher)
         GameTooltip:SetOwner(other, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Another tooltip")
@@ -992,6 +1018,8 @@ Tests["ui.last_preserves_source_mode_and_collection_settings"] = function()
         slash("last")
         assert(Addon.lastReport == report and Addon.lastMode == "report")
         assert(ui.kind == "last" and ui.title.text == Addon:L("title.last"))
+        assert(ui.updated.text == Addon:L("ui.meta_pill", Addon:L("preset.standard"), 21, 21))
+        assert(ui.railScopeCount.text == Addon:L("ui.sections_count", 21, 21))
         assert(frame.edit.text:find("STALE", 1, true) and report.options.sections.pet.enabled)
 
         slash("diag")
@@ -1001,6 +1029,7 @@ Tests["ui.last_preserves_source_mode_and_collection_settings"] = function()
         slash("last")
         assert(Addon.lastReport == report and Addon.lastMode == "diag" and ui.kind == "last_diag")
         assert(ui.title.text == Addon:L("title.last_diag"))
+        assert(ui.updated.text == Addon:L("ui.meta_pill", Addon:L("preset.custom"), 20, 21))
         assert(frame.edit.text:find("diagnostic", 1, true) and frame.edit.text:find('"stale"', 1, true))
         assert(not report.options.sections.pet.enabled)
 
@@ -1058,7 +1087,7 @@ Tests["ui.migrated_character_export_through_minimap_slash_and_bindings"] = funct
             local readable, text = Addon.lastReport, frame.edit.text
             assert(Addon.lastMode == "report" and ui.main:IsShown() and frame.edit.highlighted)
             assert(#readable.disabled == #Addon.order - 1 and readable.scope.equipment.summary)
-            assert(text:find("Head: 사냥꾼 모자 (4090)", 1, true) and text:find("[off]", 1, true))
+            assert(text:find("Head: 사냥꾼 모자 (4090)", 1, true) and not text:find("\n## bank", 1, true))
             assert(idReads == 2)
 
             slash("locale kOkR")
@@ -1098,7 +1127,7 @@ Tests["ui.result_size_counts_code_points_and_reserves_a_row_at_narrow_width"] = 
     withUI({ screenWidth = 610 }, function()
         local frame = Addon:ShowWindow("sections")
         local ui = Addon.ui
-        assert(frame:GetWidth() == 610 and not ui.resultSize:IsShown())
+        assert(frame:GetWidth() == 610 and not ui.resultSize)
         Addon:ShowText("first\nsecond", "report")
         assert(ui.resultSize.text == "2 lines   12 chars", ui.resultSize.text)
         assert(Addon:SetLocaleOverride("koKR"))
@@ -1159,6 +1188,9 @@ Tests["ui.settings_tooltips_explain_actions_and_clear_on_leave_or_hide"] = funct
     withUI(nil, function()
         Addon:ShowWindow("sections")
         local ui = Addon.ui
+        click(ui.prefsTab)
+        click(ui.resultTab)
+        click(ui.sectionsTab)
         local buttons = {
             { ui.masterToggle, "Enable or disable all sections" },
             { ui.rows.bank.toggle, "Include or exclude" },
@@ -1201,12 +1233,20 @@ Tests["ui.report_tools_request_played_time_and_share_the_slash_fallback"] = func
         Addon.playedInfo = nil
         local calls = 0
         local ok, err = pcall(function()
-            WithGlobals({ RequestTimePlayed = function() calls = calls + 1 end }, function()
+            local timers = {}
+            WithGlobals({ RequestTimePlayed = function() calls = calls + 1 end,
+                C_Timer = { After = function(delay, fn) timers[delay] = fn end } }, function()
                 click(played)
                 assert(calls == 1 and Addon.ui.main:IsShown() and Addon.playedPending == true)
                 assert(Addon.ui.qcPlayed.sub.text == Addon:L("rail.waiting"))
                 played.scripts.OnEnter(played)
                 assert(#GameTooltip.lines == 1)
+                local firstTimeout = timers[10]
+                firstTimeout()
+                assert(not Addon.playedPending and played.enabled, "a lost reply must not disable retry forever")
+                click(played)
+                firstTimeout()
+                assert(Addon.playedPending and not played.enabled, "old timeout cannot cancel newer request")
                 -- Receiving TIME_PLAYED_MSG refreshes UI & active tooltip immediately
                 Addon.Dispatch(nil, "TIME_PLAYED_MSG", 5000, 1200)
                 assert(Addon.playedInfo and Addon.playedInfo.total == 5000 and not Addon.playedPending)
@@ -1292,7 +1332,8 @@ Tests["ui.quick_capture_legacy_professions_combat_lock_and_selection_protection"
             -- Instant preset switcher in Side Rail rebuilds report immediately
             local prevReport = Addon.lastReport
             click(ui.railPresetButtons.compact)
-            assert(Addon:GetPreset() == "compact" and Addon.lastReport ~= prevReport)
+            assert(Addon:GetPreset() == "standard" and Addon.lastReport ~= prevReport)
+            assert(Addon.lastReport.options.choice == "compact" and Addon.lastReport.options.previewPreset == "compact")
             assert(ui.updated.text:find("Compact", 1, true))
         end)
     end)
@@ -1306,14 +1347,17 @@ Tests["ui.narrow_breakpoint_stacks_rail_and_uses_two_row_header_and_sections"] =
         assert(frame:GetWidth() == 620)
         assert(ui.tabDivider:IsShown(), "narrow window uses 2-row header")
         assert(ui.railPanel:IsShown() and ui.railPanel.points[1][1] == "TOPLEFT")
+        assert(ui.footerStatus.wordWrap and ui.footer:GetHeight() > 50)
+        click(ui.sectionsTab)
         assert(not ui.statusHeading:IsShown(), "narrow Sections hides inline status column heading")
         assert(ui.rows.character.line:GetHeight() == 54, "narrow Sections uses 2-line rows")
         -- Resize to wide (>= 1000) restores single-row header and 2-column studio rail
         frame:SetSize(1060, 620)
         frame.scripts.OnSizeChanged(frame)
         assert(not ui.tabDivider:IsShown())
-        assert(ui.railPanel.points[1][1] == "TOPRIGHT")
         assert(ui.statusHeading:IsShown() and ui.rows.character.line:GetHeight() == 36)
+        click(ui.resultTab)
+        assert(ui.railPanel.points[1][1] == "TOPRIGHT")
     end)
 end
 
@@ -1352,7 +1396,7 @@ end
 
 Tests["ui.narrow_window_uses_compact_dates_and_single_line_statuses"] = function()
     withUI(nil, function()
-        WithGlobals({ date = function(format, epoch)
+        WithGlobals({ GetServerTime = function() return 123 end, date = function(format, epoch)
             assert(format == "%Y-%m-%d %H:%M:%S" and epoch == 123)
             return "2026-12-02 09:00:00"
         end }, function()
@@ -1367,6 +1411,7 @@ Tests["ui.narrow_window_uses_compact_dates_and_single_line_statuses"] = function
             assert(Addon:UIDate(nil) == "Unknown time")
             assert(Addon:UIDate(456) == "Unknown time")
             assert(ui.empty.points[1][1] == "TOPLEFT" and ui.empty.points[2][1] == "TOPRIGHT")
+            click(ui.sectionsTab)
             assert(ui.rows.planning.labelWidget.wordWrap == false and ui.rows.planning.labelWidget.maxLines == 1)
             assert(ui.rows.planning.status.wordWrap == false and ui.rows.planning.status.maxLines == 1)
         end)
@@ -1387,7 +1432,8 @@ Tests["ui.slash_help_and_aliases"] = function()
         slash("window")
         assert(not Addon.window:IsShown())
         slash("toggle")
-        assert(Addon.window:IsShown() and Addon.lastReport == nil)
+        assert(Addon.window:IsShown() and Addon.lastReport and Addon.ui.kind == "report")
+        assert(Addon.window.edit.text ~= help and not Addon.ui.messageKey)
         slash("all")
         assert(Addon.window:IsShown() and Addon.lastReport and Addon.lastMode == "report")
         assert(Addon.window.edit.focused and Addon.window.edit.highlighted)
@@ -1417,5 +1463,149 @@ Tests["ui.slash_played_requests_on_demand_without_opening_the_window"] = functio
         end)
         Addon.playedRequest = previousRequest
         if not ok then error(err, 0) end
+    end)
+end
+
+Tests["ui.custom_workflow_previews_and_last_never_mutate_either_scope"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("sections")
+        local ui = Addon.ui
+        click(ui.rows.bags.detailFullBtn)
+        ui.rows.bank.toggle:SetChecked(false)
+        click(ui.rows.bank.toggle)
+        local n = 0
+        while Addon:GetAccountSectionOptions("professions").maxRecipes ~= 50 and n < 10 do
+            click(ui.rows.professions.count)
+            n = n + 1
+        end
+        assert(Addon:GetAccountSectionOptions("professions").maxRecipes == 50)
+        click(ui.presetButtons.standard) -- keep, but do not activate, account Custom
+        assert(ui.presetButtons.custom.enabled and ui.syncBtn.text == Addon:L("btn.clear_custom"))
+        click(ui.scopeButtons.character)
+        ui.rows.pet.toggle:SetChecked(false)
+        click(ui.rows.pet.toggle)
+        click(ui.presetButtons.full) -- separate saved character Custom
+        local acc, char = Addon.accountDB, Addon.db
+        local accOverrides, charOverrides, accCustom, charCustom = acc.overrides, char.overrides, acc.custom, char.custom
+        click(ui.resultTab)
+        for _, choice in ipairs({ "compact", "standard", "full", "custom" }) do
+            click(ui.railPresetButtons[choice])
+            local report = Addon.lastReport
+            assert(report.options.choice == choice and report.options.previewPreset == choice)
+            assert(acc.preset == "standard" and char.preset == "full")
+            assert(acc.custom == accCustom and char.custom == charCustom)
+            assert(acc.overrides == accOverrides and char.overrides == charOverrides)
+            Addon:HandleSlash("last")
+            assert(Addon.lastReport == report and ui.kind == "last")
+        end
+        local opts = Addon.lastReport.options.sections
+        assert(opts.bags.detail == "full" and not opts.bank.enabled and opts.professions.maxRecipes == 50)
+        assert(not opts.pet.enabled)
+        click(ui.refreshBtn)
+        assert(Addon.lastReport.options.choice == "custom" and not Addon.lastReport.options.sections.bank.enabled)
+        click(ui.sectionsTab)
+        click(ui.presetButtons.custom)
+        assert(not Addon:GetSectionOptions("pet").enabled and Addon:GetPresetChoice("account") == "standard")
+        click(ui.scopeButtons.account)
+        click(ui.presetButtons.custom)
+        assert(Addon:GetSectionOptions("bags").detail == "full" and not Addon:GetSectionOptions("bank").enabled)
+        assert(Addon:GetSectionOptions("professions").maxRecipes == 50 and not Addon:GetSectionOptions("pet").enabled)
+    end)
+end
+
+Tests["ui.async_events_leave_scrolled_reports_and_selected_diagnostics_untouched"] = function()
+    withUI(nil, function()
+        local timers = {}
+        WithGlobals({ C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end } }, function()
+            local frame = Addon:ShowWindow("result")
+            local ui, report = Addon.ui, Addon.lastReport
+            ui.scroll:SetVerticalScroll(123)
+            local text = frame.edit.text
+            -- Not every interaction or search is captured data.
+            Addon.Dispatch(nil, "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 999999)
+            Addon.Dispatch(nil, "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 999999)
+            Addon.Dispatch(nil, "ACHIEVEMENT_SEARCH_UPDATED")
+            assert(not ui.pendingRefresh and not Addon.captureDirty and #timers == 0)
+            Addon:OnBankCaptureChanged()
+            Addon:OnBankCaptureChanged()
+            assert(ui.pendingRefresh and ui.applyUpdateBtn:IsShown() and #timers == 1)
+            timers[1]()
+            assert(Addon.lastReport == report and frame.edit.text == text and ui.scroll:GetVerticalScroll() == 123)
+            click(ui.railPresetButtons.compact)
+            assert(not Addon.lastReport.options.sections.bank.enabled and not ui.pendingRefresh)
+            Addon:OnBankCaptureChanged()
+            assert(not ui.pendingRefresh and not Addon.captureDirty, "disabled sections do not invalidate preview")
+            Addon:HandleSlash("diag")
+            report, text = Addon.lastReport, frame.edit.text
+            ui.scroll:SetVerticalScroll(75)
+            for i = 2, #timers do timers[i]() end -- older rail refreshes may run after an explicit mode switch
+            assert(ui.kind == "diag" and Addon.lastReport == report and frame.edit.text == text)
+            assert(ui.edit.focused and ui.scroll:GetVerticalScroll() == 75)
+            click(ui.prefsTab)
+            click(ui.diagModeBtns.full)
+            ui.diagScroll:SetVerticalScroll(39)
+            click(ui.diagSelectBtn)
+            local diag = ui.diagEdit.text
+            Addon:OnBankCaptureChanged()
+            assert(ui.diagEdit.focused and ui.diagEdit.highlighted and ui.diagEdit.text == diag)
+            assert(ui.diagScroll:GetVerticalScroll() == 39)
+            Addon:RefreshSettingsUI()
+            assert(ui.diagEdit.text == diag and ui.diagScroll:GetVerticalScroll() == 39)
+        end)
+    end)
+end
+
+Tests["ui.already_open_filtered_legacy_zero_matches_never_changes_the_blizzard_query"] = function()
+    withUI(nil, function()
+        local toggles, writes = 0, 0
+        WithGlobals({
+            LegacySystemFrame = { IsShown = function() return true end, currentPage = 2,
+                ChallengesPage = { CategoryList = { SearchBox = { HasText = function() return true end } } } },
+            ToggleLegacyChallenges = function() toggles = toggles + 1 end,
+            GetNumFilteredAchievements = function() return 0 end,
+            SetAchievementSearchString = function() writes = writes + 1 end,
+        }, function()
+            Addon:ShowWindow("result")
+            local ui = Addon.ui
+            assert(ui.qcLegacy.sub.text == Addon:L("rail.legacy_filtered"))
+            click(ui.qcLegacy.btn)
+            assert(toggles == 0 and writes == 0 and not ui.capturePending.legacy)
+            assert(ui.qcLegacy.sub.text == Addon:L("rail.legacy_filtered"))
+        end)
+    end)
+end
+
+Tests["ui.gear_only_preview_does_not_prompt_or_probe_unrelated_captures"] = function()
+    withUI({ screenWidth = 600 }, function()
+        local legacyCalls, profCalls = 0, 0
+        WithGlobals({
+            InCombatLockdown = function() return true end,
+            GetNumFilteredAchievements = function() legacyCalls = legacyCalls + 1; return 0 end,
+            GetProfessions = function() profCalls = profCalls + 1 end,
+        }, function()
+            Addon:ShowWindow("sections")
+            local ui = Addon.ui
+            click(ui.masterCheck)
+            ui.rows.equipment.toggle:SetChecked(true)
+            click(ui.rows.equipment.toggle)
+            click(ui.presetButtons.standard) -- keep the gear-only Custom but current settings enable everything
+            click(ui.resultTab)
+            assert(ui.qcLegacy:IsShown() and ui.qcProfRows[1]:IsShown() and ui.qcPlayed:IsShown())
+            assert(ui.worldBank:IsShown() and ui.worldFlight:IsShown() and ui.combatBanner:IsShown())
+            local fullHeight, lastLegacy, lastProf = ui.railBody:GetHeight(), legacyCalls, profCalls
+            click(ui.railPresetButtons.custom)
+            assert(not ui.qcLegacy:IsShown() and not ui.qcProfRows[1]:IsShown() and not ui.qcPlayed:IsShown())
+            assert(not ui.worldBank:IsShown() and not ui.worldFlight:IsShown() and not ui.combatBanner:IsShown())
+            assert(not ui.qcHeading:IsShown() and not ui.worldHeading:IsShown())
+            assert(ui.railBody:GetHeight() < fullHeight)
+            assert(ui.scopeHeading.points[1][3] == 0, "the preview controls start at the top without empty groups")
+            assert(ui.railScopeCount.text == Addon:L("ui.sections_count", 1, 21))
+            assert(legacyCalls == lastLegacy and profCalls == lastProf)
+            Addon:HandleSlash("last")
+            assert(ui.kind == "last" and not ui.worldBank:IsShown() and not ui.qcLegacy:IsShown())
+            assert(legacyCalls == lastLegacy and profCalls == lastProf)
+            click(ui.railPresetButtons.standard)
+            assert(ui.qcLegacy:IsShown() and ui.qcPlayed:IsShown() and ui.worldFlight:IsShown())
+        end)
     end)
 end

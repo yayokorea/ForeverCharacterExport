@@ -283,3 +283,207 @@ Tests["core.probe_list_field_ignores_unread_mixin_and_guards_selected_values"] =
         assert(Addon:ProbeListField("ProbeTooltipSecretList", "lines", { "type", "leftText" }).status == "restricted")
     end)
 end
+
+Tests["core.registration_confirms_boolean_and_never_stringifies_unknown_errors"] = function()
+    local frame, errors = Addon.eventFrame, Addon.handlerErrors
+    local register = frame.RegisterEvent
+    local event = "FCE_TEST_STATUS"
+    local opaque = setmetatable({}, { __tostring = function() error("must not stringify error objects") end })
+    local ok, err = pcall(function()
+        Addon.handlerErrors = {}
+        local function try(fn, handler)
+            frame.RegisterEvent = fn
+            Addon.handlers[event] = nil
+            Addon:On(event, handler or function() end)
+            return Addon.eventStatus[event]
+        end
+        assert(try(function() return true end) == "registered")
+        for _, value in ipairs({ false, FCE_SECRET, FCE_DENIED, 1 }) do
+            assert(try(function() return value end):find("unavailable:", 1, true))
+        end
+        assert(try(function() end):find("unavailable:", 1, true))
+        assert(try(function() error(opaque, 0) end):find("non-string error", 1, true))
+        assert(try(function() error(FCE_SECRET, 0) end):find("inaccessible error", 1, true))
+        try(function() return true end, function() error(opaque, 0) end)
+        local ran = 0
+        Addon:On(event, function() error(FCE_DENIED, 0) end)
+        Addon:On(event, function() ran = ran + 1 end)
+        Addon.Dispatch(nil, event)
+        assert(ran == 1 and #Addon.handlerErrors == 2)
+        assert(Addon.handlerErrors[1]:find("non-string error", 1, true))
+        assert(Addon.handlerErrors[2]:find("inaccessible error", 1, true))
+        WithGlobals({ issecretvalue = function() error(opaque, 0) end }, function()
+            assert(Addon:Failure(opaque).status == "restricted")
+        end)
+    end)
+    frame.RegisterEvent, Addon.handlerErrors = register, errors
+    Addon.handlers[event], Addon.eventStatus[event] = nil, nil
+    assert(ok, err)
+end
+
+Tests["core.unreadable_formatter_exception_is_safe_and_section_diagnostics_survive"] = function()
+    withTestCollector(function() return { value = "kept" } end, function() error(FCE_SECRET, 0) end, function()
+        local report = Addon:Collect()
+        assert(Addon:Report(report):find("<restricted: formatter failed: inaccessible error value>", 1, true))
+        assert(Addon:DiagnosticSection(report, "zz_test"):find("kept", 1, true))
+    end)
+end
+
+Tests["core.bad_epochs_and_clock_reversal_preserve_the_last_cache"] = function()
+    local db = Addon.db
+    local ok, err = pcall(function()
+        Addon.db = { snapshots = {} }
+        local saved = { data = { useful = true }, capturedAt = 12 }
+        Addon.db.snapshots.bank = saved
+        for _, epoch in ipairs({ false, 0, -1, 1.5, math.huge, 0/0, "12", FCE_DENIED }) do
+            WithGlobals({ GetServerTime = function() return epoch end }, function()
+                assert(not Addon:Persist("bank", {}))
+                assert(Addon.db.snapshots.bank == saved)
+                assert(Addon:Age(epoch) == "age unknown")
+            end)
+        end
+        WithGlobals({ GetServerTime = false }, function() assert(not Addon:Persist("bank", {})) end)
+        WithGlobals({ GetServerTime = function() return 11 end }, function()
+            assert(not Addon:Persist("bank", {}) and Addon:Persisted("bank") == saved)
+        end)
+        WithGlobals({ GetServerTime = function() return 13 end }, function()
+            assert(Addon:Persist("bank", { new = true }) and Addon:Persisted("bank").capturedAt == 13)
+        end)
+    end)
+    Addon.db = db
+    assert(ok, err)
+end
+
+Tests["core.capture_caches_are_shared_only_within_the_same_collect"] = function()
+    local order, collectors, cache, opts = Addon.order, Addon.collectors, Addon.spellBookProbeCache,
+        Addon.collectionOptions
+    local last, sentinel = Addon.lastReport, {}
+    local ok, err = pcall(function()
+        Addon.spellBookProbeCache = sentinel
+        local previousCapture, previousSpells
+        Addon.order = { "equipment", "spelldetails" }
+        Addon.collectors = {
+            equipment = function(self, _, capture)
+                assert(type(capture.itemFacts) == "table" and next(capture.itemFacts) == nil)
+                assert(type(self.spellBookProbeCache) == "table" and self.spellBookProbeCache ~= sentinel)
+                assert(capture ~= previousCapture and self.spellBookProbeCache ~= previousSpells)
+                previousCapture, previousSpells = capture, self.spellBookProbeCache
+                capture.itemFacts.test, self.spellBookProbeCache.test = "memo123", 7
+                return {}
+            end,
+            spelldetails = function(self, _, capture)
+                assert(capture.itemFacts.test == "memo123" and self.spellBookProbeCache.test == 7)
+                return { ok = true }
+            end,
+        }
+        local options = Addon:SnapshotOptions("full")
+        for _ = 1, 2 do
+            local report = Addon:Collect("cache test", options)
+            assert(report.sections.spelldetails.ok and Addon.spellBookProbeCache == sentinel)
+            assert(not Addon:Export(report):find("memo123", 1, true) and Addon.lastReport == last)
+        end
+        local success = pcall(Addon.Collect, Addon, "bad options", {})
+        assert(not success and Addon.spellBookProbeCache == sentinel and Addon.collectionOptions == opts)
+    end)
+    Addon.order, Addon.collectors, Addon.spellBookProbeCache, Addon.collectionOptions = order, collectors, cache, opts
+    Addon.lastReport = last
+    assert(ok, err)
+end
+
+Tests["core.diagnostics_explain_off_info_missing_build_and_tally_contract"] = function()
+    local order, summary = Addon.order, Addon.SectionSummary
+    local ok, err = pcall(function()
+        Addon.order = { "equipment" }
+        local opts = Addon:SnapshotOptions("full")
+        opts.sections.equipment.enabled = false
+        WithGlobals({ GetBuildInfo = false }, function()
+            local report = Addon:Collect("fixture", opts)
+            local normal, diag = Addon:Report(report), Addon:DiagnosticSummary(report)
+            assert(not normal:find("## equipment", 1, true) and normal:find("not collected): equipment", 1, true))
+            for _, text in ipairs({ normal, diag }) do
+                assert(text:find("WoW <unsupported:", 1, true) and not text:find("WoW nil", 1, true))
+            end
+            assert(diag:find("No sections enabled", 1, true) and diag:find("Off=1", 1, true))
+            assert(Addon:DiagnosticSection(report, "equipment"):find('["disabled"] = true', 1, true))
+            Addon.SectionSummary = function() return { { name = "equipment", level = "info", reportText = "Note" } } end
+            diag = Addon:DiagnosticSummary(report)
+            assert(diag:find("Info=1", 1, true) and diag:find("[info]: Note", 1, true))
+        end)
+        local example = { bad = Addon:State("error", "fixture") }
+        local counts, problems = Addon:Tally(example)
+        local cheap, details = Addon:Tally(example, false)
+        assert(cheap.error == 1 and counts.error == 1 and #problems == 1 and details == nil)
+    end)
+    Addon.order, Addon.SectionSummary = order, summary
+    assert(ok, err)
+end
+
+Tests["core.account_autosave_keeps_latest_good_tracks_failure_and_recovers_per_character"] = function()
+    local oldDB, oldAccount, order, collectors = Addon.db, Addon.accountDB, Addon.order, Addon.collectors
+    local formatters, last, origErrors = Addon.formatters, Addon.lastReport, Addon.handlerErrors
+    local ok, err = pcall(function()
+        local account = {}
+        Addon:InitializeSettings({ snapshots = {} }, account)
+        Addon:SetAutoSaveEnabled(true)
+        Addon.handlerErrors = {}
+        Addon.order = { "character", "equipment" }
+        local state, name, now, guid = "partial", "Hunter", 100, "Player-1-A"
+        local function logout() Addon.Dispatch(nil, "PLAYER_LOGOUT") end
+        Addon.collectors = {
+            character = function(self)
+                if state == "identity" then error(FCE_SECRET, 0) end
+                return { id = { name = self:Probe("UnitName", "player") } }
+            end,
+            equipment = function(self)
+                if state == "equipment" then error("entire equipment collector failed") end
+                return { slots = {}, partial = self:State("restricted", "an individual field was restricted") }
+            end,
+        }
+        Addon.formatters = {
+            character = function(_, _, out) out:Add("Identity OK") end,
+            equipment = function(_, _, out)
+                if state == "formatter" then error(FCE_SECRET, 0) end
+                out:Add("Equipment OK")
+            end,
+        }
+        WithGlobals({
+            UnitName = function() return name end,
+            UnitGUID = function() return guid end,
+            GetServerTime = function() return now end,
+        }, function()
+            logout()
+            local prior = account.characterSnapshots[guid]
+            assert(prior.capturedAt == 100 and prior.report:find("Equipment OK", 1, true))
+            for _, failure in ipairs({ "identity", "equipment", "formatter" }) do
+                state, now = failure, now + 1
+                logout()
+                local attempt = account.characterSnapshotAttempts[guid]
+                assert(account.characterSnapshots[guid] == prior)
+                assert(attempt.status == "error" and attempt.capturedAt == now and not attempt.report)
+                local fields = 0
+                for _ in pairs(attempt) do fields = fields + 1 end
+                assert(fields == 2)
+            end
+            local attempt, firstGuid = account.characterSnapshotAttempts[guid], guid
+            Addon:InitializeSettings({ snapshots = {} }, account) -- previous failed attempt survives a reload
+            state, now = "partial", 102
+            logout()
+            assert(account.characterSnapshots[guid] == prior and account.characterSnapshotAttempts[guid] == attempt)
+            state, now, guid = "equipment", 105, FCE_DENIED
+            logout()
+            state, now, guid = "identity", nil, firstGuid
+            logout()
+            assert(account.characterSnapshotAttempts[guid] == attempt and account.characterSnapshots[guid] == prior)
+            state, now, guid = "partial", 106, "Player-2-B"
+            logout()
+            assert(account.characterSnapshots[guid].capturedAt == 106 and account.characterSnapshotAttempts[firstGuid])
+            guid, now = firstGuid, 107
+            logout()
+            assert(account.characterSnapshots[guid].capturedAt == 107 and account.characterSnapshotAttempts[guid] == nil)
+            assert(Addon.lastReport == last and #Addon.handlerErrors == 0)
+        end)
+    end)
+    Addon.db, Addon.accountDB, Addon.order, Addon.collectors = oldDB, oldAccount, order, collectors
+    Addon.formatters, Addon.lastReport, Addon.handlerErrors = formatters, last, origErrors
+    assert(ok, err)
+end

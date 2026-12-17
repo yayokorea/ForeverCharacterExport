@@ -187,3 +187,12 @@ Tests["collector.currency.invalid_size_is_error"] = function()
         assert(section.list.status == "error")
     end)
 end
+
+Tests["collector.currency.weekly_zero_is_not_a_denominator"] = function()
+    WithGlobals({ C_CurrencyInfo = api({ entry({ canEarnPerWeek = true, quantityEarnedThisWeek = 9,
+        maxWeeklyQuantity = 0 }) }) }, function()
+        local _, text = run()
+        has(text, "week=9 (no positive weekly cap reported)")
+        lacks(text, "week=9/0")
+    end)
+end

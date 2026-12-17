@@ -103,6 +103,9 @@ local function readNodes(name, fields, mapID)
         return result
     end
     if count ~= lastIndex then return fail("error", "node list is not a dense array") end
+    for index, node in ipairs(nodes) do
+        if not validID(node.nodeID) then return fail("error", "node " .. index .. " has an invalid nodeID") end
+    end
     return { status = "ok", api = api, nodes = nodes }
 end
 
@@ -154,6 +157,7 @@ local function joinNodes(map)
                     end
                     node.mapDiscovery = mergeEvidence(node.mapDiscovery, rawDiscovery)
                 else
+                    node.listedAtMaster = true
                     if type(row.state) == "number" then
                         node.state = mergeEvidence(node.state, row.state)
                         if type(row.stateName) == "string" then node.stateName = row.stateName end
@@ -168,7 +172,7 @@ local function joinNodes(map)
 
     if map.taxi and map.forMap then
         add(map.taxi.nodes, false)
-        add(map.forMap.nodes, true)
+        add(map.forMap.nodes, true, map.forMap.legacyUndiscovered)
     else
         -- Old snapshots kept explicit undiscovered rows, but discarded per-ID evidence for discovered points.
         add(map.nodes, false)
@@ -227,17 +231,17 @@ local function capture(self, system)
         return
     end
     local all = readNodes("GetAllTaxiNodes", TAXI_FIELDS, mapID)
-    if all.status ~= "ok" and all.status ~= "empty" then
-        lastAttempt = all
-        return
-    end
     local forMap = readNodes("GetTaxiNodesForMap", MAP_FIELDS, mapID)
-    if all.status == "empty" and forMap.status ~= "ok" then
-        lastAttempt = forMap.status == "empty" and all or forMap
+    -- Empty arrays aren't evidence the player lost these points. Without any usable source,
+    -- leave the prior observation and its timestamps alone.
+    if all.status ~= "ok" and forMap.status ~= "ok" then
+        lastAttempt = all.status == "empty" and forMap.status ~= "empty" and forMap or all
         return
     end
-
-    local record = { mapID = mapID, capturedAt = self:Now(), taxi = all, forMap = forMap }
+    local now = self:Now()
+    local record = { mapID = mapID, capturedAt = now, taxi = all, forMap = forMap, sourceIssues = {} }
+    if all.status == "ok" then all.capturedAt = now end
+    if forMap.status == "ok" then forMap.capturedAt = now end
     if accessible(system) and type(system) == "number" then record.system = system end
     local mapInfo = self:Val(self:ProbeFields("C_Map.GetMapInfo", { "name" }, mapID))
     if type(mapInfo) == "table" and type(mapInfo.name) == "string" then record.mapName = mapInfo.name end
@@ -246,7 +250,7 @@ local function capture(self, system)
         record.captureFaction = faction:lower()
     end
     local hasTaxiType = type(TaxiNodeGetType) == "function"
-    for _, node in ipairs(all.nodes) do
+    for _, node in ipairs(all.nodes or {}) do
         node.stateName = enumName(Enum and Enum.FlightPathState, node.state)
         if hasTaxiType and validID(node.slotIndex) then
             local taxiType = self:Val(self:Probe("TaxiNodeGetType", node.slotIndex))
@@ -259,8 +263,28 @@ local function capture(self, system)
     local existing = self:Persisted("flightpaths")
     if existing and type(existing.data.maps) == "table" then
         for _, old in ipairs(uniqueMaps(existing.data.maps)) do
-            if old.mapID ~= mapID or (old.taxi and old.captureFaction ~= record.captureFaction) then
+            if old.mapID ~= mapID or old.captureFaction ~= record.captureFaction then
                 maps[#maps + 1] = old
+            else
+                record.mapName = record.mapName or old.mapName
+                for _, key in ipairs({ "taxi", "forMap" }) do
+                    local result, previous = record[key], old[key]
+                    if result.status ~= "ok" then
+                        if not previous and key == "taxi" and type(old.nodes) == "table" and #old.nodes > 0 then
+                            previous = { status = "ok", nodes = old.nodes }
+                        elseif not previous and key == "forMap" and type(old.undiscovered) == "table"
+                            and #old.undiscovered > 0 then
+                            previous = { status = "ok", nodes = old.undiscovered, legacyUndiscovered = true }
+                        end
+                        if previous and previous.status == "ok" then
+                            record.sourceIssues[key] = result
+                            -- Older snapshots used one timestamp for both sources. Never stamp old data as new.
+                            record[key] = { status = "ok", nodes = previous.nodes, api = previous.api,
+                                capturedAt = previous.capturedAt or (not old.sourceIssues and old.capturedAt) or nil,
+                                legacyUndiscovered = previous.legacyUndiscovered }
+                        end
+                    end
+                end
             end
         end
     end
@@ -274,7 +298,7 @@ local function capture(self, system)
 end
 
 Addon:On("TAXIMAP_OPENED", function(self, _, system)
-    if self.IsSectionEnabled and not self:IsSectionEnabled("flightpaths") then return end
+    -- A flight master visit is the only opportunity; presets control export, not event capture.
     local ok, err = pcall(capture, self, system)
     if not ok then
         lastAttempt = self:Failure(err)
@@ -304,7 +328,7 @@ local function reportFaction(self, out, faction, nodes, incomplete, taxiListOk)
     out:Add("known flight points: " .. discoveryCount(known, unknown, incomplete))
     out:Add("not yet discovered: " .. discoveryCount(undiscovered, unknown, incomplete))
     for _, node in ipairs(nodes) do
-        local state = taxiListOk and "not on current flight master" or "unknown"
+        local state = taxiListOk and not node.listedAtMaster and "not listed at captured flight master" or "unknown"
         if type(node.state) == "number" then
             state = node.stateName or ("state=" .. node.state)
         elseif node.state == "conflict" then
@@ -315,20 +339,43 @@ local function reportFaction(self, out, faction, nodes, incomplete, taxiListOk)
             extra = "; taxi type: " .. self:Clean(node.taxiType)
         end
         out:Add("- " .. (node.name and self:Clean(node.name) or "<no name>") .. " (" .. node.nodeID
-            .. ") [discovery: " .. (node.discovery or "unknown") .. "; flight master reachability: " .. state
+            .. ") [discovery: " .. (node.discovery or "unknown") .. "; captured flight master reachability: " .. state
             .. extra .. "]")
     end
     return unknown > 0
 end
 
-local function reportMap(self, out, map)
+local function partial(map, joined, unidentified, untrusted)
+    if unidentified or untrusted or not map.taxi or map.taxi.status ~= "ok"
+        or not map.forMap or map.forMap.status ~= "ok" or map.forMap.legacyUndiscovered
+        or (map.sourceIssues and next(map.sourceIssues)) then return true end
+    for _, node in ipairs(joined) do
+        if not node.excluded and node.discovery == "unknown" then return true end
+    end
+    return false
+end
+
+local function reportMap(self, out, map, evidence)
     out:Add("### " .. (type(map.mapName) == "string" and self:Clean(map.mapName) or "unnamed map")
         .. " (taxi mapID " .. map.mapID .. "), captured " .. self:Date(map.capturedAt)
         .. ", " .. self:Age(map.capturedAt))
     local captureFaction = type(map.captureFaction) == "string" and map.captureFaction or "unknown"
+    for _, pair in ipairs({ { "taxi", "Flight master reachability" }, { "forMap", "Map discovery" } }) do
+        local key, label = pair[1], pair[2]
+        local source = map[key]
+        if source and source.status == "ok" then
+            local at = source.capturedAt or (not map.sourceIssues and map.capturedAt)
+            out:Add(label .. " observed: " .. (type(at) == "number" and self:Date(at) or "time unknown"))
+        elseif source then
+            out:Add(label .. " not observed: " .. describeFailure(source))
+        end
+        if map.sourceIssues and map.sourceIssues[key] then
+            out:Add(label .. ": older observation retained; latest read: " .. describeFailure(map.sourceIssues[key]))
+        end
+    end
     out:Add("Character faction at capture: " .. captureFaction)
 
-    local joined, unidentified, untrustedMapFalse = joinNodes(map)
+    local joined, unidentified, untrustedMapFalse = unpack(evidence)
     local groups, order = {}, {}
     for _, node in ipairs(joined) do
         if not node.excluded then
@@ -347,13 +394,16 @@ local function reportMap(self, out, map)
     local sourceIssue
     if not forMap then
         sourceIssue = map.undiscoveredNote or "legacy snapshot lacks full per-node discovery evidence"
+    elseif forMap.legacyUndiscovered then
+        sourceIssue = "legacy snapshot only kept explicit undiscovered rows"
     elseif forMap.status ~= "ok" then
         sourceIssue = describeFailure(forMap)
     elseif untrustedMapFalse then
         sourceIssue = "GetTaxiNodesForMap isUndiscovered=false does not confirm discovery in Forever; "
             .. "only current/reachable nodes from GetAllTaxiNodes are confirmed"
     end
-    local incomplete = sourceIssue ~= nil or unidentified
+    if not sourceIssue and map.taxi and map.taxi.status ~= "ok" then sourceIssue = describeFailure(map.taxi) end
+    local incomplete = partial(map, joined, unidentified, untrustedMapFalse)
     local taxiListOk = type(map.taxi) == "table" and map.taxi.status == "ok"
     for _, faction in ipairs(order) do
         if reportFaction(self, out, faction, groups[faction], incomplete, taxiListOk) then
@@ -369,11 +419,19 @@ local function reportMap(self, out, map)
     end
 end
 
+-- Join once per report; never duplicate these derived rows in SavedVariables or Raw Diagnostics.
+local prepared = setmetatable({}, { __mode = "k" })
 Addon:RegisterCollector("flightpaths", function(self)
     local section = {}
     local entry = self:Persisted("flightpaths")
     if entry then
         section.snapshot = entry
+        local evidence = {}
+        prepared[section] = evidence
+        for _, map in ipairs(type(entry.data.maps) == "table" and uniqueMaps(entry.data.maps) or {}) do
+            evidence[map] = { joinNodes(map) }
+            if partial(map, unpack(evidence[map])) then section.partialCoverage = true end
+        end
     else
         section.snapshot = self:State("not_collected", "no snapshot stored yet; open a flight master map once")
     end
@@ -405,7 +463,7 @@ end, function(self, section, out)
                 end
             end
             for _, map in ipairs(maps) do
-                reportMap(self, out, map)
+                reportMap(self, out, map, (prepared[section] or {})[map] or { joinNodes(map) })
             end
         end
     end

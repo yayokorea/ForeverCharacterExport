@@ -489,3 +489,14 @@ Tests["collector.classstate.off_character_keeps_primary_and_alternate_resources"
         has(out:Output(), "Alternate mana: 400 / 1000")
     end)
 end
+
+Tests["collector.classstate.disabled_stance_timer_is_not_a_countdown"] = function()
+    WithGlobals(hunter({ GetShapeshiftFormCooldown = function(i)
+        if i == 1 then return 990, 30, 0 end
+        return 0, 1200, 1
+    end }), function()
+        local text = run()
+        has(text, "start=990 duration=30 enable=0")
+        hasNot(text, "remaining ~")
+    end)
+end

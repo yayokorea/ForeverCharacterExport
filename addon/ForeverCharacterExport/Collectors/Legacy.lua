@@ -283,6 +283,8 @@ local function collectReward(self, limits)
         "name", "factionID", "isUnlocked", "renownLevel", "maxLevel", "renownReputationEarned",
         "renownLevelThreshold",
     }, factionID)
+    local knownLevel = self:Val(reward.level)
+    if isNumber(knownLevel) and knownLevel <= 0 then return reward end
     reward.levels = self:Probe("C_MajorFactions.GetRenownLevels", factionID)
     local levels = self:Val(reward.levels)
     if type(levels) == "table" then
@@ -634,9 +636,10 @@ local function formatChallenges(self, out, ch)
         return
     end
     local visibility = ch.visibility
-    out:Add("Visibility follows Blizzard's current search. Results may be filtered or still loading.")
+    out:Add("Search matches only: Blizzard's completed/incomplete display filters are not applied. "
+        .. "Results may be loading.")
     if visibility.state then
-        out:State("Blizzard visibility", visibility.state)
+        out:State("Blizzard search matches", visibility.state)
         if visibility.state.status == "not_collected" then
             if ch.legacyLocked then
                 out:Add("Legacy UI is locked at renown level 0 (Blizzard_LegacySystem_Bootstrap); "
@@ -646,9 +649,9 @@ local function formatChallenges(self, out, ch)
             end
         end
     elseif visibility.unreadable > 0 then
-        out:Add("Blizzard visibility: " .. visibility.unreadable .. " ID reads unavailable. See Raw Diagnostics.")
+        out:Add("Blizzard search matches: " .. visibility.unreadable .. " ID reads unavailable. See Raw Diagnostics.")
     end
-    if visibility.truncated then out:Add("Blizzard visibility cap: " .. visibility.cap .. " ID reads") end
+    if visibility.truncated then out:Add("Blizzard search-match cap: " .. visibility.cap .. " ID reads") end
     out:Add("Category reads: " .. #ch.categories .. "/" .. ch.categoryTotal
         .. (ch.categoriesTruncated and (" (cap " .. ch.categoryCap .. ")") or ""))
     out:Add("Challenge reads: " .. #ch.listed .. " (cap " .. ch.cap .. ")"
@@ -711,6 +714,12 @@ Addon:RegisterCollector("legacy", function(self)
     section.reward = collectReward(self, limits)
     local renownLevel = self:Val(section.reward.level)
     local legacyLocked = isNumber(renownLevel) and renownLevel <= 0
+    if legacyLocked then
+        -- Bootstrap refuses to open the system. Keep the observed level/progress and any read
+        -- errors, but don't walk dormant trees, the reward catalog, or the achievement search.
+        section.challenges = { legacyLocked = true }
+        return section
+    end
     section.trees = {}
     for _, spec in ipairs(TREES) do
         section.trees[#section.trees + 1] = collectTree(self, spec, limits)
@@ -763,6 +772,11 @@ end, function(self, section, out)
             and ((isNumber(current) and current <= 0)
                 or (isNumber(factionData.renownLevel) and factionData.renownLevel <= 0)) then
             out:Add("note: MajorFactionData.isUnlocked is true, but Legacy UI stays locked while renownLevel <= 0")
+        end
+        if ch.legacyLocked then
+            out:Add("Legacy UI is locked at renown level 0 or below. "
+                .. "Detailed rewards, point balances, trees and challenges were not queried.")
+            return
         end
         local levelsTag = self:Describe(reward.levels)
         if levelsTag then

@@ -56,12 +56,9 @@ local _, Addon = ...
 -- (15) Cooldowns and charges (time-stamped snapshot).
 --   * C_Spell.GetSpellCooldown(spellIdentifier) -> SpellCooldownInfo|nil, C_Spell.GetSpellCharges(spellIdentifier)
 --     -> SpellChargeInfo|nil, both SecretWhenCooldownsRestricted (upstream SpellDocumentation.lua:291-324). Only
---     startTime, duration, isEnabled, modRate are source-backed fields of SpellCooldownInfo
---     (Blizzard_SpellBookItem.lua:369-370, 917). SpellChargeInfo has no definition or field use in the mirror:
---     the copy is printed raw and no field is read by name. Fields that are not source-backed are listed
---     as "extra fields" without interpretation.
---   * No GCD flag or GCD spell is documented in the mirror, so GCD vs real cooldown is NOT decided here; spells that
---     report an identical start/duration are only annotated as sharing a timer.
+--     71139 SpellSharedDocumentation.lua defines SpellCooldownInfo and SpellChargeInfo. isEnabled=false
+--     is on hold; isActive indicates an active timer. isOnGCD is not trustworthy outside SPELL_UPDATE_COOLDOWN.
+--     A charge recharge timer is distinct from how many charges are currently usable.
 --   * C_Item.GetItemCooldown(itemInfo) -> startTimeSeconds, durationSeconds, enableCooldownTimer (upstream
 --     ItemDocumentation.lua:434-449; declaration only, no secret flag). Items = equipped slots only (slot IDs from
 --     C_PaperDollInfo.GetInventorySlotInfo and GetInventoryItemID, as Equipment.lua); bag items are not scanned.
@@ -325,7 +322,7 @@ local function scanSpellbook(self)
                         break
                     end
                     total = total + 1
-                    local item = self:Probe("C_SpellBook.GetSpellBookItemInfo", slot, bank)
+                    local item = self:ProbeSpellBookItemInfo(slot, bank)
                     local spell = self:Val(item)
                     if type(spell) ~= "table" then
                         complete = false
@@ -402,10 +399,12 @@ end
 -- ---------------------------------------------------------------------------------------------------------------
 -- (15) Cooldowns and charges
 
-local KNOWN_COOLDOWN_KEYS = { startTime = true, duration = true, isEnabled = true, modRate = true }
+local KNOWN_COOLDOWN_KEYS = {
+    startTime = true, duration = true, isEnabled = true, isActive = true, modRate = true, isOnGCD = true,
+}
 
 local function readSpellCooldowns(self, scan, now)
-    local block = { entries = {}, counts = { checked = 0, ready = 0, active = 0, noValue = 0, restricted = 0,
+    local block = { entries = {}, counts = { checked = 0, ready = 0, active = 0, held = 0, noValue = 0, restricted = 0,
         errors = 0, badShape = 0, chargeSpells = 0, chargesRestricted = 0, chargesErrors = 0 }, okReads = 0 }
     if scan.state or scan.complete == nil then
         block.complete = false
@@ -415,25 +414,27 @@ local function readSpellCooldowns(self, scan, now)
     local counts = block.counts
     local samples = {}
     for _, spell in ipairs(scan.spells) do
-        local cd = self:Probe("C_Spell.GetSpellCooldown", spell.spellID)
+        local cd = block.unsupported or self:Probe("C_Spell.GetSpellCooldown", spell.spellID)
         if cd.status == "unsupported" then
             block.unsupported = cd
-            break
         end
         counts.checked = counts.checked + 1
-        local active, remaining = false, nil
+        local state, remaining
         local info = self:Val(cd)
         if cd.status == "ok" then
-            if type(info) == "table" and isNumber(info.duration) then
-                if info.duration > 0 then
-                    if isNumber(info.startTime) and isNumber(now) then
-                        remaining = info.startTime + info.duration - now
-                    end
-                    active = remaining == nil or remaining > 0
+            if type(info) == "table" and info.isEnabled == false then
+                state = "held"
+            elseif type(info) == "table" and info.isEnabled == true and info.isActive == false then
+                state = "ready" -- inactive cooldown only; not a claim that a spell can be cast
+            elseif type(info) == "table" and info.isEnabled == true and info.isActive == true
+                and isNumber(info.duration) and info.duration > 0 then
+                state = "active"
+                if isNumber(info.startTime) and isNumber(now) and info.modRate == 1 then
+                    remaining = math.max(0, info.startTime + info.duration - now)
                 end
             else
                 counts.badShape = counts.badShape + 1
-                if not samples.badShape then samples.badShape = cd end
+                samples.badShape = samples.badShape or self:State("error", "invalid cooldown activity or timing fields")
             end
         elseif returnedNothing(cd) then
             counts.noValue = counts.noValue + 1
@@ -447,27 +448,29 @@ local function readSpellCooldowns(self, scan, now)
         local charges = self:Probe("C_Spell.GetSpellCharges", spell.spellID)
         local hasCharges = false
         if charges.status == "ok" and type(self:Val(charges)) == "table" then
+            local chargeInfo = self:Val(charges)
             hasCharges = true
             counts.chargeSpells = counts.chargeSpells + 1
+            if not isNumber(chargeInfo.currentCharges) or not isNumber(chargeInfo.maxCharges)
+                or type(chargeInfo.isActive) ~= "boolean" then
+                counts.chargesErrors = counts.chargesErrors + 1
+                samples.chargesErrors = samples.chargesErrors or self:State("error", "invalid charge fields")
+            end
         elseif charges.status == "restricted" then
             counts.chargesRestricted = counts.chargesRestricted + 1
-        elseif charges.status ~= "ok" and not returnedNothing(charges) then
+        elseif not returnedNothing(charges) then
             counts.chargesErrors = counts.chargesErrors + 1
             samples.chargesErrors = samples.chargesErrors or charges
         end
-        if active then
-            counts.active = counts.active + 1
-        elseif cd.status == "ok" then
-            counts.ready = counts.ready + 1
-        end
-        if active or hasCharges then
+        if state then counts[state] = counts[state] + 1 end
+        if state == "active" or state == "held" or hasCharges then
             if #block.entries < CAP.cooldownList then
                 block.entries[#block.entries + 1] = { spellID = spell.spellID, name = spell.name, cd = cd,
-                    charges = hasCharges and charges or nil, active = active, remaining = remaining }
+                    charges = hasCharges and charges or nil, activity = state, remaining = remaining }
             else
                 block.entriesTruncated = (block.entriesTruncated or 0) + 1
             end
-        elseif cd.status == "ok" then
+        elseif state == "ready" then
             block.okReads = block.okReads + 1
         end
     end
@@ -476,7 +479,8 @@ local function readSpellCooldowns(self, scan, now)
     local groups = {}
     for _, entry in ipairs(block.entries) do
         local info = self:Val(entry.cd)
-        if entry.active and type(info) == "table" and isNumber(info.startTime) and isNumber(info.duration) then
+        if entry.activity == "active" and type(info) == "table" and isNumber(info.startTime)
+            and isNumber(info.duration) then
             entry.timerKey = info.startTime .. "/" .. info.duration
             groups[entry.timerKey] = (groups[entry.timerKey] or 0) + 1
         end
@@ -485,14 +489,14 @@ local function readSpellCooldowns(self, scan, now)
         if entry.timerKey then entry.timerShared = groups[entry.timerKey] end
     end
     block.complete = scan.complete and not block.unsupported and counts.restricted == 0 and counts.errors == 0
-        and counts.badShape == 0 and counts.chargesRestricted == 0 and counts.chargesErrors == 0
+        and counts.noValue == 0 and counts.badShape == 0 and counts.chargesRestricted == 0 and counts.chargesErrors == 0
         and not block.entriesTruncated
     return block
 end
 
 local function readItemCooldowns(self, now)
     local block = { entries = {}, counts = { slots = #ITEM_SLOTS, empty = 0, unresolved = 0, checked = 0, ready = 0,
-        active = 0, restricted = 0, errors = 0 }, okReads = 0 }
+        active = 0, disabled = 0, restricted = 0, errors = 0 }, okReads = 0 }
     local counts = block.counts
     for _, slotName in ipairs(ITEM_SLOTS) do
         local slotInfo = self:Probe("C_PaperDollInfo.GetInventorySlotInfo", slotName)
@@ -511,7 +515,10 @@ local function readItemCooldowns(self, now)
                 local cd = self:Probe("C_Item.GetItemCooldown", itemID)
                 counts.checked = counts.checked + 1
                 local start, duration = self:Val(cd, 1), self:Val(cd, 2)
-                if cd.status == "ok" and isNumber(duration) then
+                local enabled = self:Val(cd, 3)
+                if cd.status == "ok" and enabled == false then
+                    counts.disabled = counts.disabled + 1
+                elseif cd.status == "ok" and enabled == true and isNumber(duration) and isNumber(start) then
                     local remaining = isNumber(start) and isNumber(now) and (start + duration - now) or nil
                     if duration > 0 and (remaining == nil or remaining > 0) then
                         counts.active = counts.active + 1
@@ -551,7 +558,7 @@ local function readPvp(self, now)
     block.seasonEnd = self:Probe("C_SeasonInfo.GetTimeUntilCurrentPVPSeasonEnd")
     block.season = self:Probe("GetCurrentArenaSeason")
     local seconds = self:Val(block.seasonEnd)
-    if isNumber(seconds) and seconds > 0 and isNumber(now) then
+    if isNumber(seconds) and seconds > 0 and isNumber(now) and now > 0 then
         block.seasonEndsAtServerTime = now + seconds
     end
     local progress = self:Val(block.progression)
@@ -641,7 +648,7 @@ Addon:RegisterCollector("planning", function(self)
         section.flyouts.spellbook = { state = scan.state }
     end
     guard(self, section, "cooldowns", readCooldowns, scan, now)
-    guard(self, section, "pvp", readPvp, now)
+    guard(self, section, "pvp", readPvp, self:Val(section.capturedAt))
     return section
 end, function(self, section, out, report)
     for _, item in ipairs({
@@ -975,7 +982,7 @@ local function cooldownText(self, info, remaining, nowTag)
     if remaining ~= nil then
         parts[#parts + 1] = "remaining " .. seconds(remaining)
     else
-        parts[#parts + 1] = "remaining " .. (nowTag or "<not_collected: start/GetTime missing>")
+        parts[#parts + 1] = "remaining " .. (nowTag or "<not_collected: timer estimate unavailable>")
     end
     parts[#parts + 1] = "total " .. seconds(info.duration) .. " (start " .. self:Fmt(info.startTime) .. ")"
     parts[#parts + 1] = "isEnabled=" .. self:Fmt(info.isEnabled)
@@ -993,29 +1000,42 @@ local function formatSpellCooldowns(self, block, out, nowTag)
     end
     local c = block.counts
     out:Add("    Spells checked: " .. c.checked .. " | not on cooldown: " .. c.ready .. ", on cooldown: " .. c.active
-        .. ", no value: " .. c.noValue .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors
+        .. ", on hold: " .. c.held .. ", no value: " .. c.noValue
+        .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors
         .. (c.badShape > 0 and (", unexpected results: " .. c.badShape) or ""))
     out:Add("    Spells with charges: " .. c.chargeSpells .. " (charge data restricted: " .. c.chargesRestricted
         .. ", errors: " .. c.chargesErrors .. ")")
     if c.restricted > 0 or c.chargesRestricted > 0 then
         out:Add("    <restricted: cooldown data is restricted in some contexts. Readiness is unknown>")
     end
-    out:Add("Global cooldowns cannot be identified.")
+    out:Add("Global cooldown identity is unverified outside a SPELL_UPDATE_COOLDOWN event.")
     for _, entry in ipairs(block.entries) do
         local info = self:Val(entry.cd)
         local text = "    - " .. nameOf(self, entry.name) .. " (spellID " .. entry.spellID .. ") "
-        if entry.active and type(info) == "table" then
+        if entry.activity == "active" and type(info) == "table" then
             text = text .. cooldownText(self, info, entry.remaining, nowTag)
             if entry.timerShared and entry.timerShared > 1 then
                 text = text .. " | shared timer: " .. entry.timerShared .. " spells"
             end
             local extra = extraFields(self, info)
             if #extra > 0 then text = text .. " | Other fields: " .. table.concat(extra, ",") end
-        else
+        elseif entry.activity == "held" then
+            text = text .. "on hold (cooldown timer disabled)"
+        elseif entry.activity == "ready" then
             text = text .. "not on cooldown"
+        else
+            text = text .. "cooldown unknown: " .. (self:Describe(entry.cd) or "invalid cooldown fields")
         end
         if entry.charges then
-            text = text .. " | Charge data: " .. self:Fmt(self:Val(entry.charges))
+            local charge = self:Val(entry.charges)
+            text = text .. " | charges available=" .. self:Fmt(charge.currentCharges)
+                .. "/" .. self:Fmt(charge.maxCharges)
+                .. " recharging=" .. self:Fmt(charge.isActive)
+            if charge.isActive == true then
+                text = text .. " (start=" .. self:Fmt(charge.cooldownStartTime)
+                    .. ", duration=" .. self:Fmt(charge.cooldownDuration) .. ", rate=" .. self:Fmt(charge.chargeModRate)
+                    .. ")"
+            end
         end
         out:Add(text)
     end
@@ -1032,11 +1052,11 @@ local function formatItemCooldowns(self, block, out, nowTag)
     local c = block.counts
     out:Add("    Slots: " .. c.slots .. " | empty: " .. c.empty .. ", unresolved: " .. c.unresolved
         .. ", checked: " .. c.checked .. " (not on cooldown: " .. c.ready .. ", on cooldown: " .. c.active
-        .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors .. ")")
+        .. ", timer disabled: " .. c.disabled .. ", restricted: " .. c.restricted .. ", errors: " .. c.errors .. ")")
     for _, entry in ipairs(block.entries) do
         local v = entry.cd.values
         local remaining = entry.remaining ~= nil and ("remaining " .. seconds(entry.remaining))
-            or ("remaining " .. (nowTag or "<not_collected: start/GetTime missing>"))
+            or ("remaining " .. (nowTag or "<not_collected: timer estimate unavailable>"))
         out:Add("    - " .. entry.slotName .. " item " .. entry.itemID .. " " .. remaining .. " | total "
             .. seconds(v[2]) .. " (start " .. self:Fmt(v[1]) .. ") enableCooldownTimer=" .. self:Fmt(v[3]))
     end
@@ -1074,8 +1094,9 @@ function F.pvp(self, block, out, title)
             block.progression)
     else
         out:Add("  Rank " .. self:Fmt(progress.renownLevel) .. " / season max " .. self:Fmt(progress.maxLevel)
-            .. " | points at current rank: " .. self:Fmt(progress.renownReputationEarned) .. " / "
-            .. self:Fmt(progress.renownLevelThreshold) .. " | weekNumber="
+            .. " | points at current rank: " .. self:Fmt(progress.renownReputationEarned)
+            .. (isNumber(progress.renownLevelThreshold) and progress.renownLevelThreshold > 0
+                and (" / " .. progress.renownLevelThreshold) or " (no positive threshold reported)") .. " | weekNumber="
             .. self:Fmt(progress.weekNumber))
         out:Add("  Weekly rank cap: " .. self:Fmt(progress.currentWeekProgressiveMaxLevel) .. " / last week: "
             .. self:Fmt(progress.previousWeekProgressiveMaxLevel))

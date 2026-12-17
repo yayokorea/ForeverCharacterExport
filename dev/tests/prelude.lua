@@ -14,7 +14,7 @@ local noop = function() end
 StartupFrameCount = 0
 CreateFrame = function()
     StartupFrameCount = StartupFrameCount + 1
-    return setmetatable({}, { __index = function() return noop end })
+    return setmetatable({ RegisterEvent = function() return true end }, { __index = function() return noop end })
 end
 
 Tests = {}

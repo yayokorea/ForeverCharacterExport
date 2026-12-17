@@ -146,3 +146,14 @@ Tests["collector.auras.reads_long_lists_fully"] = function()
         assert(#section.player.buffs.auras == 300 and section.player.buffs.complete)
     end)
 end
+
+Tests["collector.auras.time_mod_matches_buff_frame"] = function()
+    for _, case in ipairs({ { 2, 15 }, { 0.5, 60 }, { 0, 30 }, { -1, 30 } }) do
+        local aura = { name = "Timer", duration = 120, expirationTime = 1030, timeMod = case[1] }
+        WithGlobals({ C_UnitAuras = auraApi({ ["player:HELPFUL"] = { aura } }),
+            GetTime = function() return 1000 end, UnitExists = noPet }, function()
+            local text = run()
+            has(text, (case[2] == 60 and "1m 0s" or case[2] .. "s") .. " left of 2m 0s")
+        end)
+    end
+end

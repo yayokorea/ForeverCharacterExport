@@ -42,14 +42,36 @@ local function readTooltip(self, item, bagID)
     return result
 end
 
-function Addon:ReadContainerItemDetails(item, bagID)
+-- Only successful, exact-link facts are reusable. No row/slot identity, mutable tooltip,
+-- failed read or report output goes into this capture-local table.
+function Addon:ItemFact(memo, link, key, api, ...)
+    local facts = memo and type(link) == "string" and link ~= "" and memo[link]
+    if facts and facts[key] then return facts[key] end
+    local result = self:Probe(api, ...)
+    if memo and type(link) == "string" and link ~= "" and result.status == "ok" then
+        local first = self:Val(result)
+        local valid = (key == "stats" and type(first) == "table")
+            or (key == "info" and type(self:Val(result, 11)) == "number" and type(self:Val(result, 14)) == "number")
+            or (key == "auction" and type(first) == "number" and first >= 0 and first < math.huge and first % 1 == 0)
+            or (key == "level" and type(first) == "number") or (key == "type" and type(first) == "number")
+        if valid then
+            facts = facts or {}
+            memo[link], facts[key] = facts, result
+        end
+    end
+    return result
+end
+
+function Addon:ReadContainerItemDetails(item, bagID, memo, correlate)
     local tooltip = readTooltip(self, item, bagID)
-    local info = self:Probe("C_Item.GetItemInfo", item.link or item.itemID)
+    if not correlate then tooltip.slotDataInstanceID = nil end
+    local info = self:ItemFact(memo, item.link, "info", "C_Item.GetItemInfo", item.link or item.itemID)
     local vendor, bindType = self:Val(info, 11), self:Val(info, 14)
     local stats, auction
     if item.link then
-        stats = self:Probe("C_Item.GetItemStats", item.link)
-        auction = self:Probe("Auctionator.API.v1.GetAuctionPriceByItemLink", self.name, item.link)
+        stats = self:ItemFact(memo, item.link, "stats", "C_Item.GetItemStats", item.link)
+        auction = self:ItemFact(memo, item.link, "auction", "Auctionator.API.v1.GetAuctionPriceByItemLink", self.name,
+            item.link)
         if auction.status == "unsupported" then
             auction = nil
         elseif auction.status == "not_collected" and auction.values then
@@ -76,7 +98,7 @@ end
 
 local function bindTypeText(self, details)
     local value = details.bindType
-    if type(value) ~= "number" then return self:Describe(details.infoState) end
+    if type(value) ~= "number" then return self:Describe(details.infoState) or "<not_collected>" end
     local types = type(Enum) == "table" and Enum.ItemBind
     if type(types) == "table" then
         for name, id in pairs(types) do
@@ -110,7 +132,8 @@ function Addon:ContainerItemDetailText(item)
     local tooltip = details.tooltip
     if tooltip.status == "ok" then
         local source = tooltip.api == "C_TooltipInfo.GetHyperlink" and " (item link)" or ""
-        out:Add("    Tooltip" .. source .. ":\n      " .. tooltip.text:gsub("\n", "\n      "))
+        local at = tooltip.observedAt and (" (slot rechecked " .. self:Date(tooltip.observedAt) .. ")") or ""
+        out:Add("    Tooltip" .. source .. at .. ":\n      " .. tooltip.text:gsub("\n", "\n      "))
     else
         out:Add("    Tooltip: " .. self:Describe(tooltip))
     end

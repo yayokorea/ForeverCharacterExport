@@ -11,6 +11,8 @@ local _, Addon = ...
 -- The collapsed state of a header is only reported, never changed: the old game output showed that the log still
 -- returns every quest row while headers are collapsed.
 
+-- Derived ordering is private to a report: don't duplicate the entire history in Raw Diagnostics.
+local sortedHistory = setmetatable({}, { __mode = "k" })
 local TITLE_API = "C_QuestLog.GetTitleForQuestID"
 
 local function isCount(value)
@@ -53,6 +55,8 @@ local function uniqueIDs(list)
 end
 
 local function readQuestDetails(self, row, questID)
+    -- 71139 QuestLogDocumentation: IsFailed(questID) -> boolean.
+    row.failed = self:Probe("C_QuestLog.IsFailed", questID)
     row.complete = self:Probe("C_QuestLog.IsComplete", questID)
     row.ready = self:Probe("C_QuestLog.ReadyForTurnIn", questID)
     local objectives = self:Probe("C_QuestLog.GetQuestObjectives", questID)
@@ -190,6 +194,7 @@ local function readCompleted(self, section)
     section.completedInvalid = invalid
     if #ids > 0 and section.mode == "full" then
         table.sort(ids)
+        sortedHistory[section] = ids
         lookupTitles(self, section, ids)
     end
 end
@@ -265,11 +270,14 @@ end, function(self, section, out)
                 local title = type(info.title) == "string" and self:Clean(info.title) or "<title unavailable>"
                 local ready, complete = yesNo(row.ready), yesNo(row.complete)
                 local state = "state unclear"
-                if ready == "yes" then
+                local failed = yesNo(row.failed)
+                if failed == "yes" then
+                    state = "FAILED"
+                elseif ready == "yes" then
                     state = "READY TO TURN IN"
                 elseif complete == "yes" then
                     state = "objectives complete"
-                elseif complete == "no" and ready == "no" then
+                elseif complete == "no" and ready == "no" and failed == "no" then
                     state = "in progress"
                 end
                 local flags = ""
@@ -284,7 +292,8 @@ end, function(self, section, out)
                     flags = flags .. " | suggestedGroup=" .. info.suggestedGroup
                 end
                 out:Add("- " .. title .. " (" .. tostring(info.questID) .. ") | level " .. self:Fmt(info.level)
-                    .. " | " .. state .. " | IsComplete=" .. complete .. " ReadyForTurnIn=" .. ready .. flags)
+                    .. " | " .. state .. " | IsComplete=" .. complete .. " ReadyForTurnIn=" .. ready .. flags
+                    .. (failed ~= "no" and (" | IsFailed=" .. failed) or ""))
                 local tag = self:Describe(row.objectives)
                 if tag then
                     out:Add("    objectives: " .. tag)
@@ -317,16 +326,18 @@ end, function(self, section, out)
         out:Add("completed quests: " .. tag)
     else
         local count, invalid = section.completedCount, section.completedInvalid
-        if section.mode ~= "summary" or count == nil then
-            ids, invalid = uniqueIDs(section.completedIDs.values[1])
-            count = #ids
+        ids = sortedHistory[section]
+        if section.mode == "full" and count and count > 0 and not ids then
+            -- A detached report may not have a transient list (e.g. an independent diagnostics reader).
+            ids = uniqueIDs(section.completedIDs.values[1])
+            table.sort(ids)
+            sortedHistory[section] = ids
         end
         local note = invalid > 0 and (" (+" .. invalid .. " non-id entries ignored)") or ""
         out:Add("completed quests: " .. count .. " ids" .. note)
     end
     out:Add("completed coverage: " .. stateText(section.completedCoverage))
     if section.mode ~= "summary" and ids then
-        table.sort(ids)
         if section.titleLookup then
             out:Add("title lookup (" .. TITLE_API .. "): " .. stateText(section.titleLookup))
         end

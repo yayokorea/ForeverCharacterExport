@@ -79,12 +79,13 @@ Addon:RegisterLocale("koKR", {
     ["prefs.reset_window_desc"] = "기본 크기(920x600)와 화면 중앙 위치로 되돌립니다.",
     ["prefs.autosave_title"] = "계정 내보내기",
     ["prefs.autosave_row"] = "로그아웃 또는 UI 새로고침 시 저장",
-    ["prefs.autosave_desc"] = "캐릭터마다 전체 보고서를 저장합니다. 이 기능을 꺼도 기존"
-        .. " 보고서는 남습니다.",
+    ["prefs.autosave_desc"] = "공유 전 확인: 계정 파일에는 저장된 모든 캐릭터의 GUID, 이름, "
+        .. "서버와 전체 보고서가 들어갑니다. 꺼 둔 수집 항목도 포함되며, 이 기능을 꺼"
+        .. "도 기존 보고서는 남습니다.",
     ["prefs.autosave_status"] = "저장된 캐릭터: %d명 / 마지막 수집 시각(현지 시간): %s",
     ["prefs.autosave_empty"] = "저장된 캐릭터: 0명. 아직 저장된 보고서가 없습니다.",
     ["prefs.autosave_unreadable"] = "계정 보고서 데이터 중 일부를 읽을 수 없습니다.",
-    ["prefs.autosave_file"] = "업로드할 파일 (WoW Forever 설치 폴더 기준):\n%s",
+    ["prefs.autosave_file"] = "계정 파일(WoW Forever 설치 폴더 기준):\n%s",
     ["prefs.autosave_on"] = "켜기",
     ["prefs.autosave_off"] = "끄기",
     ["prefs.diag_title"] = "지원 및 진단 (원본 데이터)",
@@ -139,7 +140,8 @@ Addon:RegisterLocale("koKR", {
     ["detail_tip.skills.full"] = "요약 + 전문기술 하위 기술 행 포함",
     ["detail_tip.legacy.summary"] = "보상 트랙, 트리 + 도전과제 최대 80개 (설명 제외)",
     ["detail_tip.legacy.full"] = "도전과제 최대 400개와 각 도전과제 설명문 포함",
-    ["detail_tip.legacy.relevant"] = "달성했거나 진행 중인 도전과제만 표시 (미시작 제외)",
+    ["detail_tip.legacy.relevant"] = "미시작이 확인된 항목만 숨깁니다. 진행 상태를 알 수 없"
+        .. "는 항목은 표시합니다.",
     ["detail_tip.legacy.all"] = "아직 시작하지 않은 도전과제까지 전부 표시",
     ["detail_tip.spelldetails.summary"] = "액티브 우선 최대 10개, 1줄 스펙 (설명 제외)",
     ["detail_tip.spelldetails.full"] = "최대 250개와 각 주문 상세 설명문 포함",
@@ -202,7 +204,8 @@ Addon:RegisterLocale("koKR", {
 
     ["action.bank"] = "은행 창을 열고 다시 내보내세요.",
     ["action.flight"] = "비행 경로 NPC에게 말을 걸어 지도를 열고 다시 내보내세요.",
-    ["action.legacy"] = "유산 도전과제 창을 열어(검색어 비움) 목록이 표시된 뒤 다시 내보내세요.",
+    ["action.legacy"] = "필요하면 유산 도전과제 창을 여세요. 검색 필터를 확인하고 결과가"
+        .. " 뜨면 다시 내보내세요.",
     ["action.recipe_open"] = "%s 제작 창을 열고 다시 내보내세요.",
     ["action.recipe_filter"] = "%s 제작 창의 필터를 해제하고 다시 내보내세요.",
     ["action.combined"] = "%s %s",
@@ -211,8 +214,8 @@ Addon:RegisterLocale("koKR", {
         .. " 은행 창을 열고 내보내면 최신화됩니다.",
     ["reason.bank_snapshot_unread"] = "이번 수집에서 은행 가방 정보를 읽지 못해 이전 스냅샷을 사용했습니다.",
     ["reason.flight_snapshot"] = "저장된 비행 경로 스냅샷을 사용했습니다. 지도마다 수집 시각이 다를 수 있습니다.",
-    ["reason.legacy_open_window"] = "유산 도전과제 창이 닫혀 있어 블리자드 검색 결과가 비어 있습니다."
-        .. " 유산 도전과제 창을 열어(검색어 비움) 목록이 표시된 뒤 다시 내보내세요.",
+    ["reason.legacy_open_window"] = "블리자드가 도전과제 검색 결과를 반환하지 않았습니다. "
+        .. "필터가 적용됐거나 목록을 불러오는 중일 수 있습니다.",
     ["reason.legacy_locked"] = "유산은 영예 0레벨에서 잠겨 있으며,"
         .. " 잠금 해제 전까지 도전과제 검색 결과를 볼 수 없습니다.",
     ["reason.recipe_snapshot"] = "제작 창이 닫혀 있어 저장된 배운 제작법 기록을 사용했습니다."
@@ -235,16 +238,20 @@ Addon:RegisterLocale("koKR", {
     ["tooltip.side_rail"] = "빠른 수집 및 수집 범위 사이드 패널을 열거나 접습니다.",
     ["tooltip.select"] = "리포트 전체 텍스트를 선택합니다. 선택 후 Ctrl+C를 눌러 복사하세요.",
     ["tooltip.refresh"] = "최신 캐릭터 데이터를 다시 수집해 리포트를 갱신합니다.",
-    ["tooltip.qc_legacy"] = "유산 도전과제 창을 열어 블리자드 검색 결과를 불러옵니다.",
+    ["tooltip.qc_legacy"] = "유산 도전과제 창을 엽니다. 현재 검색 필터는 바꾸지 않습니다.",
     ["tooltip.qc_prof"] = "이 전문기술 제작 창을 열어 제작법을 수집합니다.",
     ["tooltip.summary_strip"] = "클릭하여 수집 항목 탭에서 상세 상태 확인",
     ["tooltip.settings_scope_account"] = "계정 기본값을 따르는 캐릭터의 공통 설정을 편집합니다.",
     ["tooltip.settings_scope_character"] = "이 캐릭터의 설정을 편집합니다. 동기화를 누르면 계정 기본값을 따릅니다.",
-    ["tooltip.sync_char"] = "이 캐릭터의 별도 설정을 모두 지우고 계정 기본값과 동기화합니다.",
-    ["tooltip.reset_acc"] = "계정 기본값의 별도 변경을 모두 지우고 프리셋 원래 값으로 초기화합니다.",
+    ["tooltip.sync_char"] = "확인하면 이 캐릭터의 사용자 설정을 지우고 계정 기본값을 따릅"
+        .. "니다.",
+    ["tooltip.reset_acc"] = "확인하면 계정의 사용자 설정을 지우고 기준 프리셋으로 돌아갑"
+        .. "니다.",
     ["tooltip.preset_compact"] = "핵심 8개 구역만 켜고 전부 요약 (가장 짧은 출력)",
-    ["tooltip.preset_standard"] = "21개 전부 켜고 요약 중심, 전문기술 재료(15개), 유산 관련 항목",
-    ["tooltip.preset_full"] = "21개 전부 상세, 완료 퀘스트 전체, 주문 설명 250개, 재료 200개",
+    ["tooltip.preset_standard"] = "21개 수집 항목을 요약 중심으로 표시합니다. 전문기술 도안 "
+        .. "최대 15개와 필요 재료, 관련 유산 도전과제를 포함합니다.",
+    ["tooltip.preset_full"] = "21개 수집 항목을 상세히 표시합니다. 완료 퀘스트 전체, 주문 "
+        .. "설명 최대 250개, 전문기술 도안 최대 200개를 포함합니다.",
     ["tooltip.master_check"] = "현재 범위의 모든 구역을 한 번에 켜거나 끕니다.",
     ["tooltip.section_toggle"] = "다음 내보내기에 이 항목을 포함할지 설정합니다.",
     ["tooltip.reset_one_title"] = "이 항목만 초기화",
@@ -305,12 +312,12 @@ Addon:RegisterLocale("koKR", {
     ["rail.bank_open"] = "은행: 열려 있음 (실시간)",
     ["rail.bank_saved"] = "은행: 저장됨 (%s)",
     ["rail.bank_missing"] = "은행: 은행원 방문 시 저장",
-    ["rail.flight_saved"] = "비행 경로: 저장됨 (%s)",
+    ["rail.flight_saved"] = "비행 경로: 최근 스냅샷(%s)",
     ["rail.flight_missing"] = "비행 경로: 조련사 방문 시 저장",
     ["rail.export_scope"] = "수집 범위",
     ["rail.manage_sections"] = "수집 항목 ->",
     ["footer.ready"] = "준비됨 - %s (%d/%d)",
-    ["footer.new_data"] = "새 데이터 수집됨 - 선택 유지 중",
+    ["footer.new_data"] = "새로 수집된 데이터 있음",
     ["footer.last_snapshot"] = "이전 세션 스냅샷",
     ["sections.timeline"] = "상태 표시: 최근 리포트 기준 - 설정 변경: 다음 리포트부터 적용",
 
@@ -330,4 +337,12 @@ Addon:RegisterLocale("koKR", {
     ["ui.override_acc"] = "계정 프리셋에서 별도 변경됨",
     ["ui.unknown_time"] = "시각 알 수 없음",
     ["ui.no_snapshot"] = "이번 접속의 수집 기록이 없습니다. 내보내기를 클릭해 수집하세요.",
+    ["preset.custom"] = "사용자 설정",
+    ["tooltip.preset_custom"] = "저장한 수집 항목과 기준 프리셋을 불러옵니다.",
+    ["tooltip.preview_preset"] = "결과 탭에서는 수동 보고서만 바뀌며, 저장한 설정은 그대로"
+        .. "입니다.",
+    ["btn.confirm_reset"] = "초기화 확인",
+    ["prefs.autosave_failed"] = "마지막 수집 실패(현지 시각): %s. 이전 보고서는 유지됩니다.",
+    ["status.legacy_no_results"] = "검색 결과 없음",
+    ["btn.clear_custom"] = "저장한 사용자 설정 지우기",
 })

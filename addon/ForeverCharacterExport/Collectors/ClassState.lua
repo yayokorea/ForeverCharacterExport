@@ -310,7 +310,9 @@ end, function(self, section, out, report)
             else
                 local c = entry.cooldown.values
                 cdText = "start=" .. self:Fmt(c[1]) .. " duration=" .. self:Fmt(c[2]) .. " enable=" .. self:Fmt(c[3])
-                if type(c[1]) == "number" and type(c[2]) == "number" and type(now) == "number" and c[2] > 0 then
+                -- StanceBar.lua:80 -> CooldownFrame_Set (Cooldown.lua:2): disabled/zero-start timers are cleared.
+                if c[3] and c[3] ~= 0 and type(c[1]) == "number" and c[1] > 0 and type(c[2]) == "number"
+                    and c[2] > 0 and type(now) == "number" then
                     cdText = cdText .. " | remaining ~" .. math.max(0, math.floor(c[1] + c[2] - now + 0.5)) .. "s"
                 end
             end

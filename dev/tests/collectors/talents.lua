@@ -206,7 +206,7 @@ end
 Tests["collector.talents.full_preset_resolves_uninvested_nodes_and_edges"] = function()
     local addon = AddonUnderTest
     local savedOptions = addon.collectionOptions
-    addon.collectionOptions = { preset = "full", sections = {} }
+    addon.collectionOptions = { preset = "full", sections = { talents = { includeUninvested = true } } }
     local mocks = fixture({
         nodes = {
             [30] = { ID = 30, currentRank = 2, ranksPurchased = 2, maxRanks = 5,
@@ -222,14 +222,14 @@ Tests["collector.talents.full_preset_resolves_uninvested_nodes_and_edges"] = fun
             local text, section = run()
             assert(section.includeUninvested == true)
             has(text, "uninvested talents: 1 nodes")
-            has(text, "uninvested node 31 (0/3): Claw (spellID 101) [purchasable] [edges -> 32]")
+            has(text, "uninvested node 31 (0/3): Claw (spellID 101) [canPurchaseRank=true; affordability not checked] [edges -> 32]")
         end)
     end)
     addon.collectionOptions = savedOptions
     if not ok then error(err, 0) end
 end
 
-Tests["collector.talents.character_preset_override_controls_uninvested_nodes"] = function()
+Tests["collector.talents.resolved_section_option_controls_uninvested_nodes"] = function()
     local addon = AddonUnderTest
     local savedOptions = addon.collectionOptions
     local mocks = fixture({
@@ -242,14 +242,14 @@ Tests["collector.talents.character_preset_override_controls_uninvested_nodes"] =
         order = { 30, 31 },
     })
     local ok, err = pcall(function()
-        addon.collectionOptions = { preset = "standard", characterPreset = "full", sections = {} }
+        addon.collectionOptions = { preset = "standard", sections = { talents = { includeUninvested = true } } }
         WithGlobals(mocks, function()
             local text, section = run()
             assert(section.includeUninvested == true)
             has(text, "uninvested talents: 1 nodes")
-            has(text, "uninvested node 31 (0/3): Claw (spellID 101) [purchasable]")
+            has(text, "uninvested node 31 (0/3): Claw (spellID 101) [canPurchaseRank=true; affordability not checked]")
         end)
-        addon.collectionOptions = { preset = "full", characterPreset = "compact", sections = {} }
+        addon.collectionOptions = { preset = "full", sections = { talents = { includeUninvested = false } } }
         WithGlobals(mocks, function()
             local text, section = run()
             assert(section.includeUninvested == nil)
@@ -263,7 +263,7 @@ end
 Tests["collector.talents.zero_available_points_labels_unlocked_not_purchasable"] = function()
     local addon = AddonUnderTest
     local savedOptions = addon.collectionOptions
-    addon.collectionOptions = { preset = "full", sections = {} }
+    addon.collectionOptions = { preset = "full", sections = { talents = { includeUninvested = true } } }
     local mocks = fixture({
         nodes = {
             [30] = { ID = 30, currentRank = 2, ranksPurchased = 2, maxRanks = 5,
@@ -277,7 +277,7 @@ Tests["collector.talents.zero_available_points_labels_unlocked_not_purchasable"]
     local ok, err = pcall(function()
         WithGlobals(mocks, function()
             local text = run()
-            has(text, "uninvested node 31 (0/3): Claw (spellID 101) [unlocked; 0 pts available]")
+            has(text, "uninvested node 31 (0/3): Claw (spellID 101) [canPurchaseRank=true; affordability not checked]")
             lacks(text, "[purchasable]")
         end)
     end)
@@ -288,7 +288,7 @@ end
 Tests["collector.talents.off_canvas_and_hidden_nodes_are_annotated_not_dropped"] = function()
     local addon = AddonUnderTest
     local savedOptions = addon.collectionOptions
-    addon.collectionOptions = { preset = "full", sections = {} }
+    addon.collectionOptions = { preset = "full", sections = { talents = { includeUninvested = true } } }
     local nodes = {
         [30] = { ID = 30, currentRank = 2, ranksPurchased = 2, maxRanks = 5, posX = 1620, posY = 2130,
             isVisible = true, activeEntry = { entryID = 50, rank = 2 }, entryIDs = { 50 },
@@ -339,4 +339,40 @@ Tests["collector.talents.off_canvas_and_hidden_nodes_are_annotated_not_dropped"]
     end)
     addon.collectionOptions = savedOptions
     if not ok then error(err, 0) end
+end
+
+Tests["collector.talents.failed_tree_blocks_none_and_separate_currencies"] = function()
+    local nodes, order = zeroNodes()
+    local api = fixture({ nodes = nodes, order = order })
+    api.C_Traits.GetConfigInfo = function() return { treeIDs = { 20, 21 } } end
+    api.C_Traits.GetTreeNodes = function(tree) if tree == 20 then return order end end
+    api.C_Traits.GetTreeCurrencyInfo = function(_, tree)
+        return { { traitCurrencyID = tree, spent = 0, quantity = tree == 20 and 0 or 10 } }
+    end
+    WithGlobals(api, function()
+        local text = run()
+        has(text, "tree node list was incomplete")
+        lacks(text, "no talents purchased")
+        lacks(text, "points: 0 spent / 10 available")
+        has(text, "0 available (currency 20)")
+        has(text, "10 available (currency 21)")
+    end)
+end
+
+Tests["collector.talents.increased_or_unknown_is_not_a_purchase"] = function()
+    local api = fixture({ order = { 30 }, nodes = {
+        [30] = { currentRank = 2, ranksPurchased = 0, ranksIncreased = 2, maxRanks = 5, entryIDs = { 50 } }
+    }, currency = function() return { { traitCurrencyID = 1, spent = 0, quantity = 1 } } end })
+    WithGlobals(api, function()
+        local text = run()
+        has(text, "0 with verified purchases")
+        has(text, "rank 2/5 (purchased 0) (increased 2)")
+        lacks(text, "purchased talents: 1")
+    end)
+    api.C_Traits.GetNodeInfo = function() return { currentRank = 0 } end
+    WithGlobals(api, function()
+        local text = run()
+        has(text, "purchased ranks unavailable")
+        lacks(text, "no talents purchased")
+    end)
 end

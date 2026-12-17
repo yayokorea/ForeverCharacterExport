@@ -36,25 +36,36 @@ end
 function Addon:Export(report, cached)
     local counts = {}
     for _, name in ipairs(self.order) do
-        counts[name] = self:Tally(report.sections[name])
+        counts[name] = self:Tally(report.sections[name], false)
     end
     return "ForeverCharacterExport diagnostic\n" .. serialize({
         status = cached and "stale" or "snapshot",
-        reason = cached and "earlier snapshot in this session; freshness not established" or "manual collection",
+        reason = cached and "earlier snapshot in this session; freshness not established"
+            or report.conditions or "collection",
         viewedAt = self:Timestamp(),
         report = report,
         diagnostics = { apiCounts = counts, eventStatus = self.eventStatus, handlerErrors = self.handlerErrors },
     }, 0)
 end
 
+local function buildText(self, report)
+    local build = report.build
+    local tag = self:Describe(build)
+    if tag then return "WoW " .. tag end
+    local function field(index)
+        local value = self:Val(build, index)
+        if type(value) == "string" and value ~= "" or type(value) == "number" then return tostring(value) end
+        return "<not_collected>"
+    end
+    return "WoW " .. field(1) .. " (build " .. field(2) .. ", interface " .. field(4) .. ")"
+end
+
 function Addon:DiagnosticSummary(report)
     if type(report) ~= "table" then return "No report collected yet." end
     local out = self:NewWriter()
-    local build = report.build and report.build.values or {}
-    out:Add("=== Diagnostic Summary (Fast & Safe) ===")
+    out:Add("=== Diagnostic Summary ===")
     out:Add("Addon: ForeverCharacterExport " .. tostring(report.addonVersion or self.version)
-        .. " | WoW " .. tostring(build[1]) .. " (build " .. tostring(build[2])
-        .. ", interface " .. tostring(build[4]) .. ")")
+        .. " | " .. buildText(self, report))
     local registered, failedEvents = 0, 0
     for _, status in pairs(self.eventStatus or {}) do
         if status == "registered" then
@@ -82,9 +93,11 @@ function Addon:DiagnosticSummary(report)
     end
     out:Add("Sections (" .. #self.order .. "): OK=" .. tallies.ok .. " Saved=" .. tallies.stale
         .. " Action=" .. tallies.action .. " Warn=" .. tallies.warn .. " Unsupported=" .. tallies.unsupported
-        .. " Error=" .. tallies.error .. " Off=" .. tallies.off)
-    if #notable > 0 then
-        out:Add("Non-OK sections:")
+        .. " Error=" .. tallies.error .. " Info=" .. tallies.info .. " Off=" .. tallies.off)
+    if tallies.off == #self.order then
+        out:Add("No sections enabled for this report.")
+    elseif #notable > 0 then
+        out:Add("Section details:")
         for _, line in ipairs(notable) do out:Add(line) end
     else
         out:Add("All enabled sections reported OK.")
@@ -99,7 +112,7 @@ end
 function Addon:DiagnosticSection(report, name)
     if type(report) ~= "table" then return "No report collected yet." end
     local section = report.sections and report.sections[name]
-    local counts = section and self:Tally(section) or {}
+    local counts = section and self:Tally(section, false) or {}
     return "ForeverCharacterExport diagnostic [section=" .. tostring(name) .. "]\n" .. serialize({
         section = name,
         addonVersion = report.addonVersion or self.version,
@@ -118,35 +131,31 @@ local LIMITS = {
     "Keybinds, macro bodies and UI settings",
 }
 
-function Addon:Report(report, cached)
+function Addon:Report(report, cached, formatFailures)
     local out = self:NewWriter()
-    local build = report.build and report.build.values or {}
-    out:Add("# ForeverCharacterExport " .. (report.addonVersion or self.version)
-        .. " | WoW " .. tostring(build[1]) .. " (build "
-        .. tostring(build[2]) .. ", interface " .. tostring(build[4]) .. ")")
+    out:Add("# ForeverCharacterExport " .. (report.addonVersion or self.version) .. " | " .. buildText(self, report))
     local startedAt = self:Val(report.startedAt)
-    out:Add("# captured " .. self:Date(startedAt) .. " | epoch " .. tostring(startedAt)
+    out:Add("# captured " .. self:Date(startedAt) .. (self:IsValidEpoch(startedAt) and (" | epoch " .. startedAt) or "")
         .. (cached and " | STALE: earlier snapshot of this session, viewed " .. self:Date(self:Now()) or ""))
     out:Add("# tags: <empty> = the API answered with a real empty value | <not_collected: why> = could not be read, "
         .. "NOT proof of none | <unsupported>/<restricted>/<error> = see reason | "
         .. "[stale ...] = saved earlier, not live")
     if report.options then
-        out:Add("# collection preset: " .. report.options.preset)
-        if report.options.characterPreset then
-            out:Add("# character preset: " .. report.options.characterPreset)
-        end
+        local options = report.options
+        local choice = options.choice or options.characterPreset or options.preset or "unknown"
+        local base = options.characterPreset or options.preset
+        local detail = choice == "custom" and base and (" (base: " .. base .. ")") or ""
+        out:Add("# collection preset: " .. choice .. detail)
     end
     if type(report.disabled) == "table" and #report.disabled > 0 then
-        out:Add("# switched off in the settings window (NOT a statement that the data is absent): "
+        out:Add("# excluded from this report (not collected): "
             .. table.concat(report.disabled, ", "))
     end
-    for _, entry in ipairs(self:SectionSummary(report)) do
+    local summary = self:SectionSummary(report)
+    for _, entry in ipairs(summary) do
         local name = entry.name
         local section = report.sections[name]
-        if entry.level == "off" then
-            out:Section(name, "[off]")
-            out:Add("<not_collected: switched off in the settings window; this is NOT proof that there is no data>")
-        else
+        if entry.level ~= "off" then
             out:Section(name, not entry.isNormal and ("[" .. entry.reportText .. "]") or nil)
             local scope = self:ScopeText(report.scope and report.scope[name], true)
             if scope then out:Add(scope) end
@@ -160,6 +169,7 @@ function Addon:Report(report, cached)
             elseif type(section) ~= "table" then
                 out:Add("<not_collected: no section data>")
             elseif type(formatter) ~= "function" then
+                if formatFailures then formatFailures[name] = true end
                 out:Add("<not_collected: no formatter registered>")
             else
                 if entry.reportReason then out:Add(entry.reportReason) end
@@ -168,7 +178,9 @@ function Addon:Report(report, cached)
                 local ok, err = pcall(formatter, self, section, out, report)
                 self.collectionOptions = previousOptions
                 if not ok then
-                    out:Add("<error: formatter failed: " .. tostring(err) .. ">")
+                    if formatFailures then formatFailures[name] = true end
+                    local failure = self:Failure(err)
+                    out:Add("<" .. failure.status .. ": formatter failed: " .. failure.reason .. ">")
                 end
             end
         end
@@ -176,7 +188,7 @@ function Addon:Report(report, cached)
     out:Section("coverage")
     out:Add("Outside this export:")
     for _, line in ipairs(LIMITS) do out:Add("- " .. line) end
-    local actions = self:NeedsAction(report, true)
+    local actions = self:NeedsAction(report, true, summary)
     if #actions > 0 then
         out:Add("Needs a player action first:")
         for _, line in ipairs(actions) do out:Add("- " .. line) end
@@ -185,32 +197,52 @@ function Addon:Report(report, cached)
     return out:Output()
 end
 
+-- Only a whole critical section failing bars replacement. A restricted field, empty equipment slot,
+-- closed bank, incomplete recipe or other partial result remains useful in a Full report.
+local function hardFailure(section)
+    return type(section) ~= "table" or section.status == "error" or section.status == "restricted"
+        or section.status == "unsupported" or section.status == "not_collected"
+end
+
+local function newer(self, entry, epoch)
+    return type(entry) == "table" and self:IsValidEpoch(entry.capturedAt) and entry.capturedAt > epoch
+end
+
 -- PLAYER_LOGOUT fires before WoW writes account SavedVariables, including on UI reload.
 -- SystemDocumentation.lua declares the event and UnitDocumentation.lua declares UnitGUID.
 Addon:On("PLAYER_LOGOUT", function(self)
     if not self:IsAutoSaveEnabled() then return end
-
     local guid = self:Val(self:Probe("UnitGUID", "player"))
     if type(guid) ~= "string" or guid == "" then return end
 
     local report = self:Collect("automatic logout/reload export", self:SnapshotOptions("full"))
-    local identity = report.sections.character.id or {}
-    local name = self:Val(identity.name)
-    local realm = self:Val(identity.realm) or self:Val(identity.realmNormalized) or self:Val(identity.name, 2)
     local capturedAt = self:Val(report.startedAt)
-    if type(name) ~= "string" or name == "" or type(capturedAt) ~= "number"
-        or capturedAt <= 0 or capturedAt >= math.huge or capturedAt ~= math.floor(capturedAt) then return end
-
-    local snapshots = self.accountDB.characterSnapshots
-    if type(snapshots) ~= "table" then snapshots = {} end
-    local previous = snapshots[guid]
-    if type(previous) == "table" and type(previous.capturedAt) == "number"
-        and previous.capturedAt > capturedAt then return end
-    local ok, snapshot = self:Sanitize({
-        name = name, realm = realm, capturedAt = capturedAt, report = self:Report(report),
-    })
-    if ok then
-        snapshots[guid] = snapshot
-        self.accountDB.characterSnapshots = snapshots
+    if not self:IsValidEpoch(capturedAt) then return end
+    local account = self.accountDB
+    local snapshots, attempts = account.characterSnapshots, account.characterSnapshotAttempts
+    -- Preserve malformed roots (including other characters) rather than silently replacing them.
+    if snapshots ~= nil and type(snapshots) ~= "table" or attempts ~= nil and type(attempts) ~= "table" then return end
+    if newer(self, snapshots and snapshots[guid], capturedAt) or newer(self, attempts and attempts[guid], capturedAt)
+        then return end
+    local function failed()
+        attempts = attempts or {}
+        attempts[guid] = { capturedAt = capturedAt, status = "error" }
+        account.characterSnapshotAttempts = attempts
     end
+
+    local character, equipment = report.sections.character, report.sections.equipment
+    if hardFailure(character) or hardFailure(equipment) or type(character.id) ~= "table" then return failed() end
+    local identity = character.id
+    local name = self:Val(identity.name)
+    if type(name) ~= "string" or name == "" then return failed() end
+    local realm = self:Val(identity.realm) or self:Val(identity.realmNormalized) or self:Val(identity.name, 2)
+    local failures = {}
+    local formatted, text = pcall(self.Report, self, report, false, failures)
+    if not formatted or failures.character or failures.equipment then return failed() end
+    local ok, snapshot = self:Sanitize({ name = name, realm = realm, capturedAt = capturedAt, report = text })
+    if not ok then return failed() end
+    snapshots = snapshots or {}
+    snapshots[guid] = snapshot
+    account.characterSnapshots = snapshots
+    if attempts then attempts[guid] = nil end
 end)

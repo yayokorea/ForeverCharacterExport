@@ -2,9 +2,9 @@ local _, Addon = ...
 -- luacheck: read globals Minimap GameTooltip GetCursorPosition GameFontHighlight GameFontHighlightSmall
 -- luacheck: read globals GameFontDisable GameFontDisableSmall GameFontHighlightLarge UISpecialFrames
 -- luacheck: read globals Settings IsMouseButtonDown InCombatLockdown C_Timer Constants
--- luacheck: read globals ToggleLegacyChallenges LegacySystemFrame SetAchievementSearchString
--- luacheck: read globals GetNumFilteredAchievements OpenProfessionUIToSkillLine ToggleProfessionsBook
--- luacheck: read globals C_MajorFactions C_TradeSkillUI
+-- luacheck: read globals ToggleLegacyChallenges LegacySystemFrame
+-- luacheck: read globals OpenProfessionUIToSkillLine ToggleProfessionsBook
+-- luacheck: read globals C_TradeSkillUI
 -- luacheck: globals SLASH_FOREVERCHARACTEREXPORT1 SLASH_FOREVERCHARACTEREXPORT2
 -- luacheck: globals BINDING_HEADER_FOREVERCHARACTEREXPORT BINDING_NAME_FCE_TOGGLE_WINDOW BINDING_NAME_FCE_EXPORT_NOW
 -- luacheck: globals ForeverCharacterExport_ToggleWindow ForeverCharacterExport_ExportNow
@@ -17,7 +17,7 @@ local _, Addon = ...
 --  * Blizzard_SharedXML/SharedUIPanelTemplates.xml:2185: OnEditFocusGained / OnEditFocusLost on EditBox.
 --  * Blizzard_SharedXML/SecureScrollTemplates.xml: ScrollFrame range, offset, and mouse wheel scripts.
 --  * Blizzard_LegacySystem/Blizzard_LegacySystem_Bootstrap.lua:23: ToggleLegacyChallenges().
---  * Blizzard_LegacySystem/Blizzard_LegacyChallenges.lua:23,42: ACHIEVEMENT_SEARCH_UPDATED, SetAchievementSearchString.
+--  * Blizzard_LegacySystem/Blizzard_LegacyChallenges.lua:23,42: search widget and ACHIEVEMENT_SEARCH_UPDATED.
 --  * Blizzard_Professions/Blizzard_Professions_Bootstrap.lua:13: OpenProfessionUIToSkillLine(skillLineID).
 --  * Blizzard_ProfessionsBook/Blizzard_ProfessionsBook_Bootstrap.lua:7: ToggleProfessionsBook().
 --  * Blizzard_APIDocumentationGenerated/OsDocumentation.lua:10: CopyToClipboard has HasRestrictions = true.
@@ -28,6 +28,7 @@ local HEADER_WIDE, HEADER_NARROW, FOOTER_HEIGHT = 48, 78, 48
 local ROW_HEIGHT, ROW_HEIGHT_NARROW, GROUP_HEIGHT = 36, 54, 26
 local NAME_COL_WIDTH, STATUS_X = 180, 188
 local MAX_PROF_ROWS = 6
+local UI_PRESETS = { "compact", "standard", "full", "custom" }
 local WINDOW_NAME = "ForeverCharacterExportWindow"
 
 local SECTION_GROUPS = {
@@ -283,6 +284,7 @@ end
 
 local function localized(ui, widget, key, value)
     ui.localeStrings[widget] = { key, value }
+    widget:SetText(Addon:L(unpack(ui.localeStrings[widget])))
     return widget
 end
 
@@ -442,6 +444,7 @@ local function applyGeometry(self, frame)
     end
 end
 
+local buildMain, buildSections, buildPreferences
 local layoutWindow
 local refreshFooter
 local refreshSideRail
@@ -471,31 +474,32 @@ end
 -- ---------------------------------------------------------------------------------------------------------------
 -- Quick Capture live probes & Blizzard panel triggers (verified against references/upstream-71139/)
 
-local function probeLegacyState(_, ui)
+local function legacyPageOpen()
+    if type(LegacySystemFrame) ~= "table" or type(LegacySystemFrame.IsShown) ~= "function" then return false end
+    local ok, shown = pcall(LegacySystemFrame.IsShown, LegacySystemFrame)
+    -- See LegacySystemFrameMixin:ToggleChallenges, CHALLENGES_PAGE_IDX (Blizzard_LegacySystem.lua).
+    return ok and shown and LegacySystemFrame.currentPage == 2
+end
+
+local function probeLegacyState(self, ui)
     local factionID = type(Constants) == "table" and type(Constants.LegacyConsts) == "table"
         and Constants.LegacyConsts.LEGACY_REWARD_TRACK_FACTION_ID
-    if type(factionID) == "number" and type(C_MajorFactions) == "table"
-        and type(C_MajorFactions.GetCurrentRenownLevel) == "function" then
-        local ok, renown = pcall(C_MajorFactions.GetCurrentRenownLevel, factionID)
-        if ok and type(renown) == "number" and renown <= 0 then
-            return "locked"
+    if type(factionID) == "number" then
+        local renown = self:Val(self:Probe("C_MajorFactions.GetCurrentRenownLevel", factionID))
+        if type(renown) == "number" and renown <= 0 then return "locked" end
+    end
+    local page = type(LegacySystemFrame) == "table" and LegacySystemFrame.ChallengesPage
+    local list = type(page) == "table" and page.CategoryList
+    local box = type(list) == "table" and list.SearchBox
+    if type(box) == "table" and type(box.HasText) == "function" then
+        local ok, value = pcall(box.HasText, box)
+        if ok then
+            local safe, active = self:Sanitize(value)
+            if safe and active == true then return "filtered" end -- including zero matching rows
         end
     end
-    if type(GetNumFilteredAchievements) == "function" then
-        local ok, count = pcall(GetNumFilteredAchievements)
-        if ok and type(count) == "number" and count > 0 then
-            local hasSearch = false
-            if type(LegacySystemFrame) == "table" and type(LegacySystemFrame.ChallengesPage) == "table"
-                and type(LegacySystemFrame.ChallengesPage.CategoryList) == "table"
-                and type(LegacySystemFrame.ChallengesPage.CategoryList.SearchBox) == "table"
-                and type(LegacySystemFrame.ChallengesPage.CategoryList.SearchBox.HasText) == "function" then
-                local okS, textActive = pcall(LegacySystemFrame.ChallengesPage.CategoryList.SearchBox.HasText,
-                    LegacySystemFrame.ChallengesPage.CategoryList.SearchBox)
-                if okS and textActive == true then hasSearch = true end
-            end
-            return hasSearch and "filtered" or "captured"
-        end
-    end
+    local count = self:Val(self:Probe("GetNumFilteredAchievements"))
+    if type(count) == "number" and count > 0 then return "captured" end
     if ui and ui.capturePending and ui.capturePending.legacy then return "loading" end
     return "missing"
 end
@@ -505,12 +509,11 @@ local function openLegacyChallenges(self, ui)
     if probeLegacyState(self, ui) == "locked" then return false end
     local opened = false
     if type(LegacySystemFrame) == "table" and type(LegacySystemFrame.IsShown) == "function" then
-        local okShown, shown = pcall(LegacySystemFrame.IsShown, LegacySystemFrame)
-        if okShown and shown and LegacySystemFrame.currentPage == 2 then
-            if type(SetAchievementSearchString) == "function" then
-                pcall(SetAchievementSearchString, "")
-            end
-            opened = true
+        if legacyPageOpen() then
+            -- Already open. Blizzard owns the query and its async result set; never clear it or
+            -- toggle the window closed. A filtered search must be cleared by its owner.
+            refreshSideRail(self, ui)
+            return true
         elseif type(LegacySystemFrame.ShowChallenges) == "function" then
             opened = pcall(LegacySystemFrame.ShowChallenges, LegacySystemFrame)
         end
@@ -520,7 +523,6 @@ local function openLegacyChallenges(self, ui)
     end
     if opened then
         ui.capturePending.legacy = true
-        if ui.edit then ui.edit:ClearFocus() end
         refreshSideRail(self, ui)
     end
     return opened
@@ -542,7 +544,6 @@ local function openProfession(self, ui, skillLineID)
     end
     if opened then
         ui.capturePending["prof:" .. tostring(skillLineID or "book")] = true
-        if ui.edit then ui.edit:ClearFocus() end
         refreshSideRail(self, ui)
     end
     return opened
@@ -565,12 +566,22 @@ end
 
 local function requestPlayedTime(self, inlineOnly)
     if self.RequestPlayedTime and self:RequestPlayedTime() then
-        self.playedPending = true
+        local token = {}
+        self.playedRequestToken = token
         self.playedError = nil
-        if self.ui then refreshSideRail(self, self.ui) end
+        -- UITimerDocumentation.lua: C_Timer.After(seconds, callback). If absent, do not lock out retry.
+        self.playedPending = type(C_Timer) == "table" and type(C_Timer.After) == "function" or nil
+        if self.playedPending then
+            C_Timer.After(10, function()
+                if self.playedRequestToken ~= token then return end
+                self.playedRequestToken, self.playedPending = nil, nil
+                if self.ui and self.window:IsShown() then refreshSideRail(self, self.ui) end
+            end)
+        end
+        if self.ui and self.window:IsShown() then refreshSideRail(self, self.ui) end
         return true
     end
-    self.playedPending = nil
+    self.playedRequestToken, self.playedPending = nil, nil
     self.playedError = true
     if inlineOnly and self.ui then
         refreshSideRail(self, self.ui)
@@ -589,25 +600,25 @@ local function normalizeView(view)
     return "result"
 end
 
-local function ensureReport(self, ui, trigger)
-    if ui.messageKey then return end
-    if not self.lastReport or ui.settingsDirty or self.captureDirty then
-        ui.settingsDirty = nil
-        self.captureDirty = nil
-        ui.pendingRefresh = nil
-        local report = self:Collect(trigger or "window open")
-        self.lastMode = "report"
-        self:ShowText(self:Report(report, false), "report", false)
-    end
+-- Explicit preview options are isolated from SavedVariables. Unlike an automatic account
+-- export, a user-requested preview becomes the in-session /last report.
+local function collectResult(self, ui, trigger, preset, mode, selectText)
+    local options = preset and self:SnapshotOptions(preset)
+    local report = self:Collect(trigger, options)
+    self.lastReport, self.lastMode = report, mode == "diag" and "diag" or "report"
+    ui.previewPreset, ui.settingsDirty, self.captureDirty = preset, nil, nil
+    local text = mode == "diag" and self:Export(report, false) or self:Report(report, false)
+    self:ShowText(text, self.lastMode, selectText)
 end
 
-local function showView(self, ui, view, skipAutoCollect)
+local function showView(self, ui, view, skipAutoCollect, fresh)
     local active = normalizeView(view)
+    if ui.activeView ~= active then ui.confirmReset = nil end
     ui.activeView = active
-    if active ~= "result" then
-        ui.edit:ClearFocus()
-        ui.isSelected = false
-    end
+    if active == "result" and not ui.edit then buildMain(self, self.window, ui) end
+    if active == "sections" and not ui.rows then buildSections(self, self.window, ui) end
+    if active == "prefs" and not ui.diagEdit then buildPreferences(self, self.window, ui) end
+    if active ~= "result" and ui.edit then ui.edit:ClearFocus() end
     if active == "result" then ui.main:Show() else ui.main:Hide() end
     if active == "sections" then ui.sections:Show() else ui.sections:Hide() end
     if active == "prefs" then ui.prefs:Show() else ui.prefs:Hide() end
@@ -627,9 +638,11 @@ local function showView(self, ui, view, skipAutoCollect)
     end
 
     if active == "result" and not skipAutoCollect then
-        ensureReport(self, ui, "window open")
-    elseif active == "prefs" then
-        refreshDiagnosticsCard(self, ui)
+        if fresh or not ui.rawText or ui.settingsDirty or (self.captureDirty and ui.kind == "report") then
+            local preset = not fresh and not ui.settingsDirty and ui.previewPreset or nil
+            collectResult(self, ui, "window open", preset)
+            return true -- ShowText has refreshed the visible controls.
+        end
     end
 end
 
@@ -682,19 +695,13 @@ local function buildHeader(self, frame, ui)
     tabDivider:Hide()
     ui.tabBar, ui.tabDivider = tabBar, tabDivider
 
-    ui.resultTab = makeHeaderTab(ui, tabBar, "tab.result", function()
-        showView(self, ui, "result")
-        self:RefreshSettingsUI()
-    end)
-    ui.sectionsTab = makeHeaderTab(ui, tabBar, "tab.sections", function()
-        showView(self, ui, "sections")
-        self:RefreshSettingsUI()
-    end)
+    local function tab(view)
+        return makeHeaderTab(ui, tabBar, "tab." .. view, function()
+            if not showView(self, ui, view) then self:RefreshSettingsUI() end
+        end)
+    end
+    ui.resultTab, ui.sectionsTab, ui.prefsTab = tab("result"), tab("sections"), tab("prefs")
     ui.settingsTab = ui.sectionsTab
-    ui.prefsTab = makeHeaderTab(ui, tabBar, "tab.prefs", function()
-        showView(self, ui, "prefs")
-        self:RefreshSettingsUI()
-    end)
     ui.resultTab:SetPoint("LEFT", 0, 0)
     ui.sectionsTab:SetPoint("LEFT", ui.resultTab, "RIGHT", 4, 0)
     ui.prefsTab:SetPoint("LEFT", ui.sectionsTab, "RIGHT", 4, 0)
@@ -754,7 +761,8 @@ local function buildHeader(self, frame, ui)
     ui.grip = grip
     frame:SetScript("OnHide", function()
         stop()
-        ui.edit:ClearFocus()
+        ui.confirmReset = nil
+        if ui.edit then ui.edit:ClearFocus() end
         if ui.diagEdit then ui.diagEdit:ClearFocus() end
     end)
 end
@@ -790,27 +798,8 @@ local function makeRailRow(parent, onClick)
     return row
 end
 
-local function applyQuickPreset(self, ui, preset)
-    local scope = self:CountSectionOverrides("character") > 0 and "character" or "account"
-    if scope == "character" then
-        self:SetCharacterPreset(preset)
-    else
-        self:SetPreset(preset)
-    end
-    ui.settingsDirty = nil
-    self.captureDirty = nil
-    ui.pendingRefresh = nil
-    local report = self:Collect("preset change")
-    self.lastMode = "report"
-    self:ShowText(self:Report(report, false), "report", false)
-end
-
-local function buildMain(self, frame, ui)
-    local main = CreateFrame("Frame", nil, frame)
-    main:SetPoint("TOPLEFT", 0, -HEADER_WIDE - 1)
-    main:SetPoint("BOTTOMRIGHT")
-    ui.main = main
-    ui.capturePending = {}
+buildMain = function(self, frame, ui)
+    local main = ui.main
 
     -- Sticky bottom footer
     local footer = CreateFrame("Frame", nil, main)
@@ -830,28 +819,17 @@ local function buildMain(self, frame, ui)
     setTooltip(ui.select, "tooltip.select")
 
     ui.refreshBtn = localizedButton(ui, footer, "btn.refresh", 88, 30, function()
-        ui.pendingRefresh = nil
-        ui.settingsDirty = nil
-        self.captureDirty = nil
-        local report = self:Collect("manual refresh")
-        self.lastMode = "report"
-        self:ShowText(self:Report(report, false), "report", false)
+        collectResult(self, ui, "manual refresh", ui.previewPreset)
     end)
     ui.refreshBtn:SetPoint("RIGHT", ui.select, "LEFT", -8, 0)
     setTooltip(ui.refreshBtn, "tooltip.refresh")
 
     ui.footerStatus = makeLabel(footer, "", COLOR.secondary, "GameFontHighlightSmall")
-    ui.footerStatus:SetPoint("LEFT", 16, 0)
-    ui.footerStatus:SetWordWrap(false)
-    ui.footerStatus:SetMaxLines(1)
+    ui.footerStatus:SetWordWrap(true)
+    ui.footerStatus:SetMaxLines(2)
 
     ui.applyUpdateBtn = localizedButton(ui, footer, "btn.apply_update", 104, 26, function()
-        ui.pendingRefresh = nil
-        ui.settingsDirty = nil
-        self.captureDirty = nil
-        local report = self:Collect("apply live capture")
-        self.lastMode = "report"
-        self:ShowText(self:Report(report, false), "report", false)
+        collectResult(self, ui, "apply live capture", ui.previewPreset)
     end)
     ui.applyUpdateBtn.fill:SetColorTexture(unpack(COLOR.infoBg))
     ui.applyUpdateBtn.border:SetColorTexture(unpack(COLOR.info))
@@ -994,12 +972,15 @@ local function buildMain(self, frame, ui)
     surface(railPresetGroup, COLOR.segBg, COLOR.borderInner)
     ui.railPresetGroup = railPresetGroup
     ui.railPresetButtons = {}
-    for _, preset in ipairs(self.presetChoices) do
+    for _, preset in ipairs(UI_PRESETS) do
         local btn = makeSegButton(railPresetGroup, "", 64, 22, function()
-            applyQuickPreset(self, ui, preset)
+            if preset ~= "custom" or self:HasCustomPreset("account") or self:HasCustomPreset("character") then
+                collectResult(self, ui, "result preview", preset)
+            end
         end)
         localized(ui, btn, "preset." .. preset)
         bindTooltip(btn, "ANCHOR_LEFT", function()
+            GameTooltip:AddLine(self:L("tooltip.preview_preset"), 1, 1, 1, true)
             GameTooltip:AddLine(self:L("ui.preset_tip_title", self:L("preset." .. preset)), 0.84, 0.71, 0.46)
             GameTooltip:AddLine(self:L("tooltip.preset_" .. preset), 0.94, 0.93, 0.91, true)
         end)
@@ -1033,12 +1014,8 @@ local function setRowHover(widget, hoverBg, onEnter, onLeave)
     end)
 end
 
-local function buildSections(self, frame, ui)
-    local sections = CreateFrame("Frame", nil, frame)
-    sections:SetPoint("TOPLEFT", 0, -HEADER_WIDE - 1)
-    sections:SetPoint("BOTTOMRIGHT")
-    ui.sections = sections
-    ui.settings = sections
+buildSections = function(self, _, ui)
+    local sections = ui.sections
 
     -- Top control card
     local ctrlCard = CreateFrame("Frame", nil, sections)
@@ -1052,14 +1029,14 @@ local function buildSections(self, frame, ui)
     ui.scopeGroup = scopeGroup
     ui.scopeButtons = {}
     local accBtn = makeSegButton(scopeGroup, "", 98, 22, function()
-        ui.settingsScope = "account"
+        ui.confirmReset, ui.settingsScope = nil, "account"
         self:RefreshSettingsUI()
     end)
     accBtn:SetPoint("LEFT", 2, 0)
     localized(ui, accBtn, "settings_scope.account")
     setTooltip(accBtn, "tooltip.settings_scope_account")
     local charBtn = makeSegButton(scopeGroup, "", 96, 22, function()
-        ui.settingsScope = "character"
+        ui.confirmReset, ui.settingsScope = nil, "character"
         self:RefreshSettingsUI()
     end)
     charBtn:SetPoint("LEFT", accBtn, "RIGHT", 2, 0)
@@ -1067,8 +1044,13 @@ local function buildSections(self, frame, ui)
     ui.scopeButtons.account, ui.scopeButtons.character = accBtn, charBtn
 
     ui.syncBtn = makeButton(ctrlCard, "", 130, 26, function()
+        if ui.confirmReset ~= ui.settingsScope then
+            ui.confirmReset = ui.settingsScope
+            self:RefreshSettingsUI()
+            return
+        end
         self:ResetAllSectionOptions(ui.settingsScope)
-        ui.settingsDirty = true
+        ui.confirmReset, ui.settingsDirty = nil, true
         self:RefreshSettingsUI()
     end)
     bindTooltip(ui.syncBtn, "ANCHOR_RIGHT", function()
@@ -1082,14 +1064,16 @@ local function buildSections(self, frame, ui)
     ui.presetGroup = presetGroup
     ui.presetButtons = {}
     local prevPreset
-    for _, preset in ipairs(self.presetChoices) do
+    for _, preset in ipairs(UI_PRESETS) do
         local button = makeSegButton(presetGroup, "", 62, 22, function()
-            if ui.settingsScope == "character" then
+            if preset == "custom" then
+                if not self:SetCustomPreset(ui.settingsScope) then return end
+            elseif ui.settingsScope == "character" then
                 self:SetCharacterPreset(preset)
             else
                 self:SetPreset(preset)
             end
-            ui.settingsDirty = true
+            ui.confirmReset, ui.settingsDirty = nil, true
             self:RefreshSettingsUI()
         end)
         if prevPreset then
@@ -1123,7 +1107,7 @@ local function buildSections(self, frame, ui)
             end
         end
         self:SetAllSections(not allOn, ui.settingsScope)
-        ui.settingsDirty = true
+        ui.confirmReset, ui.settingsDirty = nil, true
         self:RefreshSettingsUI()
     end
 
@@ -1218,7 +1202,7 @@ local function buildSections(self, frame, ui)
             local function flipSection()
                 local cur = optionsForScope(self, ui, name).enabled
                 self:SetSectionOption(name, "enabled", not cur, ui.settingsScope)
-                ui.settingsDirty = true
+                ui.confirmReset, ui.settingsDirty = nil, true
                 self:RefreshSettingsUI()
             end
 
@@ -1226,7 +1210,7 @@ local function buildSections(self, frame, ui)
             row.toggle:SetSize(22, 22)
             row.toggle:SetScript("OnClick", function(source)
                 self:SetSectionOption(name, "enabled", source:GetChecked() and true or false, ui.settingsScope)
-                ui.settingsDirty = true
+                ui.confirmReset, ui.settingsDirty = nil, true
                 self:RefreshSettingsUI()
             end)
             setRowHover(row.toggle, hoverBg, function(source)
@@ -1270,7 +1254,7 @@ local function buildSections(self, frame, ui)
             inherit:SetScript("OnClick", function(source)
                 hideTooltip(source)
                 self:ResetSectionOptions(name, ui.settingsScope)
-                ui.settingsDirty = true
+                ui.confirmReset, ui.settingsDirty = nil, true
                 self:RefreshSettingsUI()
             end)
             setRowHover(inherit, hoverBg, function(source)
@@ -1290,7 +1274,7 @@ local function buildSections(self, frame, ui)
             if name == "professions" then
                 row.count = makeButton(line, "", 48, 22, function()
                     self:CycleProfessionMax(ui.settingsScope)
-                    ui.settingsDirty = true
+                    ui.confirmReset, ui.settingsDirty = nil, true
                     self:RefreshSettingsUI()
                 end)
                 row.count:SetPoint("RIGHT", inherit, "LEFT", -6, 0)
@@ -1310,14 +1294,14 @@ local function buildSections(self, frame, ui)
                 surface(fseg, COLOR.segBg, COLOR.borderInner)
                 local bRel = makeSegButton(fseg, "", 54, 20, function()
                     self:SetSectionOption(name, "legacyFilter", "relevant", ui.settingsScope)
-                    ui.settingsDirty = true
+                    ui.confirmReset, ui.settingsDirty = nil, true
                     self:RefreshSettingsUI()
                 end)
                 bRel:SetPoint("LEFT", 1, 0)
                 localized(ui, bRel, "filter.relevant")
                 local bAll = makeSegButton(fseg, "", 44, 20, function()
                     self:SetSectionOption(name, "legacyFilter", "all", ui.settingsScope)
-                    ui.settingsDirty = true
+                    ui.confirmReset, ui.settingsDirty = nil, true
                     self:RefreshSettingsUI()
                 end)
                 bAll:SetPoint("LEFT", bRel, "RIGHT", 1, 0)
@@ -1349,14 +1333,14 @@ local function buildSections(self, frame, ui)
                 surface(seg, COLOR.segBg, COLOR.borderInner)
                 local bSum = makeSegButton(seg, "", 54, 20, function()
                     self:SetSectionOption(name, "detail", "summary", ui.settingsScope)
-                    ui.settingsDirty = true
+                    ui.confirmReset, ui.settingsDirty = nil, true
                     self:RefreshSettingsUI()
                 end)
                 bSum:SetPoint("LEFT", 1, 0)
                 localized(ui, bSum, "btn.summary")
                 local bFull = makeSegButton(seg, "", name == "professions" and 76 or 52, 20, function()
                     self:SetSectionOption(name, "detail", rightVal, ui.settingsScope)
-                    ui.settingsDirty = true
+                    ui.confirmReset, ui.settingsDirty = nil, true
                     self:RefreshSettingsUI()
                 end)
                 bFull:SetPoint("LEFT", bSum, "RIGHT", 1, 0)
@@ -1367,7 +1351,7 @@ local function buildSections(self, frame, ui)
                     local opt = optionsForScope(self, ui, name)
                     local isExpanded = opt.detail == rightVal
                     local rightLabel = self:L(rightKey)
-                    addDiffTooltip(self:L("detail_tip.title", row.label or self:SectionLabel(name), rightLabel),
+                    addDiffTooltip(self:L("detail_tip.title", self:SectionLabel(name), rightLabel),
                         self:L("btn.summary"), self:L("detail_tip." .. name .. ".summary"),
                         rightLabel, self:L("detail_tip." .. name .. ".full"),
                         isExpanded)
@@ -1405,7 +1389,7 @@ local function buildSections(self, frame, ui)
                 local hasOv = self:HasSectionOverride(name, ui.settingsScope)
                 hoveredTooltip = source
                 GameTooltip:SetOwner(source, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(row.label or self:SectionLabel(name), 0.84, 0.71, 0.46)
+                GameTooltip:AddLine(self:SectionLabel(name), 0.84, 0.71, 0.46)
                 GameTooltip:AddLine(row.statusText or "", 0.94, 0.93, 0.91, true)
                 if row.reason then GameTooltip:AddLine(row.reason, 0.76, 0.78, 0.82, true) end
                 if hasOv then
@@ -1464,15 +1448,13 @@ local function makePrefRow(parent, titleKey, descKey, ui, button)
     desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
     desc:SetPoint("RIGHT", button, "LEFT", -12, 0)
     desc:SetJustifyV("TOP")
+    desc:SetWordWrap(true)
     row.desc = desc
     return row
 end
 
-local function buildPreferences(self, frame, ui)
-    local prefs = CreateFrame("Frame", nil, frame)
-    prefs:SetPoint("TOPLEFT", 0, -HEADER_WIDE - 1)
-    prefs:SetPoint("BOTTOMRIGHT")
-    ui.prefs = prefs
+buildPreferences = function(self, frame, ui)
+    local prefs = ui.prefs
 
     local scroll = makeScroll(prefs)
     scroll:SetPoint("TOPLEFT", 16, -12)
@@ -1678,26 +1660,38 @@ local function layoutSegContainer(container, buttons, gap)
     container:SetWidth(total + 2)
 end
 
+-- Result labels describe the same captured options as the text, never the current Settings tab.
+local function displayedScope(self)
+    local options = self.lastReport and self.lastReport.options
+    if not options or not options.sections then options = self:SnapshotOptions() end
+    local count = 0
+    for _, name in ipairs(self.order) do
+        if options.sections[name] and options.sections[name].enabled then count = count + 1 end
+    end
+    return options.choice or options.characterPreset or options.preset, count, options.sections
+end
+
 refreshFooter = function(self, ui)
     if not ui or not ui.footerStatus then return end
-    local enabledCount = 0
-    for _, name in ipairs(self.order) do
-        if self:IsSectionEnabled(name) then enabledCount = enabledCount + 1 end
-    end
-    local effPreset = self:GetCharacterPreset() or self:GetPreset()
-    local presetName = self:L("preset." .. effPreset)
-
+    local preset, enabledCount = displayedScope(self)
+    local presetName = self:L("preset." .. preset)
     if ui.pendingRefresh then
         ui.footerStatus:SetText(self:L("footer.new_data"))
         ui.footerStatus:SetTextColor(unpack(COLOR.info))
         ui.applyUpdateBtn:Show()
         fitButtonWidth(ui.applyUpdateBtn, 84, 18, 108)
-        local sw = ui.footerStatus.GetStringWidth and ui.footerStatus:GetStringWidth() or 0
-        local leftX = (type(sw) == "number" and sw > 0) and (16 + math.ceil(sw) + 10) or 220
         ui.applyUpdateBtn:ClearAllPoints()
-        ui.applyUpdateBtn:SetPoint("LEFT", ui.footer, "LEFT", leftX, 0)
+        ui.applyUpdateBtn:SetPoint("RIGHT", ui.select, "LEFT", -8, 0)
+        ui.refreshBtn:Hide()
+        if self.window:GetWidth() >= BP_NARROW then
+            ui.footerStatus:SetPoint("RIGHT", ui.applyUpdateBtn, "LEFT", -8, 0)
+        end
     else
+        ui.refreshBtn:Show()
         ui.applyUpdateBtn:Hide()
+        if self.window:GetWidth() >= BP_NARROW then
+            ui.footerStatus:SetPoint("RIGHT", ui.refreshBtn, "LEFT", -8, 0)
+        end
         if ui.isSelected then
             ui.footerStatus:SetText(self:L("ui.copied_hint"))
             ui.footerStatus:SetTextColor(unpack(COLOR.ok))
@@ -1727,12 +1721,7 @@ local function styleRailActionButton(btn, isCaptured, disabled)
     setButtonEnabled(btn, not disabled)
 end
 
-refreshSideRail = function(self, ui)
-    if not ui or not ui.railBody then return end
-    local combat = inCombat()
-    if combat then ui.combatBanner:Show() else ui.combatBanner:Hide() end
-
-    -- 1. Legacy Challenges row
+local function refreshLegacyRow(self, ui, combat)
     local legacyState = probeLegacyState(self, ui)
     local legacyBtnText = self:L("btn.open")
     if legacyState == "captured" then
@@ -1755,8 +1744,9 @@ refreshSideRail = function(self, ui)
     ui.qcLegacy.btn:SetText(legacyBtnText)
     fitButtonWidth(ui.qcLegacy.btn, 48, 16, 56)
     styleRailActionButton(ui.qcLegacy.btn, legacyState == "captured", combat or legacyState == "locked")
+end
 
-    -- 2. Craftable Professions rows
+local function refreshProfessionRows(self, ui, combat)
     local profs, coverage = {}, "unavailable"
     if type(self.GetCraftableProfessions) == "function" then
         profs, coverage = self:GetCraftableProfessions()
@@ -1813,12 +1803,10 @@ refreshSideRail = function(self, ui)
         row:Show()
         visibleProfs = 1
     end
-    for index = visibleProfs + 1, MAX_PROF_ROWS do
-        ui.qcProfRows[index]:Hide()
-    end
-    ui.visibleProfRows = visibleProfs
+    return visibleProfs
+end
 
-    -- 3. /played row (never combat-blocked)
+local function refreshPlayedRow(self, ui)
     local playedDone = false
     if self.playedError then
         ui.qcPlayed.sub:SetText(self:L("rail.played_unavailable"))
@@ -1844,8 +1832,9 @@ refreshSideRail = function(self, ui)
     ui.qcPlayed.btn:SetText(playedDone and self:L("rail.done_mark") or self:L("btn.request"))
     fitButtonWidth(ui.qcPlayed.btn, 56, 16, 64)
     styleRailActionButton(ui.qcPlayed.btn, playedDone, self.playedPending == true)
+end
 
-    -- 4. World-Only (Passive): Bank & Flight Paths
+local function refreshBankHint(self, ui)
     local bankSnap = self:Persisted("bank")
     if self.bankOpen then
         ui.worldBank:SetText(self:L("rail.bank_open"))
@@ -1857,7 +1846,9 @@ refreshSideRail = function(self, ui)
         ui.worldBank:SetText(self:L("rail.bank_missing"))
         ui.worldBank:SetTextColor(unpack(COLOR.muted))
     end
+end
 
+local function refreshFlightHint(self, ui)
     local flightSnap = self:Persisted("flightpaths")
     if flightSnap then
         ui.worldFlight:SetText(self:L("rail.flight_saved", self:FormatAge(flightSnap.capturedAt)))
@@ -1866,15 +1857,45 @@ refreshSideRail = function(self, ui)
         ui.worldFlight:SetText(self:L("rail.flight_missing"))
         ui.worldFlight:SetTextColor(unpack(COLOR.muted))
     end
+end
 
-    -- 5. Export Scope live preset switcher
-    local effPreset = self:GetCharacterPreset() or self:GetPreset()
+local function showIf(widget, visible)
+    if visible then widget:Show() else widget:Hide() end
+end
+
+refreshSideRail = function(self, ui)
+    if not ui or not ui.railBody or ui.activeView ~= "result" or not self:IsSideRailOpen() then return end
+    -- Report actions (and the reads behind them) are relevant only to the displayed capture,
+    -- not to whatever preset is currently selected in Sections.
+    local effPreset, enabledCount, section = displayedScope(self)
+    local function includes(name)
+        return not ui.messageKey and section[name] and section[name].enabled
+    end
+    local legacy, professions, played = includes("legacy"), includes("professions"), includes("character")
+    local bank, flight = includes("bank"), includes("flightpaths")
+    local combat = (legacy or professions) and inCombat()
+    showIf(ui.qcHeading, legacy or professions or played)
+    showIf(ui.combatBanner, combat)
+    showIf(ui.qcLegacy, legacy)
+    showIf(ui.qcPlayed, played)
+    showIf(ui.worldDiv, bank or flight)
+    showIf(ui.worldHeading, bank or flight)
+    showIf(ui.worldBank, bank)
+    showIf(ui.worldFlight, flight)
+    if legacy then refreshLegacyRow(self, ui, combat) end
+    if played then refreshPlayedRow(self, ui) end
+    if bank then refreshBankHint(self, ui) end
+    if flight then refreshFlightHint(self, ui) end
+    local n = professions and refreshProfessionRows(self, ui, combat) or 0
+    for index = n + 1, MAX_PROF_ROWS do ui.qcProfRows[index]:Hide() end
+    ui.visibleProfRows = n
+
+    -- Preset and Settings controls remain available even with one section or an empty report.
     for name, btn in pairs(ui.railPresetButtons) do
         styleSegButton(btn, name == effPreset, false)
-    end
-    local enabledCount = 0
-    for _, name in ipairs(self.order) do
-        if self:IsSectionEnabled(name) then enabledCount = enabledCount + 1 end
+        if name == "custom" then
+            setButtonEnabled(btn, self:HasCustomPreset("character") or self:HasCustomPreset("account"))
+        end
     end
     ui.railScopeCount:SetText(self:L("ui.sections_count", enabledCount, #self.order))
 end
@@ -1885,56 +1906,27 @@ local function layoutRail(ui, railW)
     body:SetWidth(innerW)
 
     local y = 0
-    ui.qcHeading:ClearAllPoints()
-    ui.qcHeading:SetPoint("TOPLEFT", 0, -y)
-    ui.qcHeading:SetPoint("TOPRIGHT", 0, -y)
-    y = y + 18
-
-    if ui.combatBanner:IsShown() then
-        ui.combatBanner:ClearAllPoints()
-        ui.combatBanner:SetPoint("TOPLEFT", 0, -y)
-        ui.combatBanner:SetPoint("TOPRIGHT", 0, -y)
-        y = y + 28
+    local function place(widget, height, gap)
+        if not widget:IsShown() then return end
+        widget:ClearAllPoints()
+        widget:SetPoint("TOPLEFT", 0, -y)
+        widget:SetPoint("TOPRIGHT", 0, -y)
+        y = y + (height or math.max(16, math.ceil(widget:GetStringHeight()))) + (gap or 0)
     end
-
-    local function placeRow(row)
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 0, -y)
-        row:SetPoint("TOPRIGHT", 0, -y)
-        y = y + 40
-    end
-    placeRow(ui.qcLegacy)
-    for index = 1, ui.visibleProfRows or 0 do
-        placeRow(ui.qcProfRows[index])
-    end
-    placeRow(ui.qcPlayed)
+    place(ui.qcHeading, 18)
+    place(ui.combatBanner, 28)
+    place(ui.qcLegacy, 40)
+    for index = 1, ui.visibleProfRows or 0 do place(ui.qcProfRows[index], 40) end
+    place(ui.qcPlayed, 40)
     ui.qcPlayed.line:Hide()
+    if y > 0 then y = y + 6 end
 
-    y = y + 6
-    ui.worldDiv:ClearAllPoints()
-    ui.worldDiv:SetPoint("TOPLEFT", 0, -y)
-    ui.worldDiv:SetPoint("TOPRIGHT", 0, -y)
-    y = y + 10
-
-    ui.worldHeading:ClearAllPoints()
-    ui.worldHeading:SetPoint("TOPLEFT", 0, -y)
-    ui.worldHeading:SetPoint("TOPRIGHT", 0, -y)
-    y = y + 18
-
-    ui.worldBank:ClearAllPoints()
-    ui.worldBank:SetPoint("TOPLEFT", 0, -y)
-    ui.worldBank:SetPoint("TOPRIGHT", 0, -y)
-    y = y + math.max(16, math.ceil(ui.worldBank:GetStringHeight())) + 4
-
-    ui.worldFlight:ClearAllPoints()
-    ui.worldFlight:SetPoint("TOPLEFT", 0, -y)
-    ui.worldFlight:SetPoint("TOPRIGHT", 0, -y)
-    y = y + math.max(16, math.ceil(ui.worldFlight:GetStringHeight())) + 10
-
-    ui.scopeDiv:ClearAllPoints()
-    ui.scopeDiv:SetPoint("TOPLEFT", 0, -y)
-    ui.scopeDiv:SetPoint("TOPRIGHT", 0, -y)
-    y = y + 10
+    place(ui.worldDiv, 10)
+    place(ui.worldHeading, 18)
+    place(ui.worldBank, nil, 4)
+    place(ui.worldFlight, nil, 4)
+    showIf(ui.scopeDiv, y > 0)
+    place(ui.scopeDiv, 10)
 
     ui.scopeHeading:ClearAllPoints()
     ui.scopeHeading:SetPoint("TOPLEFT", 0, -y)
@@ -1944,20 +1936,18 @@ local function layoutRail(ui, railW)
     ui.railPresetGroup:ClearAllPoints()
     ui.railPresetGroup:SetPoint("TOPLEFT", 0, -y)
     ui.railPresetGroup:SetPoint("TOPRIGHT", 0, -y)
-    local segW = math.max(40, math.floor((innerW - 8) / 3))
-    local prev
-    for _, preset in ipairs(Addon.presetChoices) do
+    -- Two columns leave enough room for translated preset names in the narrow right rail.
+    local cols = innerW < 360 and 2 or 4
+    local rows = math.ceil(#UI_PRESETS / cols)
+    local segW = math.floor((innerW - 2 * cols - 2) / cols)
+    ui.railPresetGroup:SetHeight(rows * 24 + 2)
+    for index, preset in ipairs(UI_PRESETS) do
         local btn = ui.railPresetButtons[preset]
         btn:SetWidth(segW)
         btn:ClearAllPoints()
-        if prev then
-            btn:SetPoint("LEFT", prev, "RIGHT", 2, 0)
-        else
-            btn:SetPoint("LEFT", 2, 0)
-        end
-        prev = btn
+        btn:SetPoint("TOPLEFT", 2 + ((index - 1) % cols) * (segW + 2), -2 - math.floor((index - 1) / cols) * 24)
     end
-    y = y + 32
+    y = y + rows * 24 + 8
 
     ui.railScopeCount:ClearAllPoints()
     ui.railScopeCount:SetPoint("TOPLEFT", 0, -y - 3)
@@ -2006,10 +1996,12 @@ refreshDiagnosticsCard = function(self, ui)
         text = self:DiagnosticSummary(report)
     end
 
-    ui.diagRawText = text
-    ui.diagEdit:SetText(text)
-    ui.diagEdit:SetCursorPosition(0)
-    ui.diagScroll:SetVerticalScroll(0)
+    if ui.diagRawText ~= text then
+        ui.diagRawText = text
+        ui.diagEdit:SetText(text)
+        ui.diagEdit:SetCursorPosition(0)
+        ui.diagScroll:SetVerticalScroll(0)
+    end
     fitButtonWidth(ui.diagSelectBtn, 78, 18, 96)
 end
 
@@ -2043,20 +2035,22 @@ local function layoutSections(_, ui, width, pad, isNarrow)
 
     ui.presetGroup:ClearAllPoints()
     ui.presetLabel:ClearAllPoints()
-    if isNarrow then
+    local labelW = ui.presetLabel:GetStringWidth() or 60
+    if isNarrow or ui.scopeGroup:GetWidth() + ui.syncBtn:GetWidth() + ui.presetGroup:GetWidth() + labelW + 64
+        > width - 2 * pad then
         ui.presetLabel:SetPoint("TOPLEFT", 12, -48)
         ui.presetGroup:SetPoint("LEFT", ui.presetLabel, "RIGHT", 8, 0)
         ui.sectionsTimeline:ClearAllPoints()
         ui.sectionsTimeline:SetPoint("TOPLEFT", 12, -76)
         ui.sectionsTimeline:SetPoint("TOPRIGHT", -12, -76)
-        cardH = 98
+        cardH = 82 + math.max(16, math.ceil(ui.sectionsTimeline:GetStringHeight()))
     else
         ui.presetGroup:SetPoint("TOPRIGHT", -12, -10)
         ui.presetLabel:SetPoint("RIGHT", ui.presetGroup, "LEFT", -8, 0)
         ui.sectionsTimeline:ClearAllPoints()
         ui.sectionsTimeline:SetPoint("TOPLEFT", 12, -44)
         ui.sectionsTimeline:SetPoint("TOPRIGHT", -12, -44)
-        cardH = 66
+        cardH = 50 + math.max(16, math.ceil(ui.sectionsTimeline:GetStringHeight()))
     end
     ctrlCard:SetHeight(cardH)
 
@@ -2150,11 +2144,12 @@ local function layoutPreferences(ui, width, pad, bp)
 
     -- Card 2: Row-based Minimap & Window settings
     local function layoutRow(row, rowY)
-        local descH = math.max(16, math.ceil(row.desc:GetStringHeight()))
-        local rowH = math.max(46, 26 + descH + 8)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 14, -rowY)
         row:SetPoint("TOPRIGHT", -14, -rowY)
+        -- Width must resolve before measuring a wrapped translation, especially the sharing notice.
+        local descH = math.max(16, math.ceil(row.desc:GetStringHeight()))
+        local rowH = math.max(46, 26 + descH + 8)
         row:SetHeight(rowH)
         return rowY + rowH
     end
@@ -2236,10 +2231,33 @@ layoutWindow = function(self, frame, ui)
         pane:SetPoint("BOTTOMRIGHT")
     end
 
-    -- Results: Studio 2-column vs Narrow stacked vs Rail collapsed
+    if ui.activeView == "sections" then
+        layoutSections(self, ui, width, pad, isNarrow)
+        return
+    elseif ui.activeView == "prefs" then
+        layoutPreferences(ui, width, pad, bp)
+        return
+    end
+    if not ui.edit then return end
+
+    -- At narrow widths the status has its own row; at all sizes actions own a separate region.
+    local action = ui.pendingRefresh and ui.applyUpdateBtn or ui.refreshBtn
+    local footerH = isNarrow and 76 or FOOTER_HEIGHT
+    ui.footer:SetHeight(footerH)
+    ui.select:ClearAllPoints()
+    ui.footerStatus:ClearAllPoints()
+    if isNarrow then
+        ui.select:SetPoint("BOTTOMRIGHT", -24, 6)
+        ui.footerStatus:SetPoint("TOPLEFT", 16, -4)
+        ui.footerStatus:SetPoint("TOPRIGHT", -24, -4)
+    else
+        ui.select:SetPoint("RIGHT", -24, 0)
+        ui.footerStatus:SetPoint("LEFT", 16, 0)
+        ui.footerStatus:SetPoint("RIGHT", action, "LEFT", -8, 0)
+    end
     local railOpen = self:IsSideRailOpen()
     local bodyTop = 12
-    local bodyBottom = FOOTER_HEIGHT + 12
+    local bodyBottom = footerH + 12
     local gutter = bp == "wide" and 14 or 12
 
     ui.resultPanel:ClearAllPoints()
@@ -2247,7 +2265,7 @@ layoutWindow = function(self, frame, ui)
     if railOpen then
         ui.railPanel:Show()
         if isNarrow then
-            local availH = math.max(180, height - headerH - FOOTER_HEIGHT - 36)
+            local availH = math.max(180, height - headerH - footerH - 36)
             local railH = math.min(200, math.max(120, math.floor(availH * 0.42)))
             ui.railPanel:SetPoint("TOPLEFT", pad, -bodyTop)
             ui.railPanel:SetPoint("TOPRIGHT", -pad, -bodyTop)
@@ -2274,15 +2292,13 @@ layoutWindow = function(self, frame, ui)
         ui.edit:SetWidth(math.max(120, width - 2 * pad - 40))
     end
 
-    layoutSections(self, ui, width, pad, isNarrow)
-    layoutPreferences(ui, width, pad, bp)
     refreshFooter(self, ui)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Window build & state refresh
 
-function Addon:BuildWindow()
+function Addon:BuildWindow(view, deferRefresh)
     if self.window then return self.window end
     local frame = CreateFrame("Frame", WINDOW_NAME, UIParent)
     if type(UISpecialFrames) == "table" then
@@ -2299,17 +2315,18 @@ function Addon:BuildWindow()
     frame:SetResizable(true)
     frame:SetClampedToScreen(true)
     surface(frame, COLOR.window, COLOR.borderOuter)
-    local ui = { localeStrings = {} }
+    local ui = { localeStrings = {}, capturePending = {} }
     self.window, self.ui = frame, ui
     applyGeometry(self, frame)
-    buildMain(self, frame, ui)
-    buildSections(self, frame, ui)
-    buildPreferences(self, frame, ui)
+    -- Keep three cheap anchors. Construct the hundreds of controls for each tab only on first visit.
+    ui.main, ui.sections, ui.prefs = CreateFrame("Frame", nil, frame), CreateFrame("Frame", nil, frame),
+        CreateFrame("Frame", nil, frame)
+    ui.settings = ui.sections
     buildHeader(self, frame, ui)
+    showView(self, ui, view or "result", true)
+    if ui.select then setButtonEnabled(ui.select, false) end
     frame:SetScript("OnSizeChanged", function() layoutWindow(self, frame, ui) end)
-    showView(self, ui, "result", true)
-    setButtonEnabled(ui.select, false)
-    self:RefreshLocaleUI()
+    if not deferRefresh then self:RefreshSettingsUI() end
     return frame
 end
 
@@ -2332,8 +2349,16 @@ local function refreshDynamicButtonWidths(ui)
     fitButtonWidth(ui.prefsTab, 68, 24, 92)
     fitButtonWidth(ui.railToggleBtn, 76, 20, 96)
 
-    fitButtonWidth(ui.select, 128, 28, 162)
-    fitButtonWidth(ui.refreshBtn, 72, 20, 88)
+    if ui.activeView == "result" then
+        fitButtonWidth(ui.select, 128, 28, 162)
+        fitButtonWidth(ui.refreshBtn, 72, 20, 88)
+        return
+    elseif ui.activeView == "prefs" then
+        fitButtonWidth(ui.clickMode, 150, 22, 190)
+        fitButtonWidth(ui.launcherVisibility, 116, 22, 148)
+        fitButtonWidth(ui.resetWindowBtn, 140, 22, 174)
+        return
+    end
 
     fitButtonWidth(ui.scopeButtons.account, 84, 18, 102)
     fitButtonWidth(ui.scopeButtons.character, 82, 18, 102)
@@ -2341,37 +2366,27 @@ local function refreshDynamicButtonWidths(ui)
     fitButtonWidth(ui.syncBtn, 112, 20, 136)
 
     local presetList = {}
-    for _, preset in ipairs(Addon.presetChoices) do
+    for _, preset in ipairs(UI_PRESETS) do
         local b = ui.presetButtons[preset]
         fitButtonWidth(b, 44, 16, 60)
         presetList[#presetList + 1] = b
     end
     layoutSegContainer(ui.presetGroup, presetList, 2)
 
-    fitButtonWidth(ui.clickMode, 150, 22, 190)
-    fitButtonWidth(ui.launcherVisibility, 116, 22, 148)
-    fitButtonWidth(ui.resetWindowBtn, 140, 22, 174)
 end
 
-function Addon:RefreshSettingsUI()
-    local ui = self.ui
-    if not ui then return end
-    local report, summary = self.lastReport, {}
+local function refreshSections(self, ui, report)
+    local summary = {}
     if report then
         for _, entry in ipairs(self:SectionSummary(report)) do summary[entry.name] = entry end
     end
 
-    -- Rail toggle button active highlight
-    local railOpen = self:IsSideRailOpen()
-    ui.railToggleBtn.fill:SetColorTexture(unpack(railOpen and COLOR.accentSoft or COLOR.btnBg))
-    ui.railToggleBtn.border:SetColorTexture(unpack(railOpen and COLOR.accentBorder or COLOR.btnBorder))
-    setButtonLabelColor(ui.railToggleBtn, railOpen and COLOR.accent or COLOR.secondary)
-
     -- Sections scope & preset buttons
     local scope = ui.settingsScope
-    local activePreset = scope == "character" and self:GetCharacterPreset() or self:GetPreset()
+    local activePreset = self:GetPresetChoice(scope) or self:GetPresetChoice("account")
     for name, button in pairs(ui.presetButtons) do
         styleSegButton(button, name == activePreset, false)
+        if name == "custom" then setButtonEnabled(button, self:HasCustomPreset(scope)) end
     end
 
     local charOvCount = self:CountSectionOverrides("character")
@@ -2386,24 +2401,28 @@ function Addon:RefreshSettingsUI()
     end
 
     if scope == "character" then
-        local hasOv = charOvCount > 0
+        local hasOv = charOvCount > 0 or self:HasCustomPreset(scope)
         ui.syncBtn:SetText(hasOv and self:L("btn.sync_char", charOvCount) or self:L("btn.synced_char"))
         setButtonEnabled(ui.syncBtn, hasOv)
         ui.syncBtn.fill:SetColorTexture(unpack(hasOv and COLOR.syncBg or COLOR.syncDisabled))
         ui.syncBtn.border:SetColorTexture(unpack(hasOv and COLOR.accent or COLOR.borderInner))
     else
-        local hasOv = accOvCount > 0
+        local hasOv = accOvCount > 0 or self:HasCustomPreset(scope)
         ui.syncBtn:SetText(hasOv and self:L("btn.reset_acc", accOvCount) or self:L("btn.using_preset"))
         setButtonEnabled(ui.syncBtn, hasOv)
         ui.syncBtn.fill:SetColorTexture(unpack(hasOv and COLOR.syncBg or COLOR.syncDisabled))
         ui.syncBtn.border:SetColorTexture(unpack(hasOv and COLOR.accent or COLOR.borderInner))
     end
 
-    local enabledCount, scopeEnabled = 0, 0
+    if self:HasCustomPreset(scope) and (scope == "character" and charOvCount or accOvCount) == 0 then
+        ui.syncBtn:SetText(self:L("btn.clear_custom"))
+    end
+    if ui.confirmReset == scope then ui.syncBtn:SetText(self:L("btn.confirm_reset")) end
+
+    local scopeEnabled = 0
     for _, name in ipairs(self.order) do
         local row = ui.rows[name]
         local enabled = self:IsSectionEnabled(name)
-        if enabled then enabledCount = enabledCount + 1 end
         local options = optionsForScope(self, ui, name)
         if options.enabled then scopeEnabled = scopeEnabled + 1 end
 
@@ -2470,11 +2489,12 @@ function Addon:RefreshSettingsUI()
         grp.count:SetText(onInGroup .. "/" .. #grp.sections)
     end
 
-    -- Report panel meta info
-    local effPreset = self:GetCharacterPreset() or self:GetPreset()
+end
+
+local function refreshResult(self, ui, report)
+    local effPreset, enabledCount = displayedScope(self)
     local presetName = self:L("preset." .. effPreset)
-    if charOvCount > 0 then presetName = presetName .. self:L("ui.char_override_tag") end
-    ui.updated:SetText(self:L("ui.meta_pill", presetName, enabledCount, totalSections))
+    ui.updated:SetText(self:L("ui.meta_pill", presetName, enabledCount, #self.order))
 
     local at = self:Val(report and report.startedAt)
     if report and ui.kind ~= "help" and not ui.messageKey then
@@ -2483,6 +2503,18 @@ function Addon:RefreshSettingsUI()
     else
         ui.resultTime:SetText("")
         ui.resultTime:Hide()
+    end
+
+end
+
+local function refreshPreferences(self, ui)
+    local preference = self:GetLocalePreference()
+    local selected = (preference and ui.localeNames[preference]) and preference or "auto"
+    for code, button in pairs(ui.languageButtons) do
+        local isSel = code == selected
+        button.fill:SetColorTexture(unpack(isSel and COLOR.primaryBg or COLOR.btnBg))
+        button.border:SetColorTexture(unpack(isSel and COLOR.accent or COLOR.btnBorder))
+        setButtonLabelColor(button, isSel and COLOR.primaryText or COLOR.text)
     end
 
     -- Preferences controls
@@ -2494,7 +2526,7 @@ function Addon:RefreshSettingsUI()
     setButtonEnabled(ui.launcherVisibility, type(minimap) == "table")
     ui.autoSave:SetText(self:L(self:IsAutoSaveEnabled() and "prefs.autosave_on" or "prefs.autosave_off"))
     setButtonEnabled(ui.autoSave, self.accountDB ~= nil)
-    local count, latest, unreadable = self:GetAccountExportSummary()
+    local count, latest, unreadable, failedAt = self:GetAccountExportSummary()
     local savedStatus
     if count and count > 0 then
         savedStatus = self:L("prefs.autosave_status", count, self:UIDate(latest))
@@ -2504,10 +2536,32 @@ function Addon:RefreshSettingsUI()
     if unreadable then
         savedStatus = (savedStatus and savedStatus .. "\n" or "") .. self:L("prefs.autosave_unreadable")
     end
+    if failedAt then
+        local failed = self:L("prefs.autosave_failed", self:UIDate(failedAt))
+        savedStatus = (savedStatus and savedStatus .. "\n" or "") .. failed
+    end
     ui.saveStatus:SetText(savedStatus)
 
-    refreshSideRail(self, ui)
-    if ui.activeView == "prefs" then refreshDiagnosticsCard(self, ui) end
+    refreshDiagnosticsCard(self, ui)
+end
+
+function Addon:RefreshSettingsUI()
+    local ui = self.ui
+    if not ui then return end
+    -- Rail toggle button active highlight
+    local railOpen = self:IsSideRailOpen()
+    ui.railToggleBtn.fill:SetColorTexture(unpack(railOpen and COLOR.accentSoft or COLOR.btnBg))
+    ui.railToggleBtn.border:SetColorTexture(unpack(railOpen and COLOR.accentBorder or COLOR.btnBorder))
+    setButtonLabelColor(ui.railToggleBtn, railOpen and COLOR.accent or COLOR.secondary)
+
+    if ui.activeView == "result" then
+        refreshResult(self, ui, self.lastReport)
+        refreshSideRail(self, ui)
+    elseif ui.activeView == "sections" then
+        refreshSections(self, ui, self.lastReport)
+    elseif ui.activeView == "prefs" then
+        refreshPreferences(self, ui)
+    end
     refreshDynamicButtonWidths(ui)
     layoutWindow(self, self.window, ui)
 end
@@ -2546,16 +2600,7 @@ function Addon:RefreshLocaleUI()
         for widget, translation in pairs(ui.localeStrings) do
             widget:SetText(self:L(unpack(translation)))
         end
-        for _, row in pairs(ui.rows) do row.label = row.labelWidget:GetText() end
-        local preference = self:GetLocalePreference()
-        local selected = (preference and ui.localeNames[preference]) and preference or "auto"
-        for code, button in pairs(ui.languageButtons) do
-            local isSel = code == selected
-            button.fill:SetColorTexture(unpack(isSel and COLOR.primaryBg or COLOR.btnBg))
-            button.border:SetColorTexture(unpack(isSel and COLOR.accent or COLOR.btnBorder))
-            setButtonLabelColor(button, isSel and COLOR.primaryText or COLOR.text)
-        end
-        refreshResultHeader(self, ui)
+        if ui.title then refreshResultHeader(self, ui) end
         if ui.messageKey then
             ui.rawText = self:L(ui.messageKey)
             ui.edit:SetText(ui.rawText)
@@ -2570,16 +2615,17 @@ function Addon:RefreshLocaleUI()
 end
 
 local function openWindow(self, view, skipAutoCollect)
-    local frame = self:BuildWindow()
+    local fresh = not self.window or not self.window:IsShown()
+    local frame = self:BuildWindow(view, true)
     clampSize(frame, frame:GetWidth(), frame:GetHeight())
-    showView(self, self.ui, view or "result", skipAutoCollect)
+    local rendered = showView(self, self.ui, view or "result", skipAutoCollect, fresh)
     frame:Show()
-    return frame
+    return frame, rendered
 end
 
 function Addon:ShowWindow(view)
-    local frame = openWindow(self, view, false)
-    self:RefreshSettingsUI()
+    local frame, rendered = openWindow(self, view, false)
+    if not rendered then self:RefreshSettingsUI() end
     return frame
 end
 
@@ -2636,72 +2682,46 @@ function Addon:Run(mode, autoSelect)
             self:ShowText(self:Report(self.lastReport, true), "last", shouldSelect)
         end
     else
-        self.captureDirty = nil
-        local report = self:Collect("manual command")
-        self.lastMode = mode == "diag" and "diag" or "report"
-        if mode == "diag" then
-            self:ShowText(self:Export(report, false), "diag", shouldSelect)
-        else
-            self:ShowText(self:Report(report, false), "report", shouldSelect)
-        end
+        self:BuildWindow("result", true)
+        collectResult(self, self.ui, "manual command", nil, mode, shouldSelect)
     end
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Real-time event synchronization (protects active user text selection!)
 
-local function applyLiveRefresh(self)
+local function onLiveCaptureEvent(self, section)
     local ui = self.ui
-    if not ui then return end
-    ui.refreshScheduled = nil
-    if not self.window or not self.window:IsShown() then
-        self.captureDirty = true
-        return
+    -- A capture is not permission to replace a report or diagnostic, even when the
+    -- edit box has lost focus. Hidden windows collect again on the next normal open.
+    local options = self.lastReport and self.lastReport.options
+    local relevant = not options or not options.sections or
+        (options.sections[section] and options.sections[section].enabled)
+    if relevant then self.captureDirty = true end
+    if not ui or not self.window:IsShown() or ui.activeView ~= "result" then return end
+    if relevant and ui.kind == "report" and not ui.messageKey then
+        ui.pendingRefresh = true
+        refreshFooter(self, ui)
     end
-    if ui.activeView == "result" and ui.kind == "report" and not ui.messageKey then
-        local editFocused = ui.isSelected or (ui.edit.HasFocus and ui.edit:HasFocus())
-        if editFocused then
-            ui.pendingRefresh = true
+    if not self:IsSideRailOpen() or ui.railUpdateQueued then return end
+    local function updateRail()
+        ui.railUpdateQueued = nil
+        if self.window:IsShown() and ui.activeView == "result" and self:IsSideRailOpen() then
             refreshSideRail(self, ui)
-            refreshFooter(self, ui)
-            return
+            layoutWindow(self, self.window, ui)
         end
-        self.captureDirty = nil
-        local report = self:Collect("live capture update")
-        self.lastMode = "report"
-        self:ShowText(self:Report(report, false), "report", false)
-        return
     end
-    self.captureDirty = true
-    self:RefreshSettingsUI()
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        ui.railUpdateQueued = true
+        C_Timer.After(0.15, updateRail)
+    else
+        updateRail()
+    end
 end
 
-local function onLiveCaptureEvent(self)
-    local ui = self.ui
-    if not ui or not self.window or not self.window:IsShown() then
-        self.captureDirty = true
-        return
-    end
-    refreshSideRail(self, ui)
-    if ui.activeView == "result" and ui.kind == "report" and not ui.messageKey then
-        local editFocused = ui.isSelected or (ui.edit.HasFocus and ui.edit:HasFocus())
-        if editFocused then
-            ui.pendingRefresh = true
-            refreshFooter(self, ui)
-            return
-        end
-        if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
-            if not ui.refreshScheduled then
-                ui.refreshScheduled = true
-                C_Timer.After(0.15, function() applyLiveRefresh(self) end)
-            end
-        else
-            applyLiveRefresh(self)
-        end
-    else
-        self.captureDirty = true
-        self:RefreshSettingsUI()
-    end
+-- Bank.lua already filters the interaction kind, snapshot outcomes and late slot updates.
+function Addon:OnBankCaptureChanged()
+    onLiveCaptureEvent(self, "bank")
 end
 
 local function clearPendingPrefix(ui, prefix)
@@ -2856,9 +2876,8 @@ Addon:On("PLAYER_LOGIN", function(self)
 end)
 
 Addon:On("TIME_PLAYED_MSG", function(self)
-    self.playedPending = nil
-    self.playedError = nil
-    onLiveCaptureEvent(self)
+    self.playedRequestToken, self.playedPending, self.playedError = nil, nil, nil
+    onLiveCaptureEvent(self, "character")
     if not self.ui then return end
     local source = hoveredTooltip
     if source and source == self.ui.playedBtn and GameTooltip:IsOwned(source) and GameTooltip:IsShown() then
@@ -2868,26 +2887,29 @@ Addon:On("TIME_PLAYED_MSG", function(self)
 end)
 
 Addon:On("ACHIEVEMENT_SEARCH_UPDATED", function(self)
-    if self.ui and self.ui.capturePending then self.ui.capturePending.legacy = nil end
-    onLiveCaptureEvent(self)
+    local pending = self.ui and self.ui.capturePending
+    -- The achievement search event is shared by Blizzard UI. Do not flag an unrelated search.
+    if not (pending and pending.legacy) and not legacyPageOpen() then return end
+    if pending then pending.legacy = nil end
+    onLiveCaptureEvent(self, "legacy")
 end)
 
 for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "NEW_RECIPE_LEARNED", "TRADE_SKILL_CLOSE" }) do
-    Addon:On(event, function(self)
+    Addon:On(event, function(self, actual)
+        if actual ~= "TRADE_SKILL_CLOSE" and not (self.tradeSkillWindow and self.tradeSkillWindow.open) then
+            return
+        end
         clearPendingPrefix(self.ui, "prof:")
-        onLiveCaptureEvent(self)
+        onLiveCaptureEvent(self, "professions")
     end)
 end
 
-for _, event in ipairs({ "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
-    "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "TAXIMAP_OPENED" }) do
-    Addon:On(event, function(self)
-        onLiveCaptureEvent(self)
-    end)
-end
+Addon:On("TAXIMAP_OPENED", function(self)
+    onLiveCaptureEvent(self, "flightpaths")
+end)
 
 Addon:On("SKILL_LINES_CHANGED", function(self)
-    if self.ui and self.window and self.window:IsShown() then
+    if self.ui and self.ui.activeView == "result" and self:IsSideRailOpen() and self.window:IsShown() then
         refreshSideRail(self, self.ui)
         layoutWindow(self, self.window, self.ui)
     end
@@ -2895,7 +2917,7 @@ end)
 
 for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
     Addon:On(event, function(self)
-        if self.ui and self.window and self.window:IsShown() then
+        if self.ui and self.ui.activeView == "result" and self:IsSideRailOpen() and self.window:IsShown() then
             refreshSideRail(self, self.ui)
             layoutWindow(self, self.window, self.ui)
         end

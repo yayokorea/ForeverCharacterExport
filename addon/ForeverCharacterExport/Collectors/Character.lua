@@ -249,6 +249,7 @@ local function collect(self)
     st.defense = self:Probe("UnitDefenseSkill", PLAYER)
     st.attackPower = self:Probe("UnitAttackPower", PLAYER)
     st.rangedAttackPower = self:Probe("UnitRangedAttackPower", PLAYER)
+    st.dualWielding = self:Probe("IsDualWielding") -- Camelot/PaperDollFrame.lua:992
     st.meleeDamage = self:Probe("UnitDamage", PLAYER)
     st.rangedDamage = self:Probe("UnitRangedDamage", PLAYER)
     st.attackSpeed = self:Probe("UnitAttackSpeed", PLAYER)
@@ -466,17 +467,23 @@ local function format(self, s, out)
     end
     out:Result("melee attack power", st.attackPower, function(_, values) return attackPower(values) end)
     out:Result("ranged attack power", st.rangedAttackPower, function(_, values) return attackPower(values) end)
+    local dual = self:Val(st.dualWielding)
+    if type(dual) ~= "boolean" then
+        out:Add("off-hand applicability: " .. (self:Describe(st.dualWielding)
+            or "<not_collected: IsDualWielding did not return a boolean>"))
+    end
     out:Result("melee damage", st.meleeDamage, function(_, values)
-        return string.format("mainhand %s-%s, offhand %s-%s, physical bonus +%s/%s, multiplier %s",
-            num(values[1]), num(values[2]), num(values[3]), num(values[4]), num(values[5]), num(values[6]),
-            num(values[7]))
+        local off = dual == true and (", offhand " .. num(values[3]) .. "-" .. num(values[4])) or ""
+        return string.format("mainhand %s-%s%s, physical bonus +%s/%s, multiplier %s",
+            num(values[1]), num(values[2]), off, num(values[5]), num(values[6]), num(values[7]))
     end)
     out:Result("ranged damage", st.rangedDamage, function(_, values)
         return string.format("%s-%s, speed %s, bonus +%s/%s, multiplier %s", num(values[2]), num(values[3]),
             num(values[1]), num(values[4]), num(values[5]), num(values[6]))
     end)
     out:Result("attack speed", st.attackSpeed, function(_, values)
-        return string.format("mainhand=%s offhand=%s ranged=%s", num(values[1]), num(values[2]), num(values[3]))
+        return "mainhand=" .. num(values[1]) .. (dual == true and (" offhand=" .. num(values[2])) or "")
+            .. " ranged=" .. num(values[3])
     end)
 
     out:Add("-- crit, hit, haste")
@@ -500,7 +507,8 @@ local function format(self, s, out)
     end)
     out:Result("haste spell", st.hasteSpell, pct)
     out:Result("expertise", st.expertise, function(_, values)
-        return string.format("mainhand=%s offhand=%s ranged=%s", pct(values[1]), pct(values[2]), pct(values[3]))
+        return "mainhand=" .. pct(values[1]) .. (dual == true and (" offhand=" .. pct(values[2])) or "")
+            .. " ranged=" .. pct(values[3])
     end)
     out:Result("armor penetration", st.armorPenetration, num)
 

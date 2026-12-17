@@ -115,7 +115,7 @@ end
 function Addon:ReadContainerSlot(bagID, slot)
     local function probe(path, ...) return self:Probe(path, ...) end
     local kind, payload = readSlot(self, bagID, slot, { probe = probe })
-    if kind == "item" then payload.details = self:ReadContainerItemDetails(payload, bagID) end
+    if kind == "item" then payload.details = self:ReadContainerItemDetails(payload, bagID, nil, true) end
     return kind, payload
 end
 
@@ -196,7 +196,9 @@ function Addon:ReadContainer(bagID, opts)
     for slot = 1, size do
         local kind, payload = readSlot(self, bagID, slot, ctx)
         if kind == "item" then
-            if opts.details then payload.details = self:ReadContainerItemDetails(payload, bagID) end
+            if opts.details then
+                payload.details = self:ReadContainerItemDetails(payload, bagID, opts.memo, opts.correlate)
+            end
             bag.items[#bag.items + 1] = payload
         elseif kind == "empty" then
             bag.emptySlots[#bag.emptySlots + 1] = slot
@@ -515,7 +517,8 @@ local function computeAmmo(self, bags)
     return ammo
 end
 
-Addon:RegisterCollector("bags", function(self)
+Addon:RegisterCollector("bags", function(self, _, capture)
+    local memo = capture and capture.itemFacts or {}
     local ids, source, keyring = bagIDs()
     if not ids then
         return self:State("not_collected", source)
@@ -524,12 +527,12 @@ Addon:RegisterCollector("bags", function(self)
         bagIdSource = source, ids = { ids[1], ids[#ids] }, bags = {} }
     for _, id in ipairs(ids) do
         section.bags[#section.bags + 1] = self:ReadContainer(id, {
-            bagItem = id ~= ids[1], details = section.mode == "full",
+            bagItem = id ~= ids[1], details = section.mode == "full", memo = memo,
         })
     end
     if keyring then
         section.bags[#section.bags + 1] = self:ReadContainer(keyring, {
-            noTotals = true, details = section.mode == "full",
+            noTotals = true, details = section.mode == "full", memo = memo,
         })
         section.keyringId = keyring
     end

@@ -197,7 +197,9 @@ Tests["collector.bags.blank_slot_tooltip_falls_back_to_usable_link_and_keeps_slo
         for i = 1, 2 do
             local tip = items[i].details.tooltip
             assert(tip.status == "ok" and tip.api == "C_TooltipInfo.GetHyperlink" and tip.slotPending)
-            assert(tip.slotDataInstanceID == 80 + i)
+            assert(tip.slotDataInstanceID == nil, "ordinary reports do not retain tooltip request IDs")
+            local _, row = Addon:ReadContainerSlot(0, i)
+            assert(row.details.tooltip.slotDataInstanceID == 80 + i, "bank correlation uses the slot, not link ID")
         end
         local tip = items[3].details.tooltip
         assert(tip.status == "ok" and tip.api == "C_TooltipInfo.GetBagItem" and not tip.slotPending)
@@ -212,7 +214,9 @@ Tests["collector.bags.blank_slot_tooltip_falls_back_to_usable_link_and_keeps_slo
     run(bagLayout(), extra, function(section, text)
         local tip = section.bags[1].items[1].details.tooltip
         assert(tip.status == "not_collected" and tip.api == "C_TooltipInfo.GetBagItem" and tip.slotPending)
-        assert(tip.slotDataInstanceID == 81)
+        assert(tip.slotDataInstanceID == nil)
+        local _, row = Addon:ReadContainerSlot(0, 1)
+        assert(row.details.tooltip.slotDataInstanceID == 81)
         has(text, "Tooltip: <not_collected: tooltip returned without text [C_TooltipInfo.GetBagItem]>")
         hasNot(text, "Tooltip (item link):")
     end)
@@ -461,3 +465,48 @@ Tests["collector.bags.bag_range_follows_inventory_constants"] = function()
         end)
 end
 
+
+Tests["collector.bags.memo_is_exact_success_only_and_never_contains_slot_state"] = function()
+    local info, stats, auction, tip, price = 0, 0, 0, 0, 10
+    local layout = bagLayout()
+    local arrows = layout[0].items
+    arrows[2].bound, arrows[2].count = true, 17
+    arrows[3].link = "|cffffffff|Hitem:2515:9|h[Other variant]|h|r"
+    local env = {
+        C_Item = {
+            GetItemInfo = function(l)
+                if l:find("item:2515", 1, true) then info = info + 1 end
+                if info == 1 then return end -- failure is not borrowed by the next matching stack
+                return "Ready", l, 1, 1, 1, "", "", 200, "", 1, price, 0, 0, 1
+            end,
+            GetItemStats = function(l)
+                if l:find("item:2515", 1, true) then stats = stats + 1 end
+                return {}
+            end,
+        },
+        Auctionator = { API = { v1 = { GetAuctionPriceByItemLink = function(_, l)
+            if l:find("item:2515", 1, true) then auction = auction + 1 end
+            return price + 1
+        end } } },
+        C_TooltipInfo = { GetBagItem = function(bag, slot)
+            if bag == 0 and slot <= 3 then tip = tip + 1 end
+            return { dataInstanceID = 700 + slot, lines = {{ leftText = "Slot " .. slot }} }
+        end },
+    }
+    local function capture(n)
+        run(layout, env, function(section)
+            local rows = section.bags[1].items
+            assert(rows[1].bound == false and rows[2].bound == true and rows[2].count == 17)
+            assert(rows[1].details.tooltip.text == "Slot 1" and rows[2].details.tooltip.text == "Slot 2")
+            assert(rows[2].details.vendor == price and Addon:Val(rows[2].details.auction) == price + 1)
+            assert(rows[1].details.tooltip.slotDataInstanceID == nil)
+            if n == 1 then assert(rows[1].details.infoState.status == "not_collected")
+            else assert(rows[1].details.vendor == 20) end
+        end)
+    end
+    capture(1)
+    assert(info == 3 and stats == 2 and auction == 2 and tip == 3)
+    price = 20
+    capture(2)
+    assert(info == 5 and stats == 4 and auction == 4 and tip == 6)
+end

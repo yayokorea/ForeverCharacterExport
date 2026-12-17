@@ -211,7 +211,7 @@ Tests["collector.legacy.class_default_first_and_collection_caps_are_snapshotted"
             text, section = run()
         end)
         text = run(section)
-        has(text, "Blizzard visibility cap: 2 ID reads")
+        has(text, "Blizzard search-match cap: 2 ID reads")
         has(text, "Category reads: 2/3 (cap 2)")
         has(text, "Challenge reads: 2 (cap 2) (collection capped)")
         has(text, "criteria cap reached")
@@ -403,7 +403,7 @@ Tests["collector.legacy.unavailable_visibility_keeps_raw_without_claiming_hidden
     local mocks = fixture({ searchIDs = {} })
     WithGlobals(mocks, function()
         local text, section = run()
-        has(text, "Blizzard visibility: <not_collected: Blizzard challenge search has no results>")
+        has(text, "Blizzard search matches: <not_collected: Blizzard challenge search has no results>")
         lacks(text, "#### Hunter")
         lacks(text, "hidden")
         assert(section.challenges.listed[1].id == 7001)
@@ -411,7 +411,7 @@ Tests["collector.legacy.unavailable_visibility_keeps_raw_without_claiming_hidden
     mocks = fixture({ searchIDs = { FCE_SECRET, 7100 } })
     withOptions("full", "all", function() WithGlobals(mocks, function()
         local text, section = run()
-        has(text, "Blizzard visibility: 1 ID reads unavailable")
+        has(text, "Blizzard search matches: 1 ID reads unavailable")
         has(text, "[7100] General one")
         lacks(text, "#### Hunter")
         assert(section.challenges.visibility.rows[1].status == "restricted")
@@ -440,28 +440,43 @@ Tests["collector.legacy.major_faction_secret_field_is_restricted"] = function()
     end)
 end
 
-Tests["collector.legacy.forever_locked_renown_zero_toast_fallback_and_skips_hidden_criteria"] = function()
+Tests["collector.legacy.forever_locked_renown_zero_skips_detailed_enumeration"] = function()
     local criteriaCalls = 0
     local mocks = fixture({ renown = 0, searchIDs = {} })
     mocks.GetAchievementNumCriteria = function()
         criteriaCalls = criteriaCalls + 1
         return 20
     end
-    mocks.C_MajorFactions.GetRenownRewardsForLevel = function(_, level)
-        if level == 3 then
-            return { { itemID = 276236, toastDescription = "복제 아이언포지 공기총", isAccountUnlock = true } }
-        end
-        return {}
-    end
+    local detailCalls = 0
+    local function dormant() detailCalls = detailCalls + 1 end
+    mocks.C_MajorFactions.GetRenownRewardsForLevel = dormant
+    mocks.C_MajorFactions.GetRenownLevels = dormant
+    mocks.C_Traits.GetConfigIDByTreeID = dormant
+    mocks.GetCategoryList = dormant
+    mocks.GetNumFilteredAchievements = dormant
     withOptions("full", "all", function() WithGlobals(mocks, function()
         local text, section = run()
         has(text, "renown level: 0 (Legacy locked)")
         has(text, "MajorFactionData.isUnlocked is true, but Legacy UI stays locked while renownLevel <= 0")
-        has(text, "level 3 [locked, capstone]: 복제 아이언포지 공기총 (item 276236, account unlock, from toastDescription)")
+        assert(detailCalls == 0, "locked collections should not enumerate rewards, trees or achievements")
         has(text, "Legacy UI is locked at renown level 0")
         lacks(text, "Open Legacy Challenges with an empty search")
         assert(criteriaCalls == 0, "invisible challenges must not read criteria")
         assert(not section.scope.trimmed, "unshown challenges must not trigger Scope: Trimmed")
         assert(section.challenges.legacyLocked == true)
+    end) end)
+end
+
+
+Tests["collector.legacy.unlocked_catalog_preserves_reward_fallback_and_search_scope"] = function()
+    local mocks = fixture()
+    mocks.C_MajorFactions.GetRenownRewardsForLevel = function(_, level)
+        if level == 3 then return {{ itemID = 276236, toastDescription = "Season reward" }} end
+        return {}
+    end
+    withOptions("full", "all", function() WithGlobals(mocks, function()
+        local text = run()
+        has(text, "Season reward (item 276236, from toastDescription)")
+        has(text, "completed/incomplete display filters are not applied")
     end) end)
 end

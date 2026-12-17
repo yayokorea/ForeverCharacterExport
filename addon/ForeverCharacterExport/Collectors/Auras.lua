@@ -8,7 +8,7 @@ local _, Addon = ...
 --  * Filters "HELPFUL" / "HARMFUL": Blizzard_BuffFrame/BuffFrame.lua:732,1040.
 --  * AuraData fields (name, applications, duration, expirationTime, sourceUnit, spellId, dispelName, isHelpful,
 --    isHarmful): AuraUtil.lua:40-61,356-370. duration == 0 or expirationTime == 0 means no expiry
---    (BuffFrame.lua:733-734); remaining = expirationTime - GetTime().
+--    (BuffFrame.lua:733-734); remaining uses positive timeMod (BuffFrame.lua:1233-1237).
 --  * GetTime(): SystemTimeDocumentation.lua:57 (read through Probe, so no global is declared here).
 --  * Unit auras are guarded by RequiresUnitAuraAccess (failure mode Error) and SecretWhenUnitAuraRestricted
 --    (UnitAuraDocumentation.lua:210-211, SecretPredicatesDocumentation.lua:48-52). In combat or instances the
@@ -72,6 +72,7 @@ local function timeText(aura, now, nowTag)
         return "remaining=" .. (nowTag or "<not_collected: GetTime unavailable>") .. " duration=" .. seconds(duration)
     end
     local left = expires - now
+    if type(aura.timeMod) == "number" and aura.timeMod > 0 then left = left / aura.timeMod end
     if left < 0 then left = 0 end
     return seconds(left) .. " left of " .. seconds(duration)
 end
@@ -136,7 +137,7 @@ Addon:RegisterCollector("auras", function(self)
 end, function(self, section, out)
     local now = self:Val(section.time)
     local nowTag = self:Describe(section.time)
-    out:Add("(player buffs/debuffs; remaining = expirationTime - GetTime(); fields can be secret in combat)")
+    out:Add("(player buffs/debuffs; remaining adjusted for positive timeMod; fields can be secret in combat)")
     writeGroup(self, out, "Player buffs", section.player.buffs, now, nowTag)
     writeGroup(self, out, "Player debuffs", section.player.debuffs, now, nowTag)
     local pet = section.pet

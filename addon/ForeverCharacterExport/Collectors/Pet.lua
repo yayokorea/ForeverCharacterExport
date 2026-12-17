@@ -357,9 +357,12 @@ local function stableLine(self, entry, section, stable)
     if type(pet.specialization) == "string" and pet.specialization ~= "" then
         parts[#parts + 1] = "specialization=" .. self:Clean(pet.specialization)
     end
-    if (not samePet or type(loyalty) ~= "string")
-        and type(pet.loyaltyName) == "string" and pet.loyaltyName ~= "" then
-        parts[#parts + 1] = "loyalty=" .. self:Clean(pet.loyaltyName) .. " (level " .. self:Fmt(pet.loyaltyLevel) .. ")"
+    -- The live PetInfo API returns a label, not a level. A matching label cannot stand in for the stable number.
+    if type(pet.loyaltyLevel) == "number" then
+        parts[#parts + 1] = "stable loyalty level=" .. self:Fmt(pet.loyaltyLevel)
+    end
+    if type(pet.loyaltyName) == "string" and pet.loyaltyName ~= "" and (not samePet or loyalty ~= pet.loyaltyName) then
+        parts[#parts + 1] = "stable loyalty name=" .. self:Clean(pet.loyaltyName)
     end
     if (not samePet or type(experience) ~= "number")
         and type(pet.experience) == "number" and type(pet.experienceNeeded) == "number" then

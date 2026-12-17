@@ -41,7 +41,7 @@ Tests["settings.logout_saves_full_reports_for_distinct_characters"] = function()
             assert(first.name == name and first.realm == realm and first.capturedAt == now)
             has(first.report, "# collection preset: full")
             has(first.report, "## bags")
-            assert(not first.report:find("switched off in the settings window", 1, true))
+            assert(not first.report:find("# excluded from this report", 1, true))
             assert(Addon.lastReport == manual and Addon:GetPreset() == "compact")
 
             -- The account table lives across character changes, even when the name is the same.
@@ -348,9 +348,9 @@ Tests["settings.disabled_section_is_never_silently_skipped"] = function()
         assert(report.disabled[1] == "legacy")
         assert(report.scope.legacy.disabled and not report.scope.legacy.summary and not report.scope.legacy.trimmed)
         local text = Addon:Report(report, false)
-        has(text, "# switched off in the settings window")
-        has(text, "## legacy  [off]")
-        has(text, "switched off in the settings window; this is NOT proof")
+        has(text, "# excluded from this report (not collected): legacy")
+        assert(not text:find("## legacy", 1, true), "normal report must omit disabled section bodies")
+        has(text, "legacy")
         -- not counted as an unread value
         local counts = Addon:Tally(section)
         assert(counts.not_collected == 0)
@@ -384,11 +384,11 @@ Tests["settings.previous_snapshot_keeps_options_scope_and_failures"] = function(
             assert(Addon:GetLegacyFilter() == "all" and Addon:IsSectionEnabled("pet"))
             assert(Addon.lastReport == report)
             local last = Addon:Report(report, true)
-            has(last, "# collection preset: compact")
+            has(last, "# collection preset: custom (base: compact)")
             has(last, "Scope: Summary detail, Relevant Legacy categories, Trimmed at a limit")
             has(last, "Filter at collection: relevant")
             has(last, "[Game read restrictions]")
-            has(last, "## pet  [off]")
+            assert(not last:find("## pet", 1, true))
             local diag = Addon:Export(report, true)
             has(diag, '["preset"] = "compact"')
             has(diag, '["legacyFilter"] = "relevant"')
@@ -475,7 +475,9 @@ Tests["settings.localized_summary_and_actions_keep_reports_in_english"] = functi
                 sections = {
                     character = {},
                     bank = { open = false, snapshotState = { status = "not_collected" } },
-                    flightpaths = { snapshot = { capturedAt = 98800, data = { maps = { { nodes = {} } } } } },
+                    flightpaths = { snapshot = { capturedAt = 98800, data = { maps = {
+                        { mapID = 1, capturedAt = 98800, nodes = {} },
+                    } } } },
                 },
             }
             local by = summary(report)
@@ -719,7 +721,7 @@ Tests["settings.reset_all_and_count_overrides_work_per_scope"] = function()
     end)
 end
 
-Tests["settings.suppresses_benign_equipment_and_spell_nils_and_flags_closed_legacy"] = function()
+Tests["settings.suppresses_benign_equipment_and_spell_nils_without_guessing_legacy_visibility"] = function()
     local noSpell = { status = "not_collected", api = "C_Item.GetItemSpell",
         reason = "item spell unavailable", values = { n = 0 } }
     local ammoStats = { status = "not_collected", reason = "item link unavailable" }
@@ -744,8 +746,9 @@ Tests["settings.suppresses_benign_equipment_and_spell_nils_and_flags_closed_lega
     assert(by.equipment.level == "ok" and by.equipment.text == "OK")
     assert(by.spelldetails.level == "ok" and by.spelldetails.text == "OK")
     has(by.spelldetails.reason, "may stay blank")
-    assert(by.legacy.level == "action" and by.legacy.text == "Open Window")
-    has(by.legacy.reason, "Open Legacy Challenges")
+    assert(by.legacy.level == "action" and by.legacy.text == "No search results")
+    has(by.legacy.reason, "filtered or still loading")
+    assert(not by.legacy.reason:find("closed", 1, true))
     local actions = Addon:NeedsAction(report)
     assert(#actions == 1 and actions[1]:find("Open Legacy Challenges", 1, true), actions[1])
     assert(Addon:Tally(report.sections.equipment).not_collected == 2, "raw equipment counts stay intact")
@@ -777,4 +780,117 @@ Tests["settings.suppresses_benign_equipment_and_spell_nils_and_flags_closed_lega
     }
     by = summary(mixedReport)
     assert(by.flightpaths.level == "stale" and by.flightpaths.text == "Saved (1d-19d)", by.flightpaths.text)
+end
+
+
+Tests["settings.custom_preserves_two_scopes_base_sparse_edits_and_inheritance"] = function()
+    withDb(freshDb(), function()
+        local account, character = Addon.accountDB, Addon.db
+        assert(not Addon:HasCustomPreset("account") and not Addon:SetCustomPreset("character"))
+        assert(Addon:SetPreset("standard"))
+        assert(Addon:SetSectionOption("bank", "enabled", false))
+        assert(Addon:SetSectionOption("professions", "maxRecipes", 50))
+        assert(Addon:GetPresetChoice("account") == "custom" and Addon:GetPresetChoice("character") == nil)
+        assert(Addon:SetCharacterPreset("full") and next(character.overrides) == nil)
+        assert(Addon:SetCharacterSectionOption("bank", "enabled", nil))
+        assert(Addon:SetCharacterSectionOption("talents", "includeUninvested", nil))
+        assert(Addon:SetCharacterSectionOption("professions", "maxRecipes", 100))
+        assert(Addon:GetPresetChoice("character") == "custom")
+        assert(not Addon:IsSectionEnabled("bank") and Addon:IsDetailFull("bags"))
+        assert(not Addon:GetSectionOptions("talents").includeUninvested)
+
+        assert(Addon:SetPreset("compact") and Addon:SetCharacterPreset("standard"))
+        local accountSlot, characterSlot = account.custom, character.custom
+        assert(accountSlot.preset == "standard" and characterSlot.preset == "full")
+        assert(characterSlot.overrides.bags == nil, "character built-in defaults are not materialized")
+        assert(Addon:GetPresetChoice("account") == "compact" and Addon:GetPresetChoice("character") == "standard")
+        local custom = Addon:SnapshotOptions("custom")
+        assert(custom.choice == "custom" and custom.preset == "standard" and custom.characterPreset == "full")
+        assert(not custom.sections.bank.enabled and custom.sections.professions.maxRecipes == 100)
+        assert(not custom.sections.talents.includeUninvested)
+        custom.sections.bank.enabled = true
+        local full = Addon:SnapshotOptions("full")
+        assert(full.choice == "full" and full.sections.bank.enabled and full.sections.talents.includeUninvested)
+        assert(account.custom == accountSlot and character.custom == characterSlot)
+        assert(Addon:IsSectionEnabled("bank") and not Addon:IsDetailFull("bags"))
+        Addon:InitializeSettings(character, account, false)
+        assert(Addon:SetCustomPreset("account") and Addon:SetCustomPreset("character"))
+        assert(not Addon:IsSectionEnabled("bank") and Addon:IsDetailFull("bags"))
+        assert(Addon:SetSectionOption("bank", "enabled", true))
+        assert(Addon:IsSectionEnabled("bank"), "restored character must still inherit this account key")
+        assert(Addon:SetSectionOption("talents", "includeUninvested", true))
+        assert(Addon:GetSectionOptions("talents").includeUninvested)
+        assert(Addon:SetPreset("compact") and Addon:SetCharacterPreset("compact"))
+        assert(Addon:ResetAllSectionOptions("character"))
+        assert(not Addon:HasCustomPreset("character") and Addon:HasCustomPreset("account"))
+        assert(Addon:SnapshotOptions("custom").sections.professions.maxRecipes == 50)
+        assert(Addon:SetCustomPreset("account"))
+        assert(Addon:GetSectionOptions("professions").maxRecipes == 50)
+        assert(Addon:ResetAllSectionOptions("account") and not Addon:HasCustomPreset("account"))
+    end)
+end
+
+Tests["settings.migration_reconstructs_old_character_preset_and_explicit_inherit"] = function()
+    withDb(freshDb(), function()
+        local legacy = Addon:SnapshotOptions("full").sections
+        legacy.talents.includeUninvested = nil -- new key; used to follow the character preset
+        legacy.bank.enabled = nil             -- old explicit inherit
+        legacy.professions.maxRecipes = 50
+        local char = { settingsMigrated = true, preset = "full", overrides = legacy }
+        local account = { preset = "standard", overrides = { bank = { enabled = false } } }
+        Addon:InitializeSettings(char, account, false)
+        assert(Addon:GetPresetChoice("account") == "custom" and Addon:GetPresetChoice("character") == "custom")
+        assert(not Addon:IsSectionEnabled("bank") and Addon:GetSectionOptions("talents").includeUninvested)
+        assert(Addon:ProfessionSettings() == 50 and not char.overrides.bags and not char.overrides.talents)
+        assert(Addon:SetCharacterPreset("compact") and Addon:SetCustomPreset("character"))
+        assert(Addon:GetCharacterPreset() == "full" and Addon:IsDetailFull("bags"))
+        assert(Addon:SetSectionOption("bank", "enabled", true) and Addon:IsSectionEnabled("bank"))
+        local pure = Addon:SnapshotOptions("standard").sections
+        pure.talents.includeUninvested = nil
+        Addon:InitializeSettings({ settingsMigrated = true, preset = "standard", overrides = pure }, account, false)
+        assert(Addon:GetPresetChoice("character") == "standard" and not Addon:HasCustomPreset("character"))
+    end)
+end
+
+Tests["settings.account_failure_survives_older_or_no_success_and_never_mutates_records"] = function()
+    withDb(freshDb(), function()
+        local account = Addon.accountDB
+        account.characterSnapshotAttempts = { a = { status = "error", capturedAt = 120 } }
+        local count, latest, broken, failedAt = Addon:GetAccountExportSummary()
+        assert(count == 0 and not latest and not broken and failedAt == 120)
+        account.characterSnapshots = {
+            a = { name = "A", capturedAt = 100, report = "A" },
+            b = { name = "B", capturedAt = 500, report = "B" },
+        }
+        count, latest, broken, failedAt = Addon:GetAccountExportSummary()
+        assert(count == 2 and latest == 500 and not broken and failedAt == 120)
+        account.characterSnapshots.a.capturedAt = 125
+        local _, _, _, staleFailure = Addon:GetAccountExportSummary()
+        assert(not staleFailure and account.characterSnapshotAttempts.a.capturedAt == 120)
+        account.characterSnapshotAttempts.a.capturedAt = math.huge
+        local _, _, unreadable, invalid = Addon:GetAccountExportSummary()
+        assert(unreadable and not invalid)
+    end)
+end
+
+Tests["settings.flight_snapshot_with_partial_evidence_is_not_plain_saved"] = function()
+    local flight = { snapshot = { capturedAt = 100, data = { maps = {
+        { mapID = 1, capturedAt = 100, taxi = result("ok", "C_TaxiMap.GetAllTaxiNodes", {}) },
+    } } }, partialCoverage = true }
+    local report = { startedAt = result("ok", "GetServerTime", 160), sections = { flightpaths = flight } }
+    local row = summary(report).flightpaths
+    assert(row.level == "warn" and row.text == "Saved (1m) - Partially collected", row.text)
+    flight.partialCoverage = nil
+    flight.snapshot.data.maps[1].sourceIssues = { forMap = result("error", "C_TaxiMap.GetTaxiNodesForMap") }
+    row = summary(report).flightpaths
+    assert(row.level == "warn" and row.text:find("error", 1, true), row.text)
+    local map = flight.snapshot.data.maps[1]
+    map.taxi.capturedAt = 40
+    map.forMap = { status = "ok", capturedAt = 100 }
+    row = summary(report).flightpaths
+    assert(row.text:find("Saved (1m-2m)", 1, true), row.text)
+    map.taxi.capturedAt = 0 / 0
+    assert(summary(report).flightpaths.text:find("age unknown", 1, true))
+    map.mapID = nil
+    assert(summary(report).flightpaths.level == "error")
 end
