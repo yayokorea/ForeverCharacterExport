@@ -125,6 +125,16 @@ function Addon:SetLocalePreference(code)
     return true
 end
 
+function Addon:IsAutoSaveEnabled()
+    return self.accountDB ~= nil and self.accountDB.autoSave == true
+end
+
+function Addon:SetAutoSaveEnabled(enabled)
+    if not self.accountDB or type(enabled) ~= "boolean" then return false end
+    self.accountDB.autoSave = enabled
+    return true
+end
+
 local function validOption(name, key, value)
     if key == "enabled" then return value == nil or type(value) == "boolean" end
     if key == "detail" then
@@ -278,9 +288,13 @@ function Addon:ScopeText(scope, forReport)
     if #labels > 0 then return translate(self, "scope.label", table.concat(labels, ", ")) end
 end
 
-function Addon:SnapshotOptions()
-    local snapshot = { preset = self:GetPreset(), characterPreset = self:GetCharacterPreset(), sections = {} }
-    for _, name in ipairs(self.order) do snapshot.sections[name] = self:GetSectionOptions(name) end
+function Addon:SnapshotOptions(exportPreset)
+    local preset = PRESETS[exportPreset]
+    local snapshot = { preset = preset and exportPreset or self:GetPreset(), sections = {} }
+    if not preset then snapshot.characterPreset = self:GetCharacterPreset() end
+    for _, name in ipairs(self.order) do
+        snapshot.sections[name] = preset and presetOptions(preset, name) or self:GetSectionOptions(name)
+    end
     return snapshot
 end
 

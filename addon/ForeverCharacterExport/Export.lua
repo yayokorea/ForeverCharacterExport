@@ -113,7 +113,7 @@ end
 
 local LIMITS = {
     "Unaccepted quests and NPC quest availability",
-    "Auction and vendor prices",
+    "Live auction listings",
     "Other characters and server-side data unavailable to the client",
     "Keybinds, macro bodies and UI settings",
 }
@@ -184,3 +184,33 @@ function Addon:Report(report, cached)
     out:Add("# end")
     return out:Output()
 end
+
+-- PLAYER_LOGOUT fires before WoW writes account SavedVariables, including on UI reload.
+-- SystemDocumentation.lua declares the event and UnitDocumentation.lua declares UnitGUID.
+Addon:On("PLAYER_LOGOUT", function(self)
+    if not self:IsAutoSaveEnabled() then return end
+
+    local guid = self:Val(self:Probe("UnitGUID", "player"))
+    if type(guid) ~= "string" or guid == "" then return end
+
+    local report = self:Collect("automatic logout/reload export", self:SnapshotOptions("full"))
+    local identity = report.sections.character.id or {}
+    local name = self:Val(identity.name)
+    local realm = self:Val(identity.realm) or self:Val(identity.realmNormalized) or self:Val(identity.name, 2)
+    local capturedAt = self:Val(report.startedAt)
+    if type(name) ~= "string" or name == "" or type(capturedAt) ~= "number"
+        or capturedAt <= 0 or capturedAt >= math.huge or capturedAt ~= math.floor(capturedAt) then return end
+
+    local snapshots = self.accountDB.characterSnapshots
+    if type(snapshots) ~= "table" then snapshots = {} end
+    local previous = snapshots[guid]
+    if type(previous) == "table" and type(previous.capturedAt) == "number"
+        and previous.capturedAt > capturedAt then return end
+    local ok, snapshot = self:Sanitize({
+        name = name, realm = realm, capturedAt = capturedAt, report = self:Report(report),
+    })
+    if ok then
+        snapshots[guid] = snapshot
+        self.accountDB.characterSnapshots = snapshots
+    end
+end)

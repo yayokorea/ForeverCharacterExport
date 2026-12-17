@@ -75,8 +75,9 @@ Addon:On("ADDON_LOADED", function(self, _, loaded)
     self:InitializeSettings(character, account, legacyCharacter)
 end)
 
-function Addon:Collect(trigger)
-    local options = self:SnapshotOptions()
+-- An explicitly configured collection is used for background exports and leaves /fce last alone.
+function Addon:Collect(trigger, exportOptions)
+    local options = exportOptions or self:SnapshotOptions()
     local previousOptions = self.collectionOptions
     self.collectionOptions = options
     local source = type(trigger) == "string" and trigger ~= "" and trigger or "manual command"
@@ -113,6 +114,6 @@ function Addon:Collect(trigger)
     end
     report.finishedAt = self:Timestamp()
     self.collectionOptions = previousOptions
-    self.lastReport = report -- Session only. Never silently replace a failed read with cached data.
+    if not exportOptions then self.lastReport = report end
     return report
 end

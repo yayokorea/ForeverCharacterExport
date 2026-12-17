@@ -20,6 +20,53 @@ local function has(text, needle)
     assert(string.find(text, needle, 1, true), "missing '" .. needle .. "' in:\n" .. text)
 end
 
+Tests["settings.logout_saves_full_reports_for_distinct_characters"] = function()
+    withDb(freshDb(), function()
+        local account = Addon.accountDB
+        local guid, name, realm, now = "Player-1-01", "Hunter", "Realm A", 100
+        WithGlobals({
+            UnitGUID = function(unit) assert(unit == "player") return guid end,
+            UnitName = function() return name, realm end,
+            GetRealmName = function() return "" end,
+            GetServerTime = function() return now end,
+        }, function()
+            assert(Addon:SetPreset("compact"))
+            assert(Addon:SetCharacterSectionOption("bags", "enabled", false))
+            local manual = Addon:Collect()
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots == nil, "autosave is opt-in")
+            assert(Addon:SetAutoSaveEnabled(true))
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            local first = account.characterSnapshots[guid]
+            assert(first.name == name and first.realm == realm and first.capturedAt == now)
+            has(first.report, "# collection preset: full")
+            has(first.report, "## bags")
+            assert(not first.report:find("switched off in the settings window", 1, true))
+            assert(Addon.lastReport == manual and Addon:GetPreset() == "compact")
+
+            -- The account table lives across character changes, even when the name is the same.
+            guid, realm, now = "Player-2-01", "Realm B", 200
+            Addon:InitializeSettings(freshDb(), account, false)
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid].realm == realm)
+            assert(account.characterSnapshots["Player-1-01"] == first)
+
+            -- A later logout/reload updates one record. An older timestamp cannot replace it.
+            guid, realm, now = "Player-1-01", "Realm A", 300
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            local latest = account.characterSnapshots[guid]
+            assert(latest ~= first and latest.capturedAt == now)
+            now = 299
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid] == latest)
+            assert(Addon:SetAutoSaveEnabled(false))
+            now = 400
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid] == latest)
+        end)
+    end)
+end
+
 Tests["settings.sections_default_on_and_persist_in_account_db"] = function()
     withDb(freshDb(), function()
         for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name), name) end

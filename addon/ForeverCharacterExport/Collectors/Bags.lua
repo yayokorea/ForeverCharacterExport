@@ -114,6 +114,7 @@ end
 --  unreadable{ State+slot }, unreadableCount, sizeState/freeState (State when that value was unreadable),
 --  bagItem{itemID,name} / bagItemState.
 -- opts.bagItem: also read the bag item equipped in this slot. opts.noTotals: keep out of slot totals.
+-- opts.details: read instance tooltips and item values for occupied slots.
 function Addon:ReadContainer(bagID, opts)
     opts = opts or {}
     local bag = {
@@ -185,6 +186,7 @@ function Addon:ReadContainer(bagID, opts)
     for slot = 1, size do
         local kind, payload = readSlot(self, bagID, slot, ctx)
         if kind == "item" then
+            if opts.details then payload.details = self:ReadContainerItemDetails(payload, bagID) end
             bag.items[#bag.items + 1] = payload
         elseif kind == "empty" then
             bag.emptySlots[#bag.emptySlots + 1] = slot
@@ -320,24 +322,28 @@ local function linkText(self, summary, id, payload)
 end
 
 local function writeStacks(self, out, items, summary)
-    local first, last, key, counts
+    local first, last, key, counts, details
     local function flush()
         if not first then return end
         local slots = first.slot == last.slot and tostring(first.slot) or (first.slot .. "-" .. last.slot)
         local stacks = "x" .. table.concat(counts, ", x")
         if #counts > 1 then stacks = stacks .. " (per slot)" end
+        local payload = itemPayload(first)
+        local link = payload and (" link=" .. self:Clean(payload))
+            or linkText(self, summary, first.itemID, payload)
         out:Add("  [" .. slots .. "] " .. itemText(self, first.name, first.itemID) .. " " .. stacks
-            .. itemTraits(first) .. (first.locked and " locked" or "")
-            .. linkText(self, summary, first.itemID, itemPayload(first)))
+            .. itemTraits(first) .. (first.locked and " locked" or "") .. link)
+        out:Add(details)
     end
     for _, item in ipairs(items) do
         local variant = variantKey(item, itemPayload(item))
+        local itemDetails = self:ContainerItemDetailText(item)
         if last and item.slot == last.slot + 1 and variant == key and item.name == first.name
-            and item.locked == first.locked then
+            and item.locked == first.locked and itemDetails == details then
             counts[#counts + 1] = item.count
         else
             flush()
-            first, key, counts = item, variant, { item.count }
+            first, key, counts, details = item, variant, { item.count }, itemDetails
         end
         last = item
     end
@@ -507,10 +513,14 @@ Addon:RegisterCollector("bags", function(self)
     local section = { mode = self:IsDetailFull("bags") and "full" or "summary",
         bagIdSource = source, ids = { ids[1], ids[#ids] }, bags = {} }
     for _, id in ipairs(ids) do
-        section.bags[#section.bags + 1] = self:ReadContainer(id, { bagItem = id ~= ids[1] })
+        section.bags[#section.bags + 1] = self:ReadContainer(id, {
+            bagItem = id ~= ids[1], details = section.mode == "full",
+        })
     end
     if keyring then
-        section.bags[#section.bags + 1] = self:ReadContainer(keyring, { noTotals = true })
+        section.bags[#section.bags + 1] = self:ReadContainer(keyring, {
+            noTotals = true, details = section.mode == "full",
+        })
         section.keyringId = keyring
     end
     section.ammo = computeAmmo(self, section.bags)

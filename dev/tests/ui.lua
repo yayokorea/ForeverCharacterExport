@@ -501,6 +501,19 @@ Tests["ui.preferences_diagnostics_summary_section_and_full_raw"] = function()
     end)
 end
 
+Tests["ui.preferences_toggle_account_export"] = function()
+    withUI(nil, function()
+        Addon:ShowWindow("result")
+        local ui = Addon.ui
+        click(ui.prefsTab)
+        assert(ui.autoSave.text == Addon:L("prefs.autosave_off"))
+        click(ui.autoSave)
+        assert(Addon.accountDB.autoSave == true and ui.autoSave.text == Addon:L("prefs.autosave_on"))
+        click(ui.autoSave)
+        assert(Addon.accountDB.autoSave == false and ui.autoSave.text == Addon:L("prefs.autosave_off"))
+    end)
+end
+
 Tests["ui.compact_reenable_and_equipment_only_export"] = function()
     withUI(nil, function()
         Addon:ShowWindow("sections")

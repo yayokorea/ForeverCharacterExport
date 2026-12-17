@@ -263,6 +263,12 @@ Comandi alternativi: /charexport, /fce all (esporta), /fce window, /fce toggle]]
     ["prefs.minimap_show_row"] = "Pulsante minimappa",
     ["prefs.reset_window_row"] = "Posizione e dimensione",
     ["prefs.reset_window_desc"] = "Ripristina le dimensioni predefinite (920x600) al centro.",
+    ["prefs.autosave_title"] = "Esportazione account",
+    ["prefs.autosave_row"] = "Salva alla disconnessione o al ricaricamento",
+    ["prefs.autosave_desc"] = "Salva il rapporto completo di ogni personaggio"
+        .. " nello stesso file SavedVariables dell'account.",
+    ["prefs.autosave_on"] = "Sì",
+    ["prefs.autosave_off"] = "No",
     ["prefs.diag_title"] = "Supporto e diagnostica (Dati grezzi)",
     ["prefs.diag_sub"] = "Dati di debug per segnalazioni (riepilogo, sezione o completo).",
     ["diag.mode_summary"] = "Riepilogo",

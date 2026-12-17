@@ -79,7 +79,8 @@ end
 
 -- Runs fn with a fresh SavedVariables table and bank state; restores the shared addon table afterwards.
 local function withBank(layout, extra, fn)
-    local saved = { Addon.db, Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote }
+    local saved = { Addon.db, Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote,
+        Addon.bankPendingItems, Addon.bankDetailRetry }
     local detail, full = Addon.IsDetailFull, true
     Addon.IsDetailFull = function(self, name)
         if name == "bank" then return full end
@@ -87,6 +88,7 @@ local function withBank(layout, extra, fn)
     end
     Addon.db = { snapshots = {} }
     Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote = nil, nil, nil
+    Addon.bankPendingItems, Addon.bankDetailRetry = nil, nil
     local globals = { Enum = mockEnum(), C_Container = mockContainer(layout), C_Bank = mockBank() }
     for key, value in pairs(extra or {}) do
         if value == false then globals[key] = nil else globals[key] = value end
@@ -95,6 +97,7 @@ local function withBank(layout, extra, fn)
         fn(function(value) full = value end)
     end)
     Addon.db, Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote = saved[1], saved[2], saved[3], saved[4]
+    Addon.bankPendingItems, Addon.bankDetailRetry = saved[5], saved[6]
     Addon.IsDetailFull = detail
     if not ok then error(err, 0) end
 end
@@ -130,6 +133,38 @@ Tests["collector.bank.no_snapshot_says_open_the_bank"] = function()
         assert(section.open == false)
         local _, problems = Addon:Tally(section)
         assert(#problems == 1, "the missing snapshot must be counted as an unread value")
+    end)
+end
+
+Tests["collector.bank.caches_tooltips_that_become_ready_after_opening"] = function()
+    local ready, queued, calls = false, nil, 0
+    local apis = {
+        C_Timer = { After = function(_, callback) assert(not queued) queued = callback end },
+        C_TooltipInfo = { GetBagItem = function(bag, slot)
+            calls = calls + 1
+            if ready and bag == 6 and slot == 1 then
+                return { lines = { { leftText = "Cached bank tooltip", rightText = "Right column" } } }
+            end
+        end },
+    }
+    withBank(bankLayout(), apis, function(setFull)
+        setFull(false)
+        fire("BANKFRAME_OPENED")
+        local item = Addon:Persisted("bank").data.types[1].tabs[1].items[1]
+        assert(item.details.tooltip.status == "not_collected")
+        fire("GET_ITEM_INFO_RECEIVED", ARROW + 1, true)
+        assert(not queued)
+        fire("GET_ITEM_INFO_RECEIVED", ARROW, true)
+        fire("GET_ITEM_INFO_RECEIVED", ARROW, true)
+        ready = true
+        queued()
+        fire("BANKFRAME_CLOSED")
+        local before = calls
+        setFull(true)
+        local _, text = report()
+        has(text, "bank: [stale snapshot captured")
+        has(text, "Cached bank tooltip | Right column")
+        assert(calls == before, "closed bank uses the saved tooltip")
     end)
 end
 

@@ -14,7 +14,7 @@
 1. `Core.lua` — Registers collectors (`RegisterCollector`), guarded event dispatch (`On` under `pcall`), `ADDON_LOADED` version/DB initialization, `Addon.order` (21 sections), and `Collect()`.
 2. `Locale.lua` + `Locales/*.lua` — Runtime UI localization (10 non-English locales + English fallback). Reports always use English headings and status labels while preserving game-supplied names as returned by the client.
 3. `Compat.lua` — Guarded API invocation and deep-copy helpers (`Probe`, `ProbeFields`, `ProbeListField`, `Read`, `Val`, `Persist`, `Persisted`).
-4. `Format.lua` — Plain-text report formatting, status tags (`Describe`), and API result tallies (`Tally`).
+4. `Format.lua` — Plain-text report formatting, status tags (`Describe`), and API result tallies (`Tally`). `ItemDetails.lua` uses the shared tooltip reader to collect item-specific detail for Bags and Bank.
 5. `Collectors/*.lua` — 21 independent section collectors and formatters (`character`, `equipment`, `bags`, `bank`, `quests`, `talents`, `spells`, `pet`, `actionbars`, `skills`, `reputation`, `currency`, `auras`, `flightpaths`, `addons`, `legacy`, `classstate`, `combatdetails`, `professions`, `spelldetails`, `planning`).
 6. `Settings.lua` — Pure settings logic (account defaults, per-character overrides, presets, migration, section summaries, required user actions). Contains no UI widgets so it is directly unit-testable.
 7. `Export.lua` — Builds readable plain-text reports (`Report`) and raw Lua diagnostic dumps (`Export` / `/fce diag`), plus session-only `lastReport`.
@@ -43,13 +43,14 @@ Scope flags (`disabled`, `summary`, `filtered`, `trimmed`) are tracked independe
 
 ## SavedVariables and Snapshot Rules
 
-- `ForeverCharacterExportAccountDB` (`schema = 1`): account preset (`compact`, `standard`, `full`), account-level section overrides, and UI locale preference (`nil` follows client locale).
+- `ForeverCharacterExportAccountDB` (`schema = 1`): account preset (`compact`, `standard`, `full`), account-level section overrides, UI locale preference (`nil` follows client locale), the opt-in `autoSave` setting, and `characterSnapshots` keyed by player GUID. Each entry contains the character name and realm when available, server capture epoch, and the complete formatted Full report.
 - `ForeverCharacterExportDB` (`schema = 2`): per-character overrides, migration state, window/minimap/UI preferences, and character snapshots.
 
 Snapshot persistence rules:
 
-1. Persist only UI-gated or event-only data (bank, flight paths, professions, played time). Never persist live-readable data.
+1. The per-character collector cache persists UI-gated or event-only data (bank, flight paths, professions, played time). Bank captures include item tooltips even when the current report uses Summary mode.
 2. Always label restored snapshots as stale with capture timestamp and age.
 3. Never silently substitute a saved snapshot when a live read fails; when a UI (such as the bank) is open, report the live read explicitly.
 4. Sanitize snapshots through the access guard before writing; if sanitization fails, preserve the previous snapshot.
 5. `/fce last` (`Addon.lastReport`) lives in session memory only and clears on `/reload` or relog.
+6. Opt-in account exports collect a fresh Full report on `PLAYER_LOGOUT`, which also runs on `/reload`. WoW writes the account SavedVariables file. The background collection uses the Full preset independent of section overrides and preserves the session report used by `/fce last`.

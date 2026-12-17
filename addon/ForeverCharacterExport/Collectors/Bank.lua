@@ -1,4 +1,5 @@
 local _, Addon = ...
+-- luacheck: read globals C_Timer
 
 -- Bank (snapshot). The bank can only be read while it is open, so contents are stored by events and printed
 -- as a stale snapshot. Uses Addon:ReadContainer / WriteContainers from Bags.lua (loaded first).
@@ -30,7 +31,7 @@ end
 -- Reads every viewable bank type with its raw slots, independent of the current report mode.
 -- data.types[i] = { key, label, bankType, viewable, tabs = {containers}, tabsState, viewState, state }
 -- data.readableBags: number of containers whose size was read (0 means nothing useful, do not persist).
-function Addon:ReadBank()
+function Addon:ReadBank(details)
     local data = { types = {}, readableBags = 0, tabListOk = false }
     local enum = type(Enum) == "table" and Enum.BankType
     for _, spec in ipairs(BANK_TYPES) do
@@ -58,7 +59,7 @@ function Addon:ReadBank()
                     data.tabListOk = true
                     for index, tab in ipairs(list) do
                         if type(tab) == "table" and type(tab.ID) == "number" then
-                            local bag = self:ReadContainer(tab.ID)
+                            local bag = self:ReadContainer(tab.ID, { details = details })
                             if type(tab.name) == "string" and tab.name ~= "" then bag.tabName = tab.name end
                             entry.tabs[#entry.tabs + 1] = bag
                             if type(bag.size) == "number" then data.readableBags = data.readableBags + 1 end
@@ -79,7 +80,7 @@ end
 -- Persist only when the tab list was read and at least one container size was read, so a failed or premature
 -- read cannot overwrite a good older snapshot.
 local function snapshot(self, trigger)
-    local data = self:ReadBank()
+    local data = self:ReadBank(true)
     if not data.tabListOk or data.readableBags == 0 then
         self.bankSnapshotNote = trigger .. ": not stored (tab list or container sizes unreadable)"
         return false
@@ -87,6 +88,19 @@ local function snapshot(self, trigger)
     data.trigger = trigger
     local ok, err = self:Persist("bank", data)
     self.bankSnapshotNote = not ok and (trigger .. ": not stored (" .. tostring(err) .. ")") or nil
+    local pending = {}
+    for _, entry in ipairs(data.types) do
+        for _, tab in ipairs(entry.tabs) do
+            for _, item in ipairs(tab.items) do
+                local detail = item.details
+                if not item.link or detail.tooltip.status == "not_collected" or detail.tooltip.slotPending
+                    or (detail.infoState and detail.infoState.status == "not_collected") then
+                    pending[item.itemID] = true
+                end
+            end
+        end
+    end
+    self.bankPendingItems = pending
     return ok
 end
 
@@ -130,6 +144,23 @@ Addon:On("BAG_UPDATE_DELAYED", function(self)
         snapshot(self, "BAG_UPDATE_DELAYED")
     end
 end)
+-- Item info can arrive after the bank first opens. Coalesce the item-ready events while it remains open.
+Addon:On("GET_ITEM_INFO_RECEIVED", function(self, _, itemID, success)
+    if not self.bankOpen or not self.bankPendingItems or self.bankDetailRetry
+        or type(issecretvalue) ~= "function" or type(canaccessvalue) ~= "function"
+        or issecretvalue(itemID) or not canaccessvalue(itemID)
+        or issecretvalue(success) or not canaccessvalue(success)
+        or not success or not self.bankPendingItems[itemID] then return end
+    if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return end
+    self.bankDetailRetry = true
+    C_Timer.After(0.15, function()
+        if self.bankOpen then
+            local ok, err = pcall(snapshot, self, "GET_ITEM_INFO_RECEIVED")
+            if not ok then self.bankSnapshotNote = self:Describe(self:Failure(err)) end
+        end
+        self.bankDetailRetry = nil
+    end)
+end)
 
 Addon:RegisterCollector("bank", function(self)
     local section = { open = self.bankOpen == true, mode = self:IsDetailFull("bank") and "full" or "summary" }
@@ -140,7 +171,7 @@ Addon:RegisterCollector("bank", function(self)
     end
     section.snapshotNote = self.bankSnapshotNote
     if section.open then
-        section.live = self:ReadBank()
+        section.live = self:ReadBank(section.mode == "full")
     end
     return section
 end, function(self, section, out)

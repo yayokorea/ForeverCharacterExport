@@ -1542,10 +1542,25 @@ local function buildPreferences(self, frame, ui)
     setTooltip(ui.resetWindowBtn, "tooltip.reset_window")
     ui.prefResetRow = makePrefRow(miniCard, "prefs.reset_window_row", "prefs.reset_window_desc", ui, ui.resetWindowBtn)
 
-    -- Card 3: Support & Diagnostics (Summary + Per-Section + Safe Chunks)
+    local saveCard = CreateFrame("Frame", nil, body)
+    saveCard:SetPoint("TOPLEFT", miniCard, "BOTTOMLEFT", 0, -12)
+    saveCard:SetPoint("TOPRIGHT", miniCard, "BOTTOMRIGHT", 0, -12)
+    surface(saveCard, COLOR.card, COLOR.borderInner)
+    ui.saveCard = saveCard
+
+    local saveTitle = localizedLabel(ui, saveCard, "prefs.autosave_title", COLOR.accent, "GameFontHighlight")
+    saveTitle:SetPoint("TOPLEFT", 14, -12)
+    ui.autoSave = makeButton(saveCard, "", 78, 28, function()
+        self:SetAutoSaveEnabled(not self:IsAutoSaveEnabled())
+        self:RefreshSettingsUI()
+    end)
+    ui.prefSaveRow = makePrefRow(saveCard, "prefs.autosave_row", "prefs.autosave_desc", ui, ui.autoSave)
+    ui.prefSaveRow.topDiv:Hide()
+
+    -- Support & Diagnostics (Summary + Per-Section + Safe Chunks)
     local diagCard = CreateFrame("Frame", nil, body)
-    diagCard:SetPoint("TOPLEFT", miniCard, "BOTTOMLEFT", 0, -12)
-    diagCard:SetPoint("TOPRIGHT", miniCard, "BOTTOMRIGHT", 0, -12)
+    diagCard:SetPoint("TOPLEFT", saveCard, "BOTTOMLEFT", 0, -12)
+    diagCard:SetPoint("TOPRIGHT", saveCard, "BOTTOMRIGHT", 0, -12)
     surface(diagCard, COLOR.card, COLOR.borderInner)
     ui.diagCard = diagCard
     ui.diagMode = "summary"
@@ -2128,18 +2143,23 @@ local function layoutPreferences(ui, width, pad, bp)
     ui.langCard:SetHeight(langH)
 
     -- Card 2: Row-based Minimap & Window settings
-    local rowY = 38
-    for _, row in ipairs({ ui.prefClickRow, ui.prefVisRow, ui.prefResetRow }) do
+    local function layoutRow(row, rowY)
         local descH = math.max(16, math.ceil(row.desc:GetStringHeight()))
         local rowH = math.max(46, 26 + descH + 8)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 14, -rowY)
         row:SetPoint("TOPRIGHT", -14, -rowY)
         row:SetHeight(rowH)
-        rowY = rowY + rowH
+        return rowY + rowH
+    end
+    local rowY = 38
+    for _, row in ipairs({ ui.prefClickRow, ui.prefVisRow, ui.prefResetRow }) do
+        rowY = layoutRow(row, rowY)
     end
     local miniH = rowY + 8
     ui.minimapCard:SetHeight(miniH)
+    local saveH = layoutRow(ui.prefSaveRow, 38) + 8
+    ui.saveCard:SetHeight(saveH)
 
     -- Card 3: Support & Diagnostics
     local subH = math.max(16, math.ceil(ui.diagSub:GetStringHeight()))
@@ -2162,7 +2182,7 @@ local function layoutPreferences(ui, width, pad, bp)
     local diagH = hintY + 20
     ui.diagCard:SetHeight(diagH)
 
-    ui.prefsBody:SetHeight(langH + 12 + miniH + 12 + diagH)
+    ui.prefsBody:SetHeight(langH + 12 + miniH + 12 + saveH + 12 + diagH)
 end
 
 layoutWindow = function(self, frame, ui)
@@ -2460,6 +2480,8 @@ function Addon:RefreshSettingsUI()
     ui.launcherVisibility:SetText(self:L(type(minimap) == "table" and minimap.hide
         and "btn.show_launcher" or "btn.hide_launcher"))
     setButtonEnabled(ui.launcherVisibility, type(minimap) == "table")
+    ui.autoSave:SetText(self:L(self:IsAutoSaveEnabled() and "prefs.autosave_on" or "prefs.autosave_off"))
+    setButtonEnabled(ui.autoSave, self.accountDB ~= nil)
 
     refreshSideRail(self, ui)
     if ui.activeView == "prefs" then refreshDiagnosticsCard(self, ui) end

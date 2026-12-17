@@ -60,6 +60,8 @@ local function mockItem()
         GetItemInfoInstant = function(id)
             if classes[id] then return id, "type", "sub", "", 0, classes[id], 0 end
         end,
+        GetItemInfo = function() return "Item", nil, 1, 1, 1, "", "", 20, "", 1, 4, 0, 0, 0 end,
+        GetItemStats = function() return {} end,
     }
 end
 
@@ -84,6 +86,7 @@ local function run(layout, extra, fn, summary)
         Enum = mockEnum(),
         C_Container = mockContainer(layout),
         C_Item = mockItem(),
+        C_TooltipInfo = { GetBagItem = function() return { lines = { { leftText = "Item" } } } end },
         GetInventoryItemLink = function(unit, inv)
             if unit == "player" and inv == 20 then return link(1234, "Big Bag") end
         end,
@@ -121,6 +124,57 @@ Tests["collector.bags.successful_reads_are_tallied"] = function()
         assert(counts.ok > 0, "successful container reads must count as ok")
         assert(counts.not_collected == 0 and counts.error == 0)
     end)
+end
+
+Tests["collector.bags.full_preserves_slot_tooltips_prices_and_exact_variants"] = function()
+    local layout = bagLayout()
+    local variant = "|cffffffff|Hitem:2515:1234|h[Variant]|h|r"
+    layout[0].items[2].link = variant
+    layout[0].items[2].bound = true
+    layout[0].items[3].noValue = true
+    local calls = 0
+    local extra = {
+        C_TooltipInfo = {
+            GetBagItem = function(bag, slot)
+                calls = calls + 1
+                if bag == 0 and slot == 2 then
+                    return { lines = {
+                        { leftText = "Variant", rightText = "Off Hand", leftColor = { Copy = function() end } },
+                        { leftText = "|cff00ff00+5 Random Agility|r" },
+                        { leftText = "Equip: A special effect." },
+                    } }
+                end
+                if bag ~= 1 then return { lines = { { leftText = "Item" } } } end
+            end,
+            GetHyperlink = function() return { lines = { { leftText = "Tooltip by link" } } } end,
+        },
+        Auctionator = { API = { v1 = { GetAuctionPriceByItemLink = function(caller, itemLink)
+            assert(caller == Addon.name)
+            if itemLink == variant then return 812 end
+        end } } },
+    }
+    extra.C_Item = mockItem()
+    extra.C_Item.GetItemStats = function(itemLink)
+        return itemLink == variant and { AGILITY = 5 } or {}
+    end
+    run(layout, extra, function(section, text)
+        assert(calls == 6)
+        assert(section.bags[1].items[2].details.tooltip.status == "ok")
+        has(text, "link=item:2515:1234")
+        has(text, "Bound (slot): true | Bind type (item data): 0")
+        has(text, "Vendor sell price: 4 copper each")
+        has(text, "Vendor sell price: 0 copper each")
+        has(text, "Auctionator last scan: 812 copper each")
+        has(text, "no cached price for this item link")
+        has(text, "Stats: AGILITY=5")
+        has(text, "Variant | Off Hand\n      +5 Random Agility\n      Equip: A special effect.")
+        has(text, "Tooltip (item link):\n      Tooltip by link")
+    end)
+    run(layout, extra, function(section, text)
+        assert(calls == 6, "summary does not read any more tooltips")
+        assert(section.bags[1].items[2].details == nil)
+        hasNot(text, "Auctionator last scan")
+    end, true)
 end
 
 Tests["collector.bags.normal"] = function()
