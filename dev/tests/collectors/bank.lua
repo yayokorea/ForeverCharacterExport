@@ -34,7 +34,7 @@ local function mockContainer(layout)
         if not item then return end
         return {
             iconFileID = 1, stackCount = item.count, isLocked = false, quality = item.quality, isReadable = false,
-            hasLoot = false, hyperlink = link(item.id, item.name), isFiltered = false, hasNoValue = false,
+            hasLoot = false, hyperlink = item.hyperlink or link(item.id, item.name), isFiltered = false, hasNoValue = false,
             itemID = item.id, isBound = false, itemName = item.name,
         }
     end
@@ -79,16 +79,14 @@ end
 
 -- Runs fn with a fresh SavedVariables table and bank state; restores the shared addon table afterwards.
 local function withBank(layout, extra, fn)
-    local saved = { Addon.db, Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote,
-        Addon.bankPendingItems, Addon.bankDetailRetry }
+    local saved = { Addon.db, Addon.bankOpen, Addon.bankSnapshotNote, Addon.bankSession, Addon.bankDirty }
     local detail, full = Addon.IsDetailFull, true
     Addon.IsDetailFull = function(self, name)
         if name == "bank" then return full end
         return detail(self, name)
     end
     Addon.db = { snapshots = {} }
-    Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote = nil, nil, nil
-    Addon.bankPendingItems, Addon.bankDetailRetry = nil, nil
+    Addon.bankOpen, Addon.bankSnapshotNote, Addon.bankSession, Addon.bankDirty = nil, nil, nil, nil
     local globals = { Enum = mockEnum(), C_Container = mockContainer(layout), C_Bank = mockBank() }
     for key, value in pairs(extra or {}) do
         if value == false then globals[key] = nil else globals[key] = value end
@@ -96,8 +94,8 @@ local function withBank(layout, extra, fn)
     local ok, err = pcall(WithGlobals, globals, function()
         fn(function(value) full = value end)
     end)
-    Addon.db, Addon.bankOpen, Addon.bankDirty, Addon.bankSnapshotNote = saved[1], saved[2], saved[3], saved[4]
-    Addon.bankPendingItems, Addon.bankDetailRetry = saved[5], saved[6]
+    Addon.db, Addon.bankOpen, Addon.bankSnapshotNote, Addon.bankSession = saved[1], saved[2], saved[3], saved[4]
+    Addon.bankDirty = saved[5]
     Addon.IsDetailFull = detail
     if not ok then error(err, 0) end
 end
@@ -142,9 +140,13 @@ Tests["collector.bank.caches_tooltips_that_become_ready_after_opening"] = functi
         C_Timer = { After = function(_, callback) assert(not queued) queued = callback end },
         C_TooltipInfo = { GetBagItem = function(bag, slot)
             calls = calls + 1
-            if ready and bag == 6 and slot == 1 then
-                return { lines = { { leftText = "Cached bank tooltip", rightText = "Right column" } } }
+            if bag == 6 and slot == 1 then
+                return { dataInstanceID = 701, lines = { {
+                    leftText = ready and "Cached bank tooltip" or "",
+                    rightText = ready and "Right column" or "",
+                } } }
             end
+            return { lines = { { leftText = "Other tooltip" } } }
         end },
     }
     withBank(bankLayout(), apis, function(setFull)
@@ -165,6 +167,328 @@ Tests["collector.bank.caches_tooltips_that_become_ready_after_opening"] = functi
         has(text, "bank: [stale snapshot captured")
         has(text, "Cached bank tooltip | Right column")
         assert(calls == before, "closed bank uses the saved tooltip")
+    end)
+end
+
+Tests["collector.bank.pending_detail_keeps_fresh_inventory_and_separately_dates_history"] = function()
+    local now, instance, queued, reads = 100, "Old instance detail", nil, 0
+    local layout = bankLayout()
+    withBank(layout, {
+        GetServerTime = function() return now end,
+        ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end },
+        C_Item = { GetItemGUID = function(location)
+            if location.bag == 6 and location.slot == 1 then return "Item-0-ABC" end
+        end },
+        C_TooltipInfo = {
+            GetBagItem = function(bag, slot)
+                reads = reads + 1
+                if bag == 6 and slot == 1 then
+                    return { dataInstanceID = 701, lines = { { leftText = instance or "" } } }
+                end
+                return { lines = { { leftText = "Other tooltip" } } }
+            end,
+            GetHyperlink = function() return { lines = { { leftText = "Generic link tooltip" } } } end,
+        },
+        C_Timer = { After = function(_, cb) queued = cb end },
+    }, function()
+        fire("BANKFRAME_OPENED")
+        local old = Addon:Persisted("bank")
+        assert(old.capturedAt == 100)
+        fire("BANKFRAME_CLOSED")
+
+        now, instance = 200, nil
+        layout[6].items[4] = nil
+        layout[7].items[3].count = 5
+        fire("BANKFRAME_OPENED")
+        local new = Addon:Persisted("bank")
+        assert(new ~= old and new.capturedAt == 200)
+        local _, live = report()
+        has(live, "Generic link tooltip")
+        has(live, "Silk Cloth (4306) x5")
+        hasNot(live, "Old instance detail")
+        fire("GET_ITEM_INFO_RECEIVED", ARROW, true)
+        local pending = assert(queued)
+        fire("BANKFRAME_CLOSED")
+
+        now = 300
+        fire("BANKFRAME_OPENED")
+        local before = reads
+        pending()
+        assert(reads == before, "previous bank session callback must not read the reopened bank")
+        fire("BANKFRAME_CLOSED")
+        local _, stale = report()
+        has(stale, "stale snapshot captured")
+        has(stale, "Old instance detail")
+        has(stale, "Earlier observation for bag 6 slot 1: [stale snapshot captured " .. Addon:Date(100))
+        has(stale, "not current inventory")
+        has(stale, "Silk Cloth (4306) x5")
+        hasNot(stale, "Linen Cloth")
+
+        now, instance = 400, "Fresh instance detail"
+        fire("BANKFRAME_OPENED")
+        fire("BANKFRAME_CLOSED")
+        local updated, text = report()
+        assert(updated.snapshot.capturedAt == 400)
+        has(text, "Fresh instance detail")
+        has(text, "Silk Cloth (4306) x5")
+        hasNot(text, "Old instance detail")
+    end)
+end
+
+Tests["collector.bank.pending_new_variant_and_removed_slots_do_not_inherit_old_details"] = function()
+    local layout, ready = bankLayout(), true
+    withBank(layout, { C_TooltipInfo = { GetBagItem = function(bag)
+        if ready and bag == 6 then return { lines = { { leftText = "Old slot tooltip" } } } end
+    end } }, function()
+        fire("BANKFRAME_OPENED")
+        local old = Addon:Persisted("bank")
+        ready = false
+        -- Same slot and numeric ID but a different exact link; the other previously known item is removed.
+        layout[6].items[1].hyperlink = "|cffffffff|Hitem:" .. ARROW .. ":1:::::::80:::::|h[" .. ARROW_NAME .. "]|h|r"
+        layout[6].items[4] = nil
+        fire("BAG_UPDATE", 6)
+        fire("BAG_UPDATE_DELAYED")
+        fire("BANKFRAME_CLOSED")
+        assert(Addon:Persisted("bank") ~= old)
+        local section, text = report()
+        local row = section.snapshot.data.types[1].tabs[1].items[1]
+        assert(row.link == layout[6].items[1].hyperlink and row.details.tooltip.status == "not_collected")
+        hasNot(text, "Old slot tooltip")
+        hasNot(text, "Linen Cloth")
+    end)
+end
+
+Tests["collector.bank.same_link_with_different_or_missing_guid_does_not_inherit_instance_tooltip"] = function()
+    local layout = bankLayout()
+    for _, changedGuid in ipairs({ "Item-0-OTHER", false }) do
+        local guid, ready = "Item-0-ORIGINAL", true
+        withBank(layout, {
+            ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end },
+            C_Item = { GetItemGUID = function(location)
+                if location.bag == 6 and location.slot == 1 then return guid or nil end
+            end },
+            C_TooltipInfo = { GetBagItem = function(bag, slot)
+                if bag == 6 and slot == 1 then
+                    return { dataInstanceID = 701, lines = {{ leftText = ready and "Private original detail" or "" }} }
+                end
+                return { lines = {{ leftText = "Other tooltip" }} }
+            end },
+        }, function()
+            fire("BANKFRAME_OPENED")
+            local old = Addon:Persisted("bank")
+            fire("BANKFRAME_CLOSED")
+            guid, ready = changedGuid, false
+            fire("BANKFRAME_OPENED")
+            fire("BANKFRAME_CLOSED")
+            local update, text = report()
+            local previous = old.data.types[1].tabs[1].items[1]
+            local current = update.snapshot.data.types[1].tabs[1].items[1]
+            assert(current.link == previous.link and current.count == previous.count)
+            assert(current.details.tooltip.status == "not_collected")
+            hasNot(text, "Private original detail")
+            hasNot(text, "Earlier observation for bag 6 slot 1")
+        end)
+    end
+end
+
+Tests["collector.bank.pending_vendor_binding_does_not_replace_fresh_inventory"] = function()
+    local layout, ready, queued = bankLayout(), true, nil
+    withBank(layout, {
+        C_Timer = { After = function(_, cb) queued = cb end },
+        C_Item = { GetItemInfo = function()
+            if ready then return "Known", "link", 1, 1, 1, "Trade", "Cloth", 20, "", 1, 0, 1, 1, 0 end
+        end },
+        C_TooltipInfo = { GetBagItem = function() return { lines = {{ leftText = "Complete" }} } end },
+    }, function()
+        fire("BANKFRAME_OPENED")
+        local old = Addon:Persisted("bank")
+        local detail = old.data.types[1].tabs[1].items[1].details
+        assert(detail.vendor == 0 and detail.bindType == 0)
+        ready = false
+        layout[6].items[1].count = 19
+        fire("PLAYERBANKSLOTS_CHANGED", 1)
+        fire("BAG_UPDATE_DELAYED")
+        local pending = Addon:Persisted("bank")
+        local item = pending.data.types[1].tabs[1].items[1]
+        assert(pending ~= old and item.count == 19)
+        assert(item.details.vendor == nil and item.details.bindType == nil)
+        assert(item.details.infoState.status == "not_collected")
+        ready = true
+        fire("GET_ITEM_INFO_RECEIVED", ARROW, true)
+        assert(queued, "vendor/bind API readiness still deserves a retry")
+        queued()
+        fire("BANKFRAME_CLOSED")
+        local snapshot, text = report()
+        detail = snapshot.snapshot.data.types[1].tabs[1].items[1].details
+        assert(detail.vendor == 0 and detail.bindType == 0)
+        has(text, "Vendor sell price: 0 copper each")
+    end)
+end
+
+Tests["collector.bank.occupied_unreadable_slot_does_not_become_known_inventory_and_retries"] = function()
+    local layout, unreadable, timers = bankLayout(), false, {}
+    local container = mockContainer(layout)
+    local get = container.GetContainerItemInfo
+    container.GetContainerItemInfo = function(id, slot)
+        if unreadable and id == 6 and slot == 1 then return end
+        return get(id, slot)
+    end
+    withBank(layout, {
+        C_Container = container,
+        C_Timer = { After = function(_, cb) timers[#timers + 1] = cb end },
+    }, function()
+        fire("BANKFRAME_OPENED")
+        local old = Addon:Persisted("bank")
+        unreadable, layout[6].items[4], layout[7].items[3].count = true, nil, 5
+        fire("PLAYERBANKSLOTS_CHANGED", 1)
+        fire("BAG_UPDATE_DELAYED")
+        local update = Addon:Persisted("bank")
+        local tab = update.data.types[1].tabs[1]
+        assert(update ~= old and #tab.items == 0 and tab.unreadableCount == 1)
+        assert(tab.unreadable[1].slot == 1 and tab.unreadable[1].status == "not_collected")
+        local _, live = report()
+        has(live, "slot holds an item but item info was not returned")
+        has(live, "Silk Cloth (4306) x5")
+        hasNot(live, ARROW_NAME)
+        hasNot(live, "Linen Cloth")
+        unreadable = false
+        layout[6].items[1] = nil
+        for _ = 1, 3 do
+            local callback = table.remove(timers, 1)
+            if not callback then break end
+            callback()
+        end
+        assert(#timers == 0, "retry queue must settle")
+        fire("BANKFRAME_CLOSED")
+        local section, text = report()
+        tab = section.snapshot.data.types[1].tabs[1]
+        assert(#tab.items == 0 and tab.unreadableCount == 0, "retry must persist a confirmed empty slot")
+        hasNot(text, ARROW_NAME)
+    end)
+end
+
+Tests["collector.bank.tooltip_updates_are_relevant_coalesced_and_do_not_requeue_themselves"] = function()
+    local calls, queued, ready = 0, {}, false
+    withBank(bankLayout(), {
+        C_Timer = { After = function(_, cb) queued[#queued + 1] = cb end },
+        C_TooltipInfo = { GetBagItem = function(bag, slot)
+            calls = calls + 1
+            if bag == 6 and slot == 1 then
+                -- Another notification emitted during probing must not start a feedback loop.
+                fire("TOOLTIP_DATA_UPDATE", 701)
+                return { dataInstanceID = 701, lines = {{ leftText = ready and "Ready slot detail" or " " }} }
+            end
+            return { dataInstanceID = 702 + slot, lines = {{ leftText = "Already complete" }} }
+        end },
+    }, function()
+        fire("BANKFRAME_OPENED")
+        assert(#queued == 0)
+        fire("TOOLTIP_DATA_UPDATE", 999)
+        fire("TOOLTIP_DATA_UPDATE", 703)
+        fire("TOOLTIP_DATA_UPDATE", FCE_SECRET)
+        assert(#queued == 0)
+        fire("TOOLTIP_DATA_UPDATE", 701)
+        fire("TOOLTIP_DATA_UPDATE", 701)
+        assert(#queued == 1)
+        local before = calls
+        table.remove(queued, 1)()
+        assert(calls > before and #queued == 0, "retry must not requeue its own event")
+        ready = true
+        fire("TOOLTIP_DATA_UPDATE", 701)
+        assert(#queued == 1, "a later readiness notification must still be considered")
+        table.remove(queued, 1)()
+        fire("BANKFRAME_CLOSED")
+        local _, text = report()
+        has(text, "Ready slot detail")
+    end)
+end
+
+Tests["collector.bank.unkeyed_tooltip_fallback_is_bounded_and_can_pick_up_ready_text"] = function()
+    for _, resolves in ipairs({ true, false }) do
+        local ready, callbacks = false, {}
+        withBank(bankLayout(), {
+            C_Timer = { After = function(_, cb) callbacks[#callbacks + 1] = cb end },
+            C_TooltipInfo = { GetBagItem = function(bag, slot)
+                if bag == 6 and slot == 1 then
+                    if not ready then return end
+                    return { lines = {{ leftText = "Unkeyed tooltip ready" }} }
+                end
+                return { lines = {{ leftText = "Other tooltip" }} }
+            end },
+        }, function()
+            fire("BANKFRAME_OPENED")
+            assert(#callbacks == 1)
+            local initial = Addon:Persisted("bank")
+            assert(initial.data.types[1].tabs[1].items[1].details.tooltip.status == "not_collected")
+            ready = resolves
+            for _ = 1, 4 do
+                local callback = table.remove(callbacks, 1)
+                if not callback then break end
+                callback()
+            end
+            assert(#callbacks == 0, "no indefinitely recurring timer when readiness never changes")
+            fire("BANKFRAME_CLOSED")
+            local section, text = report()
+            if resolves then
+                assert(section.snapshot ~= initial)
+                has(text, "Unkeyed tooltip ready")
+            else
+                assert(section.snapshot == initial, "a no-progress retry must not refresh a snapshot timestamp")
+                hasNot(text, "Unkeyed tooltip ready")
+            end
+        end)
+    end
+end
+
+Tests["collector.bank.bag_container_update_coalesces_and_stores_changes_without_delayed_event"] = function()
+    local layout, callbacks = bankLayout(), {}
+    withBank(layout, {
+        C_Timer = { After = function(_, cb) callbacks[#callbacks + 1] = cb end },
+        C_TooltipInfo = { GetBagItem = function() return { lines = {{ leftText = "Other tooltip" }} } end },
+    }, function()
+        fire("BANKFRAME_OPENED")
+        local before = Addon:Persisted("bank")
+        layout[7].items[3].count = 13
+        fire("BAG_CONTAINER_UPDATE")
+        fire("BAG_CONTAINER_UPDATE")
+        assert(#callbacks == 1 and Addon:Persisted("bank") == before)
+        table.remove(callbacks, 1)()
+        local after = Addon:Persisted("bank")
+        assert(after ~= before and after.data.types[1].tabs[2].items[1].count == 13)
+        assert(#callbacks == 0)
+    end)
+end
+
+Tests["collector.bank.unrelated_bag_events_do_not_probe_bank_item_details"] = function()
+    local layout, reads = bankLayout(), 0
+    for _, container in ipairs({ 6, 7, 15 }) do
+        local items = {}
+        for slot = 1, 98 do items[slot] = { id = ARROW, name = ARROW_NAME, count = 1, quality = 1 } end
+        layout[container].size, layout[container].items = 98, items
+    end
+    local function count(value)
+        return function()
+            reads = reads + 1
+            return value
+        end
+    end
+    withBank(layout, {
+        C_TooltipInfo = { GetBagItem = count({ lines = {{ leftText = "Ready tooltip" }} }) },
+        C_Item = { GetItemInfo = count("Ready"), GetItemStats = count({}) },
+        Auctionator = { API = { v1 = { GetAuctionPriceByItemLink = count(5) } } },
+    }, function()
+        fire("BANKFRAME_OPENED")
+        assert(reads == 4 * 294)
+        local before = Addon:Persisted("bank")
+        fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 67) -- duplicate signal for the same interaction
+        fire("BAG_UPDATE", 0)
+        fire("BAG_UPDATE_DELAYED")
+        assert(reads == 4 * 294 and Addon:Persisted("bank") == before)
+        layout[15].items[1].count = 8
+        fire("BAG_UPDATE", 15)
+        fire("BAG_UPDATE_DELAYED")
+        local after = Addon:Persisted("bank")
+        assert(after ~= before and after.data.types[2].tabs[1].items[1].count == 8)
     end)
 end
 
@@ -284,11 +608,9 @@ Tests["collector.bank.changes_are_stored_only_while_open"] = function()
         fire("BANKFRAME_OPENED")
         layout[7].items[5] = { id = 5500, name = "Mithril Bar", count = 3, quality = 1 }
         fire("PLAYERBANKSLOTS_CHANGED", 5)
-        assert(Addon.bankDirty == true)
         local before = Addon:Persisted("bank")
         assert(not before.data.types[1].tabs[2].items[2], "slot event must not rewrite the snapshot")
         fire("BAG_UPDATE_DELAYED")
-        assert(Addon.bankDirty == nil)
         local after = Addon:Persisted("bank")
         assert(after.data.trigger == "BAG_UPDATE_DELAYED")
         assert(after.data.types[1].tabs[2].items[2].name == "Mithril Bar")
@@ -305,6 +627,7 @@ Tests["collector.bank.unsupported_bank_api_keeps_old_snapshot"] = function()
         local first = Addon:Persisted("bank")
         assert(first)
         WithGlobals({ C_Bank = {} }, function()
+            fire("PLAYERBANKSLOTS_CHANGED", 1)
             fire("BAG_UPDATE_DELAYED")
             assert(Addon:Persisted("bank") == first, "a failed read must not replace a good snapshot")
             assert(string.find(Addon.bankSnapshotNote, "not stored", 1, true))

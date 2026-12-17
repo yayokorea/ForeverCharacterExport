@@ -79,7 +79,12 @@ Addon:RegisterLocale("koKR", {
     ["prefs.reset_window_desc"] = "기본 크기(920x600)와 화면 중앙 위치로 되돌립니다.",
     ["prefs.autosave_title"] = "계정 내보내기",
     ["prefs.autosave_row"] = "로그아웃 또는 UI 새로고침 시 저장",
-    ["prefs.autosave_desc"] = "모든 캐릭터의 전체 보고서를 같은 계정 SavedVariables 파일에 저장합니다.",
+    ["prefs.autosave_desc"] = "캐릭터마다 전체 보고서를 저장합니다. 이 기능을 꺼도 기존"
+        .. " 보고서는 남습니다.",
+    ["prefs.autosave_status"] = "저장된 캐릭터: %d명 / 마지막 수집 시각(현지 시간): %s",
+    ["prefs.autosave_empty"] = "저장된 캐릭터: 0명. 아직 저장된 보고서가 없습니다.",
+    ["prefs.autosave_unreadable"] = "계정 보고서 데이터 중 일부를 읽을 수 없습니다.",
+    ["prefs.autosave_file"] = "업로드할 파일 (WoW Forever 설치 폴더 기준):\n%s",
     ["prefs.autosave_on"] = "켜기",
     ["prefs.autosave_off"] = "끄기",
     ["prefs.diag_title"] = "지원 및 진단 (원본 데이터)",

@@ -69,7 +69,13 @@ local TOOLTIP_LINE_FIELDS = { "type", "leftText", "rightText" }
 
 function Addon:ReadTooltipLines(api, ...)
     -- TooltipDataLine entries carry ColorMixin fields (leftColor/rightColor, args.colorVal) with function members.
-    local result = self:ProbeListField(api, "lines", TOOLTIP_LINE_FIELDS, ...)
+    local result
+    if api == "C_TooltipInfo.GetBagItem" then
+        -- TooltipDataHandler:HasDataInstanceID uses this field to correlate TOOLTIP_DATA_UPDATE.
+        result = self:ProbeListFieldWithNumber(api, "lines", TOOLTIP_LINE_FIELDS, "dataInstanceID", ...)
+    else
+        result = self:ProbeListField(api, "lines", TOOLTIP_LINE_FIELDS, ...)
+    end
     local data = self:Val(result)
     if returnedNothing(result) then
         return resultState(self, result, "not_collected", "tooltip data unavailable")

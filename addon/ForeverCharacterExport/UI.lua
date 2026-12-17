@@ -1556,6 +1556,12 @@ local function buildPreferences(self, frame, ui)
     end)
     ui.prefSaveRow = makePrefRow(saveCard, "prefs.autosave_row", "prefs.autosave_desc", ui, ui.autoSave)
     ui.prefSaveRow.topDiv:Hide()
+    ui.saveStatus = makeLabel(saveCard, "", COLOR.text)
+    ui.saveFile = localizedLabel(ui, saveCard, "prefs.autosave_file", COLOR.muted, nil,
+        "WTF/Account/<account>/SavedVariables/ForeverCharacterExport.lua")
+    ui.saveStatus:SetWordWrap(true)
+    ui.saveFile:SetWordWrap(true)
+    ui.saveFile:SetNonSpaceWrap(true) -- SimpleFontStringAPIDocumentation: long, unbroken file path
 
     -- Support & Diagnostics (Summary + Per-Section + Safe Chunks)
     local diagCard = CreateFrame("Frame", nil, body)
@@ -2158,7 +2164,13 @@ local function layoutPreferences(ui, width, pad, bp)
     end
     local miniH = rowY + 8
     ui.minimapCard:SetHeight(miniH)
-    local saveH = layoutRow(ui.prefSaveRow, 38) + 8
+    local saveH = layoutRow(ui.prefSaveRow, 38)
+    for _, line in ipairs({ ui.saveStatus, ui.saveFile }) do
+        line:ClearAllPoints()
+        line:SetPoint("TOPLEFT", 14, -saveH)
+        line:SetWidth(math.max(1, prefsW - 28))
+        saveH = saveH + math.max(16, math.ceil(line:GetStringHeight())) + 8
+    end
     ui.saveCard:SetHeight(saveH)
 
     -- Card 3: Support & Diagnostics
@@ -2482,6 +2494,17 @@ function Addon:RefreshSettingsUI()
     setButtonEnabled(ui.launcherVisibility, type(minimap) == "table")
     ui.autoSave:SetText(self:L(self:IsAutoSaveEnabled() and "prefs.autosave_on" or "prefs.autosave_off"))
     setButtonEnabled(ui.autoSave, self.accountDB ~= nil)
+    local count, latest, unreadable = self:GetAccountExportSummary()
+    local savedStatus
+    if count and count > 0 then
+        savedStatus = self:L("prefs.autosave_status", count, self:UIDate(latest))
+    elseif not unreadable then
+        savedStatus = self:L("prefs.autosave_empty")
+    end
+    if unreadable then
+        savedStatus = (savedStatus and savedStatus .. "\n" or "") .. self:L("prefs.autosave_unreadable")
+    end
+    ui.saveStatus:SetText(savedStatus)
 
     refreshSideRail(self, ui)
     if ui.activeView == "prefs" then refreshDiagnosticsCard(self, ui) end

@@ -16,6 +16,8 @@ Choose **Full** for Bags or Bank to include each stack's item link, binding, ven
 
 In **Preferences → Account Export**, turn on **Save on Logout or Reload**. Then log out or run `/reload` on each character you want to include. The add-on captures a Full report with every section enabled at each logout or reload. Each character's latest report has its own capture timestamp and retains any stale-data labels for sections such as the bank.
 
+After logging back in, Account Export shows the number of characters with reports, the latest capture in client local time, and which file to upload. These details come from the account data loaded by WoW, not a check of the file on disk.
+
 Upload the account copy of `ForeverCharacterExport.lua` from `WTF/Account/<account>/SavedVariables/` inside your WoW Forever client folder. The file contains a `characterSnapshots` table with one entry per character. Turning the option off pauses future updates and keeps the saved reports.
 
 ## Usage

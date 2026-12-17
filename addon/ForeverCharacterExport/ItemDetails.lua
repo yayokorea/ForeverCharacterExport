@@ -3,16 +3,7 @@ local _, Addon = ...
 -- Build 71139: TooltipInfoDocumentation.lua (GetBagItem, GetHyperlink), ItemDocumentation.lua
 -- (GetItemInfo returns sellPrice at 11 and bindType at 14; GetItemStats takes the exact item link).
 -- Camelot/BankFrame.lua uses SetBagItem for bank tabs too. Auctionator's v1 API takes caller ID and item link.
-local function readTooltip(self, item, bagID)
-    local result = self:ReadTooltipLines("C_TooltipInfo.GetBagItem", bagID, item.slot)
-    local slotPending
-    if item.link and (result.status == "unsupported" or result.status == "not_collected") then
-        local linked = self:ReadTooltipLines("C_TooltipInfo.GetHyperlink", item.link)
-        if linked.status == "ok" then
-            slotPending = result.status == "not_collected" or nil
-            result = linked
-        end
-    end
+local function normalizeTooltip(self, result)
     local data = self:Val(result)
     if not data then return result end
     local lines, hasText = {}, false
@@ -22,14 +13,33 @@ local function readTooltip(self, item, bagID)
         end
         local left = type(row.leftText) == "string" and self:Clean(row.leftText) or ""
         local right = type(row.rightText) == "string" and self:Clean(row.rightText) or ""
-        if right ~= "" then left = left ~= "" and (left .. " | " .. right) or right end
-        if left:find("%S") then hasText = true end
+        if not left:find("%S") then left = "" end
+        if right:find("%S") then left = left ~= "" and (left .. " | " .. right) or right end
+        if left ~= "" then hasText = true end
         lines[#lines + 1] = left
     end
     if not hasText then
         return { status = "not_collected", api = result.api, reason = "tooltip returned without text" }
     end
-    return { status = "ok", api = result.api, text = table.concat(lines, "\n"), slotPending = slotPending }
+    return { status = "ok", api = result.api, text = table.concat(lines, "\n") }
+end
+
+local function readTooltip(self, item, bagID)
+    local raw = self:ReadTooltipLines("C_TooltipInfo.GetBagItem", bagID, item.slot)
+    local slot = normalizeTooltip(self, raw)
+    local result = slot
+    if item.link and (slot.status == "unsupported" or slot.status == "not_collected") then
+        local linked = normalizeTooltip(self, self:ReadTooltipLines("C_TooltipInfo.GetHyperlink", item.link))
+        if linked.status == "ok" then result = linked end
+    end
+    local data = raw.values and raw.values[1]
+    local id = type(data) == "table" and data.dataInstanceID
+    -- The guarded slot request ID is only for event correlation, not item identity. Never take it from the link.
+    if type(id) == "number" and id == id and id > -math.huge and id < math.huge then
+        result.slotDataInstanceID = id
+    end
+    result.slotPending = slot.status == "not_collected" or nil
+    return result
 end
 
 function Addon:ReadContainerItemDetails(item, bagID)

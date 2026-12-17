@@ -75,7 +75,9 @@ local function readSlot(self, bagID, slot, ctx)
             local reason = "no item info and emptiness unconfirmed (" .. why .. ")"
             return "unreadable", problem("not_collected", reason, infoApi)
         elseif result.status == "not_collected" then
-            return "unreadable", problem("not_collected", "slot holds an item but item info was not returned", infoApi)
+            local state = problem("not_collected", "slot holds an item but item info was not returned", infoApi)
+            state.occupied = true
+            return "unreadable", state
         end
         return "unreadable", stateFrom(result)
     end
@@ -107,6 +109,14 @@ local function readSlot(self, bagID, slot, ctx)
         loot = info.hasLoot == true or nil,
         noValue = info.hasNoValue == true or nil,
     }
+end
+
+-- Bank readiness notifications target a single slot. Use exactly the same guarded occupancy/identity rules.
+function Addon:ReadContainerSlot(bagID, slot)
+    local function probe(path, ...) return self:Probe(path, ...) end
+    local kind, payload = readSlot(self, bagID, slot, { probe = probe })
+    if kind == "item" then payload.details = self:ReadContainerItemDetails(payload, bagID) end
+    return kind, payload
 end
 
 -- Reads one container. Returns a small plain table (safe to persist):

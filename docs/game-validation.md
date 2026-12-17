@@ -56,7 +56,7 @@ Record build, class, level, locale, combat state, expected vs. actual output, an
    - Test wheel, track page click, thumb drag (including mouse release outside the frame), and window resize on Results, Raw Diagnostics, Settings, and long action banners under different UI scales.
    - Verify **Select Text**, `Ctrl+C`, read-only protection against typing/pasting/deleting, and `Esc` closing from both tabs (with/without edit focus and when opened over Blizzard Settings).
 7. **Account export**
-   - Enable **Save on Logout or Reload**, run `/reload` on one character and log out of a second character with the option enabled. Inspect `WTF/Account/<account>/SavedVariables/ForeverCharacterExport.lua` for both reports, their timestamps, and sections that the manual report has disabled. Reload the first character again and confirm that its report is replaced while the second report remains. Turn the option off and verify that both timestamps stop updating.
+   - Enable **Save on Logout or Reload**, run `/reload` on one character and log out of a second character with the option enabled. Inspect `WTF/Account/<account>/SavedVariables/ForeverCharacterExport.lua` for both reports, their timestamps, and sections that the manual report has disabled. Reload the first character again and confirm that its report is replaced while the second report remains. After logging back in, compare the character count (two on a fresh account), latest capture time (client local), and account-level path in Preferences with the file. Turn the option off, reload, and verify that both reports and their timestamps remain unchanged. Check the file hint and path in a narrow window and in the selected UI language.
 
 ## Earlier Live Observations (Historical Baseline)
 

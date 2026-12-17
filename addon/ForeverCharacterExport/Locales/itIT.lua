@@ -265,8 +265,12 @@ Comandi alternativi: /charexport, /fce all (esporta), /fce window, /fce toggle]]
     ["prefs.reset_window_desc"] = "Ripristina le dimensioni predefinite (920x600) al centro.",
     ["prefs.autosave_title"] = "Esportazione account",
     ["prefs.autosave_row"] = "Salva alla disconnessione o al ricaricamento",
-    ["prefs.autosave_desc"] = "Salva il rapporto completo di ogni personaggio"
-        .. " nello stesso file SavedVariables dell'account.",
+    ["prefs.autosave_desc"] = "Salva un rapporto completo per ogni personaggio. Disattivando l'opzione, i rapporti"
+        .. " esistenti vengono conservati.",
+    ["prefs.autosave_status"] = "Personaggi salvati: %d / Ultima acquisizione (ora locale): %s",
+    ["prefs.autosave_empty"] = "Personaggi salvati: 0. Nessun rapporto disponibile.",
+    ["prefs.autosave_unreadable"] = "Impossibile leggere alcuni dati dei rapporti dell'account.",
+    ["prefs.autosave_file"] = "File da caricare (nella cartella di WoW Forever):\n%s",
     ["prefs.autosave_on"] = "Sì",
     ["prefs.autosave_off"] = "No",
     ["prefs.diag_title"] = "Supporto e diagnostica (Dati grezzi)",

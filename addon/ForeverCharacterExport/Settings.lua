@@ -135,6 +135,34 @@ function Addon:SetAutoSaveEnabled(enabled)
     return true
 end
 
+-- Summarize the reports WoW loaded for this account without copying their full text.
+-- A missing timestamp must not let an older, known capture masquerade as the latest.
+function Addon:GetAccountExportSummary()
+    if type(self.accountDB) ~= "table" then return nil, nil, true end
+    local snapshots = self.accountDB.characterSnapshots
+    if snapshots == nil then return 0 end
+    if type(snapshots) ~= "table" then return nil, nil, true end
+
+    local count, latest, missingTime, unreadable = 0, nil, false, false
+    for guid, entry in pairs(snapshots) do
+        if type(guid) == "string" and guid ~= "" and type(entry) == "table"
+            and type(entry.name) == "string" and entry.name ~= ""
+            and type(entry.report) == "string" and entry.report ~= "" then
+            count = count + 1
+            local at = entry.capturedAt
+            if type(at) == "number" and at > 0 and at < math.huge and at == math.floor(at) then
+                if not latest or at > latest then latest = at end
+            else
+                missingTime = true
+            end
+        else
+            unreadable = true
+        end
+    end
+    if missingTime then latest = nil end
+    return count, latest, unreadable
+end
+
 local function validOption(name, key, value)
     if key == "enabled" then return value == nil or type(value) == "boolean" end
     if key == "detail" then

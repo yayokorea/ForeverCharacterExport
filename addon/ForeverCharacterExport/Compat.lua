@@ -162,6 +162,20 @@ function Addon:ProbeListField(path, listKey, itemFields, ...)
     end, ...)
 end
 
+-- The optional number is only a correlation hint, not required for consuming readable list data.
+function Addon:ProbeListFieldWithNumber(path, listKey, itemFields, numberKey, ...)
+    return probeInternal(self, path, function(first)
+        local projected = pickListField(first, listKey, itemFields, { count = 0 })
+        if type(projected) == "table" then
+            local number = first[numberKey]
+            if accessible(number) and type(number) == "number" then
+                projected[numberKey] = number
+            end
+        end
+        return projected
+    end, ...)
+end
+
 function Addon:First(result)
     if result.status == "ok" then
         return result.values[1]

@@ -75,6 +75,7 @@ local function stub(kind, name, parent, template)
     function methods.SetDisabledFontObject(self, font) self.disabledFont = font end
     function methods.SetAlpha(self, alpha) self.alpha = alpha end
     function methods.SetWordWrap(self, wrap) self.wordWrap = wrap end
+    function methods.SetNonSpaceWrap(self, wrap) self.nonSpaceWrap = wrap end
     function methods.SetMaxLines(self, lines) self.maxLines = lines end
     function methods.SetHighlightTexture(self, asset, blend) self.highlight = { asset, blend } end
     function methods.SetTexture(self, asset) self.texture = asset end
@@ -511,6 +512,31 @@ Tests["ui.preferences_toggle_account_export"] = function()
         assert(Addon.accountDB.autoSave == true and ui.autoSave.text == Addon:L("prefs.autosave_on"))
         click(ui.autoSave)
         assert(Addon.accountDB.autoSave == false and ui.autoSave.text == Addon:L("prefs.autosave_off"))
+    end)
+end
+
+Tests["ui.account_export_status_survives_toggle_and_relocalizes"] = function()
+    withUI(nil, function()
+        WithGlobals({ date = function(_, epoch) assert(epoch == 202) return "2026-12-17 15:30:00" end }, function()
+            Addon:ShowWindow("prefs")
+            local ui = Addon.ui
+            local path = "WTF/Account/<account>/SavedVariables/ForeverCharacterExport.lua"
+            assert(ui.saveStatus.text == Addon:L("prefs.autosave_empty"))
+            assert(ui.saveFile.text == Addon:L("prefs.autosave_file", path))
+            local record = { name = "Hunter", capturedAt = 202, report = "Full report" }
+            Addon.accountDB.characterSnapshots = { ["Player-1-A"] = record }
+            click(ui.autoSave)
+            click(ui.autoSave)
+            assert(not Addon:IsAutoSaveEnabled() and Addon.accountDB.characterSnapshots["Player-1-A"] == record)
+            assert(ui.saveStatus.text == Addon:L("prefs.autosave_status", 1, "2026-12-17 15:30:00"))
+            Addon:SetLocaleOverride("koKR")
+            assert(ui.saveStatus.text == Addon:L("prefs.autosave_status", 1, "2026-12-17 15:30:00"))
+            assert(ui.saveFile.text:find(path, 1, true) and ui.saveFile.wordWrap and ui.saveFile.nonSpaceWrap)
+            Addon.accountDB.characterSnapshots.bad = false
+            Addon:RefreshSettingsUI()
+            assert(ui.saveStatus.text:find(Addon:L("prefs.autosave_unreadable"), 1, true))
+            assert(ui.saveCard:GetHeight() > ui.prefSaveRow:GetHeight() + ui.saveFile:GetStringHeight())
+        end)
     end)
 end
 

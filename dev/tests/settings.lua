@@ -67,6 +67,37 @@ Tests["settings.logout_saves_full_reports_for_distinct_characters"] = function()
     end)
 end
 
+Tests["settings.account_export_summary_handles_empty_and_unreadable_records_without_mutation"] = function()
+    withDb(nil, function()
+        local count, _, unreadable = Addon:GetAccountExportSummary()
+        assert(count == nil and unreadable)
+    end)
+    withDb(freshDb(), function()
+        local account = Addon.accountDB
+        local count, latest, unreadable = Addon:GetAccountExportSummary()
+        assert(count == 0 and not latest and not unreadable and account.characterSnapshots == nil)
+        account.characterSnapshots = "corrupt"
+        count, latest, unreadable = Addon:GetAccountExportSummary()
+        assert(count == nil and not latest and unreadable and account.characterSnapshots == "corrupt")
+        local first = { name = "Hunter", realm = "A", capturedAt = 101, report = "account report A" }
+        local other = { name = "Hunter", realm = "B", capturedAt = 202, report = "account report B" }
+        account.characterSnapshots = { ["Player-1-AB"] = first, ["Player-2-CD"] = other }
+        count, latest, unreadable = Addon:GetAccountExportSummary()
+        assert(count == 2 and latest == 202 and not unreadable)
+        account.characterSnapshots["Player-3-EF"] = { name = "Missing report", capturedAt = 303 }
+        count, latest, unreadable = Addon:GetAccountExportSummary()
+        assert(count == 2 and latest == 202 and unreadable)
+        for _, invalid in ipairs({ false, 0, -1, "999", 3.5, math.huge, 0 / 0 }) do
+            other.capturedAt = invalid
+            count, latest = Addon:GetAccountExportSummary()
+            assert(count == 2 and not latest)
+        end
+        other.capturedAt = nil
+        count, latest = Addon:GetAccountExportSummary()
+        assert(count == 2 and not latest and other.report == "account report B")
+    end)
+end
+
 Tests["settings.sections_default_on_and_persist_in_account_db"] = function()
     withDb(freshDb(), function()
         for _, name in ipairs(Addon.order) do assert(Addon:IsSectionEnabled(name), name) end

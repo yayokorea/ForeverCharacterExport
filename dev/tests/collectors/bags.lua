@@ -177,6 +177,47 @@ Tests["collector.bags.full_preserves_slot_tooltips_prices_and_exact_variants"] =
     end, true)
 end
 
+Tests["collector.bags.blank_slot_tooltip_falls_back_to_usable_link_and_keeps_slot_pending"] = function()
+    local extra = { C_TooltipInfo = {
+        GetBagItem = function(_, slot)
+            if slot == 1 then
+                return { dataInstanceID = 81, lines = { { leftText = "   ", rightText = " |Ticon:12|t " } } }
+            elseif slot == 2 then
+                return { dataInstanceID = 82, lines = {} }
+            elseif slot == 3 then
+                return { dataInstanceID = FCE_SECRET, lines = { { leftText = "Slot text survives" } } }
+            end
+        end,
+        GetHyperlink = function()
+            return { dataInstanceID = 93, lines = { { leftText = " ", rightText = "Useful link text" } } }
+        end,
+    } }
+    run(bagLayout(), extra, function(section, text)
+        local items = section.bags[1].items
+        for i = 1, 2 do
+            local tip = items[i].details.tooltip
+            assert(tip.status == "ok" and tip.api == "C_TooltipInfo.GetHyperlink" and tip.slotPending)
+            assert(tip.slotDataInstanceID == 80 + i)
+        end
+        local tip = items[3].details.tooltip
+        assert(tip.status == "ok" and tip.api == "C_TooltipInfo.GetBagItem" and not tip.slotPending)
+        assert(tip.slotDataInstanceID == nil)
+        has(text, "Tooltip (item link):\n      Useful link text")
+        has(text, "Tooltip:\n      Slot text survives")
+    end)
+
+    extra.C_TooltipInfo.GetHyperlink = function()
+        return { dataInstanceID = 93, lines = { { leftText = " ", rightText = " " } } }
+    end
+    run(bagLayout(), extra, function(section, text)
+        local tip = section.bags[1].items[1].details.tooltip
+        assert(tip.status == "not_collected" and tip.api == "C_TooltipInfo.GetBagItem" and tip.slotPending)
+        assert(tip.slotDataInstanceID == 81)
+        has(text, "Tooltip: <not_collected: tooltip returned without text [C_TooltipInfo.GetBagItem]>")
+        hasNot(text, "Tooltip (item link):")
+    end)
+end
+
 Tests["collector.bags.normal"] = function()
     run(bagLayout(), nil, function(section, text)
         has(text, "bag ids scanned: 0..5 + keyring -1 (not counted in slot totals)")
