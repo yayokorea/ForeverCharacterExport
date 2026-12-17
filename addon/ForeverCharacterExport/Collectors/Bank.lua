@@ -15,8 +15,8 @@ local _, Addon = ...
 --    C_Container.GetContainerNumSlots(ID) (Camelot/BankFrame.lua GetNumPagesForBankType; BankFrameTemplates.lua:
 --    1067,1127). C_Bank.CanViewBank(bankType): Camelot/BankFrame.lua RefreshPageTabs. Enum.BankType.Character /
 --    Account: ItemConstantsDocumentation.lua:17-27. No bank bag id is hardcoded.
---  * TooltipInfoDocumentation.lua: TOOLTIP_DATA_UPDATE(dataInstanceID); TooltipDataHandler.lua compares
---    this request ID with tooltipData.dataInstanceID. ItemDocumentation.lua: GET_ITEM_INFO_RECEIVED(itemID, success).
+--  * TooltipInfoDocumentation.lua:1398 / GameTooltip.lua:972: TOOLTIP_DATA_UPDATE(nil) is broad; a number
+--    matches tooltipData.dataInstanceID. ItemDocumentation.lua: GET_ITEM_INFO_RECEIVED(itemID, success).
 
 
 local BANK_TYPES = {
@@ -98,13 +98,38 @@ local function sameContext(old, current)
         and old.loot == current.loot and old.noValue == current.noValue and old.readable == current.readable
 end
 
-local function fillsGap(old, current)
-    if not sameContext(old, current) or not old.details then return false end
-    local before, after = old.details, current.details
-    local tip = before.tooltip
-    return (after.tooltip.slotPending and tip and tip.status == "ok" and tip.api == "C_TooltipInfo.GetBagItem")
-        or (after.infoState and after.infoState.status == "not_collected" and
-            (before.vendor ~= nil or before.bindType ~= nil))
+local HISTORY_FIELDS = { "tooltip", "vendor", "bindType", "auction" }
+
+local function isPending(state)
+    return state and state.status == "not_collected"
+end
+
+local function isPrice(value)
+    return type(value) == "number" and value >= 0 and value < math.huge and value == math.floor(value)
+end
+
+local function observedValue(self, item, field)
+    local d = item and item.details
+    if not d then return end
+    if field == "tooltip" then
+        local tip = d.tooltip
+        if tip and tip.status == "ok" and tip.api == "C_TooltipInfo.GetBagItem" then return tip.text end
+    elseif field == "auction" then
+        local value = self:Val(d.auction)
+        if isPrice(value) then return value end
+    elseif field == "bindType" then
+        if type(d.bindType) == "number" then return d.bindType end
+    elseif not item.noValue and isPrice(d.vendor) then
+        return d.vendor
+    end
+end
+
+local function needsHistory(item, field)
+    local d = item.details
+    if field == "tooltip" then return d.tooltip.slotPending end
+    if field == "auction" then return isPending(d.auction) end
+    if field == "vendor" and item.noValue then return false end
+    return d[field] == nil and isPending(d.infoState)
 end
 
 local function indexBy(rows, field)
@@ -113,25 +138,52 @@ local function indexBy(rows, field)
     return map
 end
 
--- Keep at most one earlier, dated observation separately from the (new) inventory in this slot.
--- For an unidentified occupied slot it is history of the SLOT ONLY, not evidence of the item's identity.
-local function recordHistory(tab, previous, capturedAt)
+local function datedValue(value, capturedAt)
+    if value ~= nil and type(capturedAt) == "number" then
+        return { capturedAt = capturedAt, data = { value = value } }
+    end
+end
+
+-- Keep one prior observation per pending detail. Only the exact slot tooltip can supply tooltip history;
+-- values that become ready in different captures retain their own dates. Never splice them into an item.
+local function recordHistory(self, tab, previous, capturedAt)
     if not previous then return end
     local old, history = indexBy(previous.items, "slot"), indexBy(previous.earlier, "slot")
-    local function remember(slot, current)
-        local prior, entry = old[slot], history[slot]
-        if prior and (not current or fillsGap(prior, current)) then
-            entry = { slot = slot, capturedAt = capturedAt, data = prior }
-        elseif not entry or (current and not fillsGap(entry.data, current)) then
-            return
-        end
-        if type(entry.capturedAt) ~= "number" then return end
+    local function remember(entry)
         tab.earlier = tab.earlier or {}
         tab.earlier[#tab.earlier + 1] = entry
     end
-    for _, item in ipairs(tab.items) do remember(item.slot, item) end
+    for _, item in ipairs(tab.items) do
+        local prior, entry = old[item.slot], history[item.slot]
+        if sameContext(prior, item) then
+            local details = {}
+            for _, field in ipairs(HISTORY_FIELDS) do
+                if needsHistory(item, field) then
+                    local value = datedValue(observedValue(self, prior, field), capturedAt)
+                    if not value and entry then
+                        -- Older snapshots stored a full row with a single timestamp.
+                        if entry.details then
+                            value = entry.details[field]
+                        elseif sameContext(entry.data, item) then
+                            value = datedValue(observedValue(self, entry.data, field), entry.capturedAt)
+                        end
+                    end
+                    details[field] = value
+                end
+            end
+            if next(details) then remember({ slot = item.slot, details = details }) end
+        end
+    end
+    -- An unidentified occupied slot can show its last known contents, but cannot carry proven-item history.
     for _, state in ipairs(tab.unreadable) do
-        if state.occupied and state.status == "not_collected" then remember(state.slot) end
+        if state.occupied and state.status == "not_collected" then
+            local prior, entry = old[state.slot], history[state.slot]
+            if prior and type(capturedAt) == "number" then
+                remember({ slot = state.slot, capturedAt = capturedAt, data = prior })
+            elseif entry and entry.data and type(entry.capturedAt) == "number" then
+                remember(entry)
+            end
+        end
     end
 end
 
@@ -147,11 +199,12 @@ local function addTarget(index, id, row)
 end
 
 local function register(scan, tab, item, unread)
-    local row = { bag = tab.id, slot = (item or unread).slot, item = item, unread = unread, attempts = 0 }
+    local row = { bag = tab.id, slot = (item or unread).slot, item = item, unread = unread }
     if item then
         addTarget(scan.byItem, item.itemID, row)
         local tip = item.details.tooltip
         if tip.slotPending then
+            scan.pendingTips[row] = true
             row.tooltipID = tip.slotDataInstanceID
             addTarget(scan.byTooltip, row.tooltipID, row)
         end
@@ -163,15 +216,19 @@ end
 local function capture(self, session, trigger)
     local data = self:ReadBank(true)
     if not data.tabListOk or data.readableBags == 0 then
-        session.failed = true
+        session.scan, session.failed = nil, true
         self.bankSnapshotNote = trigger .. ": not stored (tab list or container sizes unreadable)"
         return
     end
     local previous = self:Persisted("bank")
     local types = indexBy(previous and previous.data.types, "key")
-    local scan = { bags = {}, byItem = {}, byTooltip = {}, unkeyed = {}, todo = {} }
+    local scan = { bags = {}, byItem = {}, byTooltip = {}, pendingTips = {}, unkeyed = {}, todo = {} }
     for _, entry in ipairs(data.types) do
         if entry.tabsState or entry.viewState then scan.partial = true end
+        if entry.tabsState and entry.tabsState.status == "not_collected" then
+            scan.missingLists = scan.missingLists or {}
+            scan.missingLists[entry.bankType] = true
+        end
         local oldType = types[entry.key]
         local tabs = indexBy(oldType and oldType.tabs, "id")
         for _, tab in ipairs(entry.tabs) do
@@ -187,7 +244,7 @@ local function capture(self, session, trigger)
             for _, state in ipairs(tab.unreadable) do
                 if state.status == "not_collected" then register(scan, tab, nil, state) end
             end
-            recordHistory(tab, tabs[tab.id], previous and previous.capturedAt)
+            recordHistory(self, tab, tabs[tab.id], previous and previous.capturedAt)
         end
     end
     session.scan, session.failed = scan, nil
@@ -222,7 +279,11 @@ local function advanced(self, scan, row)
     end
     local id = after.tooltip.slotPending and after.tooltip.slotDataInstanceID
     if id ~= row.tooltipID then
-        if row.tooltipID then scan.byTooltip[row.tooltipID][row] = nil end
+        if row.tooltipID then
+            local oldGroup = scan.byTooltip[row.tooltipID]
+            oldGroup[row] = nil
+            if not next(oldGroup) then scan.byTooltip[row.tooltipID] = nil end
+        end
         row.tooltipID = id
         addTarget(scan.byTooltip, id, row)
         if item.link then scan.unkeyed[row] = after.tooltip.slotPending and not id or nil end
@@ -238,42 +299,63 @@ end
 -- invalidates old callbacks. In particular, synchronous signals produced by our own reads are ignored.
 local snapshot
 local BACKOFF = { 0.15, 0.6, 1.5 }
+local CHUNK = 32
 local function queue(self, session, scan, rows, trigger, poll)
-    local delay = poll and BACKOFF[session.polls + 1]
-    if poll and not delay then return end
-    for row in pairs(rows or {}) do
-        -- Limit fast signals from a request that repeatedly notifies without becoming readable.
-        if not poll and row.attempts >= 3 and row.lastAttempt then
-            local now = self:Now()
-            if now and now - row.lastAttempt >= 2 then row.attempts = 0 end
-        end
-        if row.attempts < 3 then scan.todo[row] = true end
+    if poll and session.polls >= #BACKOFF then return end
+    if rows and next(rows) then
+        -- Deduplicate the index itself: a burst of broad notifications does not repeatedly walk the bank.
+        scan.todo[rows] = true
+        if not poll then scan.signal = trigger end
     end
     if scan.queued or not next(scan.todo) then return end
     scan.queued = true
     if poll then session.polls = session.polls + 1 end
-    timer(function()
+    local delay = poll and BACKOFF[session.polls] or BACKOFF[scan.signalDelay or 1]
+    local work, cursor
+    local function run()
         if self.bankSession ~= session or session.scan ~= scan then return end
-        scan.queued = nil
-        local todo = scan.todo
-        scan.todo = {}
+        if not work then
+            work, cursor = {}, 1
+            local seen = {}
+            for group in pairs(scan.todo) do
+                for row in pairs(group) do
+                    if not seen[row] then work[#work + 1], seen[row] = row, true end
+                end
+            end
+            trigger = scan.signal or trigger
+            scan.todo, scan.signal = {}, nil
+        end
         session.reading = true
         local ok, changed = pcall(function()
-            local now = self:Now()
-            for row in pairs(todo) do
-                row.attempts, row.lastAttempt = row.attempts + 1, now
+            local last = math.min(cursor + CHUNK - 1, #work)
+            while cursor <= last do
+                local row = work[cursor]
+                cursor = cursor + 1
                 if advanced(self, scan, row) then return true end
             end
         end)
         session.reading = nil
+        if ok and not changed and cursor <= #work then
+            timer(run, 0) -- finish this finite batch next frame; do not drop the tail
+            return
+        end
+        scan.queued = nil
         if not ok then
             self.bankSnapshotNote = self:Describe(self:Failure(changed))
         elseif changed then
             snapshot(self, session, trigger, true)
         else
-            queue(self, session, scan, scan.unkeyed, "pending bank slot", true)
+            -- Only speculative polls have an attempt budget. Real signals always get a trailing check,
+            -- at a capped backoff after inconclusive bursts, even at the same server timestamp.
+            scan.signalDelay = math.min((scan.signalDelay or 1) + 1, #BACKOFF)
+            if next(scan.todo) then
+                queue(self, session, scan, nil, scan.signal)
+            else
+                queue(self, session, scan, scan.unkeyed, "pending bank slot", true)
+            end
         end
-    end, delay)
+    end
+    timer(run, delay)
 end
 
 snapshot = function(self, session, trigger, retry)
@@ -317,31 +399,62 @@ Addon:On("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(self, _, interactionT
     if isBankInteraction(interactionType) then close(self) end
 end)
 
--- BAG_UPDATE has a bag ID; BAG_UPDATE_DELAYED has none. A held-bag update must not probe the bank.
--- A separate timer handles bank notifications not followed by a BAG_UPDATE_DELAYED batch.
-local function dirty(self, event)
+-- BAG_UPDATE has an ID; BAG_UPDATE_DELAYED has none. Complete scans ignore unrelated bags.
+-- When a tab list was nil, a new bank bag cannot yet be recognized by ID. Probe only the
+-- unresolved metadata (at most the two bank types); read inventory only when a list becomes available.
+local function hasNewList(self, missing)
+    for bankType in pairs(missing) do
+        local list = self:Val(self:Probe("C_Bank.FetchPurchasedBankTabData", bankType))
+        if type(list) == "table" then return true end
+    end
+end
+
+local function flushBags(self, session, event)
+    if self.bankDirty == true or session.failed then
+        snapshot(self, session, event)
+        return
+    end
+    self.bankDirty = nil
+    local missing = session.scan and session.scan.missingLists
+    if not missing then return end
+    session.reading = true
+    local ok, available = pcall(hasNewList, self, missing)
+    session.reading = nil
+    if not ok then
+        self.bankSnapshotNote = self:Describe(self:Failure(available))
+    elseif available then
+        snapshot(self, session, event)
+    end
+end
+
+local function dirty(self, event, onlyMetadata)
     local session = self.bankSession
-    if not session or self.bankDirty then return end
-    self.bankDirty = true
-    local ticket = {}
-    session.change = ticket
+    if not session or session.reading then return end
+    if not onlyMetadata then
+        self.bankDirty, session.changeEvent = true, event
+    elseif not self.bankDirty then
+        self.bankDirty, session.changeEvent = "metadata", event
+    end
+    -- One fallback per open session at a time, including bursts interleaved with BAG_UPDATE_DELAYED.
+    if session.changeQueued then return end
+    session.changeQueued = true
     timer(function()
-        if self.bankSession == session and session.change == ticket and self.bankDirty then
-            snapshot(self, session, event)
-        end
+        if self.bankSession ~= session then return end
+        session.changeQueued = nil
+        if self.bankDirty then flushBags(self, session, session.changeEvent) end
     end)
 end
 -- Camelot's BankItemButtonBagMixin also refreshes the bank on BAG_CONTAINER_UPDATE (container replacement).
--- It has no bag ID; conservatively include it in the same batch rather than missing a replaced bank bag.
 for _, event in ipairs({ "PLAYERBANKSLOTS_CHANGED", "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED",
     "BAG_CONTAINER_UPDATE" }) do
-    Addon:On(event, dirty)
+    Addon:On(event, function(self, name) dirty(self, name) end)
 end
 Addon:On("BAG_UPDATE", function(self, event, bagID)
     local session = self.bankSession
-    if session and readable(bagID) and type(bagID) == "number" and session.scan and session.scan.bags[bagID] then
-        dirty(self, event)
-    end
+    local scan = session and not session.reading and session.scan
+    if not scan or not readable(bagID) or type(bagID) ~= "number" or bagID % 1 ~= 0 then return end
+    if scan.bags[bagID] then dirty(self, event)
+    elseif scan.missingLists then dirty(self, event, true) end
 end)
 for _, event in ipairs({ "BANK_TABS_CHANGED", "BANK_TAB_SETTINGS_UPDATED" }) do
     Addon:On(event, function(self)
@@ -350,13 +463,16 @@ for _, event in ipairs({ "BANK_TABS_CHANGED", "BANK_TAB_SETTINGS_UPDATED" }) do
 end
 Addon:On("BAG_UPDATE_DELAYED", function(self, event)
     local session = self.bankSession
-    if session and (self.bankDirty or session.failed) then snapshot(self, session, event) end
+    if session and not session.reading then flushBags(self, session, event) end
 end)
 
 local function ready(self, event, key, index)
     local session = self.bankSession
     local scan = session and not session.reading and session.scan
-    if scan and readable(key) and type(key) == "number" and key == key then
+    if not scan or not readable(key) then return end
+    if key == nil and index == "byTooltip" then
+        queue(self, session, scan, scan.pendingTips, event)
+    elseif type(key) == "number" and key > -math.huge and key < math.huge then
         queue(self, session, scan, scan[index][key], event)
     end
 end
@@ -366,6 +482,43 @@ end)
 Addon:On("TOOLTIP_DATA_UPDATE", function(self, event, dataInstanceID)
     ready(self, event, dataInstanceID, "byTooltip")
 end)
+
+local HISTORY_LABELS = {
+    tooltip = "observation", vendor = "vendor sell price", bindType = "bind type", auction = "Auctionator last scan",
+}
+local HISTORY_VALUES = {
+    vendor = "Vendor sell price", bindType = "Bind type (item data)", auction = "Auctionator last scan",
+}
+
+local function writeHistory(self, out, tab)
+    for _, record in ipairs(tab.earlier or {}) do
+        local slot = " for bag " .. tab.id .. " slot " .. record.slot
+        if record.details then
+            for _, field in ipairs(HISTORY_FIELDS) do
+                if record.details[field] then
+                    local old = out:Stale("Earlier " .. HISTORY_LABELS[field] .. slot, record.details[field])
+                    if old then
+                        out:Add("  Historical detail only; not current inventory, price, or tooltip.")
+                        if field == "tooltip" then
+                            out:Add("    Actual slot tooltip:\n      " .. old.value:gsub("\n", "\n      "))
+                        else
+                            local units = field == "bindType" and "" or " copper each"
+                            out:Add("    " .. HISTORY_VALUES[field] .. ": " .. old.value .. units)
+                        end
+                    end
+                end
+            end
+        else -- Legacy format (also still used for unidentified occupied slots).
+            local old = out:Stale("Earlier observation" .. slot, record)
+            if old then
+                out:Add("  Prior slot contents only; not current inventory or a current tooltip.")
+                out:Add("  " .. self:Clean(old.name or "?") .. " (" .. old.itemID .. ") x"
+                    .. old.count .. " at that time")
+                out:Add(self:ContainerItemDetailText(old))
+            end
+        end
+    end
+end
 
 Addon:RegisterCollector("bank", function(self)
     local section = { open = self.bankOpen == true, mode = self:IsDetailFull("bank") and "full" or "summary" }
@@ -408,16 +561,7 @@ end, function(self, section, out)
                     self:WriteContainers(out, entry.tabs, { mode = section.mode })
                     if section.mode == "full" then
                         for _, tab in ipairs(entry.tabs) do
-                            for _, record in ipairs(tab.earlier or {}) do
-                                local label = "Earlier observation for bag " .. tab.id .. " slot " .. record.slot
-                                local old = out:Stale(label, record)
-                                if old then
-                                    out:Add("  Prior slot contents only; not current inventory or a current tooltip.")
-                                    out:Add("  " .. self:Clean(old.name or "?") .. " (" .. old.itemID .. ") x"
-                                        .. old.count .. " at that time")
-                                    out:Add(self:ContainerItemDetailText(old))
-                                end
-                            end
+                            writeHistory(self, out, tab)
                         end
                     end
                 end

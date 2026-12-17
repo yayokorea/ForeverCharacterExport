@@ -733,3 +733,99 @@ Tests["collector.bank.snapshot_without_saved_variables_is_reported"] = function(
         has(text, "### Character bank (BankType 0)")
     end)
 end
+
+Tests["collector.bank.history_keeps_original_slot_tooltip_and_latest_dated_prices"] = function()
+    local now, guid, layout = 100, "Item-0-ABC", bankLayout()
+    local function getInfo()
+        if now <= 200 then
+            return "Arrow", "", 1, 1, 1, "", "", 1000, "", 1, now + 7, 0, 0, 1
+        end
+    end
+    withBank(layout, {
+        GetServerTime = function() return now end,
+        ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end },
+        C_Item = { GetItemInfo = getInfo, GetItemGUID = function() return guid end },
+        C_TooltipInfo = {
+            GetBagItem = function()
+                if now == 100 then return { lines = {{ leftText = "Actual slot tooltip at t100" }} } end
+            end,
+            GetHyperlink = function()
+                if now == 200 then return { lines = {{ leftText = "Link fallback at t200" }} } end
+            end,
+        },
+        Auctionator = { API = { v1 = { GetAuctionPriceByItemLink = function()
+            if now <= 200 then return now + 9 end
+        end } } },
+    }, function()
+        for _, timestamp in ipairs({ 100, 200, 300, 350 }) do
+            now = timestamp
+            fire("BANKFRAME_OPENED")
+            if timestamp >= 300 then
+                local _, live = report()
+                hasNot(live, "Actual slot tooltip at t100")
+                hasNot(live, "207 copper each")
+                hasNot(live, "209 copper each")
+            end
+            fire("BANKFRAME_CLOSED")
+            if timestamp >= 300 then
+                local section, stale = report()
+                local tab = section.snapshot.data.types[1].tabs[1]
+                assert(#tab.earlier == #tab.items, "no growing list of observations across captures")
+                local history = assert(tab.earlier[1].details)
+                assert(history.tooltip.capturedAt == 100 and history.tooltip.data.value == "Actual slot tooltip at t100")
+                assert(history.vendor.capturedAt == 200 and history.vendor.data.value == 207)
+                assert(history.auction.capturedAt == 200 and history.auction.data.value == 209)
+                assert(history.bindType.capturedAt == 200 and history.bindType.data.value == 1)
+                assert(tab.items[1].details.vendor == nil and tab.items[1].details.tooltip.slotPending)
+                has(stale, "Earlier observation for bag 6 slot 1: [stale snapshot captured " .. Addon:Date(100))
+                has(stale, "Actual slot tooltip at t100")
+                has(stale, "Earlier vendor sell price for bag 6 slot 1: [stale snapshot captured " .. Addon:Date(200))
+                has(stale, "Vendor sell price: 207 copper each")
+                has(stale, "Earlier Auctionator last scan for bag 6 slot 1: [stale snapshot captured " .. Addon:Date(200))
+                has(stale, "Auctionator last scan: 209 copper each")
+                hasNot(stale, "Link fallback at t200")
+                hasNot(stale, "107 copper each")
+                hasNot(stale, "109 copper each")
+            end
+        end
+        now, guid = 400, "Item-0-Changed"
+        fire("BANKFRAME_OPENED")
+        fire("BANKFRAME_CLOSED")
+        local _, changed = report()
+        hasNot(changed, "Earlier observation")
+        hasNot(changed, "Earlier vendor sell price")
+        hasNot(changed, "Earlier Auctionator last scan")
+    end)
+end
+
+Tests["collector.bank.legacy_dated_row_renders_and_can_supply_proven_slot_tooltip"] = function()
+    local now, ready = 100, true
+    withBank(bankLayout(), {
+        GetServerTime = function() return now end,
+        ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end },
+        C_Item = { GetItemGUID = function() return "Item-0-Same" end },
+        C_TooltipInfo = { GetBagItem = function()
+            if ready then return { lines = {{ leftText = "Legacy actual slot tooltip" }} } end
+        end },
+    }, function()
+        fire("BANKFRAME_OPENED")
+        local old = Addon:Persisted("bank").data.types[1].tabs[1].items[1]
+        fire("BANKFRAME_CLOSED")
+        now, ready = 200, false
+        fire("BANKFRAME_OPENED")
+        local tab = Addon:Persisted("bank").data.types[1].tabs[1]
+        tab.earlier = { { slot = 1, capturedAt = 100, data = old } }
+        fire("BANKFRAME_CLOSED")
+        local _, legacy = report()
+        has(legacy, "Prior slot contents only")
+        has(legacy, "Legacy actual slot tooltip")
+        now = 300
+        fire("BANKFRAME_OPENED")
+        fire("BANKFRAME_CLOSED")
+        local section, stale = report()
+        assert(section.snapshot.data.types[1].tabs[1].earlier[1].details.tooltip.capturedAt == 100)
+        has(stale, "Historical detail only")
+        has(stale, "Legacy actual slot tooltip")
+        hasNot(stale, "Prior slot contents only")
+    end)
+end
