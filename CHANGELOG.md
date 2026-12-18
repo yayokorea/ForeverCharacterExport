@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+
+- **Account Export** can save the latest Full report for each character on logout or `/reload`. Turn it on in **Preferences** to keep those reports in one account-wide SavedVariables file.
+- **Full** bag and bank reports include item stats, tooltip text, binding, and vendor prices when available. Cached Auctionator prices are shown separately from vendor prices.
+
+### Improved
+
+- Switching between **Compact**, **Standard**, and **Full** no longer erases your **Custom** settings. The quick preset buttons preview reports without changing saved settings.
+- Closed-bank reports preserve the last captured personal and account bank tabs, including available item details and capture times. Flight paths and recipes are captured when you open their in-game windows, even with **Account Export** off.
+- Reports skip disabled sections and better distinguish saved, unavailable, and restricted data. Quest, talent, spell, and reputation details are more accurate.
+
 ## 0.7.0
 
 - Redesigned the export window into a two-column **WoW Obsidian** studio workspace (responsive single-column layout below `720px`) with automatic report generation on opening **Result**, a collapsible **Quick Capture** side rail, and a sticky bottom action bar.
