@@ -18,7 +18,7 @@ For a release tag such as `v0.6.0`:
 
 The tag workflow first runs a read-only verification job on Ubuntu 24.04 / CPython 3.12.8: Lua 5.1 syntax, Luacheck, mocked TOC/UI/collector contracts, and offline release/ZIP unit tests. Publishing requires that job to pass; its steps do not receive the CurseForge secret. Its Lupa 2.6 wheel is hash-locked for Linux x86-64 and its Luacheck 1.2.0 checkout is fixed at `cc089e3f65acdd1ef8716cc73a3eca24a6b845e4`. Lint checks string sources directly, without launching the Luacheck CLI.
 
-After verification, `.github/workflows/release.yml` runs `dev/prepare_release.py` on pushed `v*` tags and rejects missing, duplicate, or blank changelog sections or mismatched metadata before publishing. GitHub Releases and CurseForge receive the same Markdown body. A hyphenated prerelease tag (e.g., `v0.6.0-beta.1`) publishes as a GitHub prerelease and a CurseForge `beta`.
+After verification, `.github/workflows/release.yml` runs `dev/prepare_release.py` on pushed `v*` tags and rejects missing, duplicate, or blank changelog sections or mismatched metadata before publishing. The release ZIP omits Lua source comments while preserving strings and source line numbers; the checkout, TOC, XML, icon, and LICENSE are not modified. GitHub Releases and CurseForge receive the same ZIP and Markdown body. A hyphenated prerelease tag (e.g., `v0.6.0-beta.1`) publishes as a GitHub prerelease and a CurseForge `beta`.
 
 ## Local Release Verification
 

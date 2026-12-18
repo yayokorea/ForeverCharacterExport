@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 import re
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ADDON_NAME = "ForeverCharacterExport"
@@ -10,6 +10,51 @@ ROOT = Path(__file__).resolve().parent.parent
 VERSION_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?")
 SECTION_HEADING = re.compile(r" {0,3}#{1,2}(?:[ \t]|$)")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+
+
+LUA_TOKEN = re.compile(rb"""--|["']|\[=*\[""")
+LUA_LONG = re.compile(rb"\[(=*)\[")
+LUA_NEWLINES = re.compile(rb"[\r\n]+")
+LUA_SHORT = {
+    b'"': re.compile(rb'"(?:[^"\\]|\\[\s\S])*"'),
+    b"'": re.compile(rb"'(?:[^'\\]|\\[\s\S])*'"),
+}
+
+
+def lua_long_end(source, opener):
+    closer = b"]" + opener[1] + b"]"
+    end = source.find(closer, opener.end())
+    if end < 0:
+        raise ValueError("Unterminated Lua long bracket")
+    return end + len(closer)
+
+
+def strip_lua_comments(source):
+    """Remove Lua 5.1 comments without changing strings, line numbers or token boundaries."""
+    chunks = []
+    scan = start = 0
+    while (token := LUA_TOKEN.search(source, scan)) is not None:
+        marker = token[0]
+        if marker == b"--":
+            opener = LUA_LONG.match(source, token.end())
+            if opener:
+                scan = lua_long_end(source, opener)
+            else:
+                newline = LUA_NEWLINES.search(source, token.end())
+                scan = newline.start() if newline else len(source)
+            chunks.append(source[start:token.start()])
+            # A space prevents adjacent tokens from joining; retain every original newline.
+            chunks.append(b" " + b" ".join(LUA_NEWLINES.findall(source, token.start(), scan)))
+            start = scan
+        elif marker in LUA_SHORT:
+            literal = LUA_SHORT[marker].match(source, token.start())
+            if not literal:
+                raise ValueError("Unterminated Lua quoted string")
+            scan = literal.end()
+        else:
+            scan = lua_long_end(source, LUA_LONG.match(source, token.start()))
+    chunks.append(source[start:])
+    return b"".join(chunks)
 
 
 def toc_value(toc, key):
@@ -77,8 +122,17 @@ def prepare_release(root, tag, curse_project_id, output_dir):
     with ZipFile(output_dir / zip_name, "w", compression=ZIP_DEFLATED) as archive:
         archive.write(addon_dir, ADDON_NAME)
         for path in sorted(addon_dir.rglob("*")):
-            if not path.name.endswith(".DS_Store"):
-                archive.write(path, path.relative_to(addon_dir.parent).as_posix())
+            if path.name.endswith(".DS_Store"):
+                continue
+            name = path.relative_to(addon_dir.parent).as_posix()
+            if path.is_file() and path.suffix.lower() == ".lua":
+                try:
+                    stripped = strip_lua_comments(path.read_bytes())
+                except ValueError as error:
+                    raise ValueError(f"{name}: {error}") from error
+                archive.writestr(ZipInfo.from_file(path, name), stripped, compress_type=ZIP_DEFLATED)
+            else:
+                archive.write(path, name)
     (output_dir / "release-notes.md").write_text(notes, encoding="utf-8", newline="\n")
     return zip_name
 

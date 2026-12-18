@@ -7,13 +7,18 @@ DEV = Path(__file__).resolve().parent
 ADDON = DEV.parent / "addon" / "ForeverCharacterExport"
 sys.path.insert(0, str(DEV / ".tools/pylib"))
 from lupa.lua51 import LuaRuntime  # noqa: E402
+from prepare_release import strip_lua_comments  # noqa: E402
 
 lua = LuaRuntime(unpack_returned_tuples=True)
 toc = (ADDON / "ForeverCharacterExport.toc").read_text(encoding="utf-8").splitlines()
 files = [line.strip() for line in toc if line.strip().endswith(".lua")]
 compile_lua = lua.eval("function(src, name) local f, err = loadstring(src, name); assert(f, err); return f end")
+same_chunk = lua.eval("function(a, b) return string.dump(a) == string.dump(b) end")
 for filename in files:
-    compile_lua((ADDON / filename).read_text(encoding="utf-8-sig"), "@" + filename)
+    source = (ADDON / filename).read_bytes()
+    original = compile_lua(source.decode("utf-8-sig"), "@" + filename)
+    packaged = compile_lua(strip_lua_comments(source).decode("utf-8-sig"), "@" + filename)
+    assert same_chunk(original, packaged), f"Packaged Lua differs: {filename}"
 print(f"Lua 5.1 syntax: {len(files)} TOC files passed")
 
 checker_path = (DEV / ".tools/luacheck-1.2.0/src").as_posix()

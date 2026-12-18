@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from dev.prepare_release import ADDON_NAME, ROOT, changelog_body, prepare_release, toc_value
+from dev.prepare_release import ADDON_NAME, ROOT, changelog_body, prepare_release, strip_lua_comments, toc_value
 
 
 PROJECT_ID = "1787685"
@@ -46,6 +46,30 @@ class ChangelogTests(unittest.TestCase):
         for changelog, message in cases:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 changelog_body(changelog, "1.2.3")
+
+
+class LuaCommentTests(unittest.TestCase):
+    def test_strings_escapes_and_long_bracket_levels(self):
+        literals = (
+            b'local a = "-- quoted \\" text" .. \'-- quoted \\\' text\'\r\n'
+            b'local b = [==[-- literal; ]] and ]=] do not close this]==]\n'
+        )
+        self.assertEqual(
+            strip_lua_comments(literals + b"--[=[hidden ]] text\r\nstill hidden]=]\nreturn a, b -- EOF"),
+            literals + b" \r\n\nreturn a, b  ",
+        )
+
+    def test_comment_preserves_token_boundaries_and_line_endings(self):
+        self.assertEqual(
+            strip_lua_comments(b"return 1--[[ adjacent ]]and true\r\n-- line\r\n"),
+            b"return 1 and true\r\n \r\n",
+        )
+        # Keep LF followed by CR from collapsing into a single logical Lua newline.
+        self.assertEqual(strip_lua_comments(b"--[[a\nx\rb]]"), b" \n \r")
+
+    def test_invalid_long_bracket_fails_instead_of_swallowing_code(self):
+        with self.assertRaisesRegex(ValueError, "Unterminated Lua long bracket"):
+            strip_lua_comments(b"return 1 --[=[unterminated")
 
 
 class PackageTests(unittest.TestCase):
@@ -94,7 +118,9 @@ class PackageTests(unittest.TestCase):
         name = prepare_release(self.root, f"v{version}", PROJECT_ID, self.output)
         self.assertEqual(name, f"{ADDON_NAME}-{version}.zip")
         self.assertEqual((self.output / "release-notes.md").read_bytes(), b"- Notes\n")
+        self.assertEqual((self.addon / "Locales" / "koKR.lua").read_bytes(), b"-- locale")
         with ZipFile(self.output / name) as archive:
+            self.assertEqual(archive.read(f"{ADDON_NAME}/Locales/koKR.lua"), b" ")
             self.assertEqual(set(archive.namelist()), {
                 f"{ADDON_NAME}/", f"{ADDON_NAME}/{TOC_NAME}",
                 f"{ADDON_NAME}/Locales/", f"{ADDON_NAME}/Locales/koKR.lua",
@@ -109,8 +135,12 @@ class PackageTests(unittest.TestCase):
         name = prepare_release(ROOT, "v" + toc_value(toc, "Version"), PROJECT_ID, self.output)
         with ZipFile(self.output / name) as archive:
             self.assertIsNone(archive.testzip())
-            for path in [TOC_NAME, "Bindings.xml", "icon.tga", "LICENSE", *load_entries]:
+            for path in [TOC_NAME, "Bindings.xml", "icon.tga", "LICENSE"]:
                 self.assertEqual(archive.read(f"{ADDON_NAME}/{path}"), (addon / path).read_bytes())
+            for path in load_entries:
+                self.assertEqual(archive.read(f"{ADDON_NAME}/{path}"), strip_lua_comments((addon / path).read_bytes()))
+            first_lua = load_entries[0]
+            self.assertNotEqual(archive.read(f"{ADDON_NAME}/{first_lua}"), (addon / first_lua).read_bytes())
             icon = archive.read(f"{ADDON_NAME}/icon.tga")
             self.assertEqual(icon[:3], bytes((0, 0, 2)))  # No ID or color map, uncompressed true color.
             self.assertEqual(struct.unpack_from("<HHBB", icon, 12), (128, 128, 32, 8))
