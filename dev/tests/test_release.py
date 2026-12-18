@@ -67,6 +67,14 @@ class LuaCommentTests(unittest.TestCase):
         # Keep LF followed by CR from collapsing into a single logical Lua newline.
         self.assertEqual(strip_lua_comments(b"--[[a\nx\rb]]"), b" \n \r")
 
+    def test_long_comment_newline_does_not_merge_with_following_newline(self):
+        for inside, outside in ((b"\r", b"\n"), (b"\n", b"\r")):
+            with self.subTest(inside=inside, outside=outside):
+                source = b"local x = 1 --[[hidden" + inside + b"]]" + outside + b"return x"
+                self.assertEqual(
+                    strip_lua_comments(source), b"local x = 1  " + inside + b" " + outside + b"return x"
+                )
+
     def test_invalid_long_bracket_fails_instead_of_swallowing_code(self):
         with self.assertRaisesRegex(ValueError, "Unterminated Lua long bracket"):
             strip_lua_comments(b"return 1 --[=[unterminated")

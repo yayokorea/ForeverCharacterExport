@@ -44,7 +44,11 @@ def strip_lua_comments(source):
                 scan = newline.start() if newline else len(source)
             chunks.append(source[start:token.start()])
             # A space prevents adjacent tokens from joining; retain every original newline.
-            chunks.append(b" " + b" ".join(LUA_NEWLINES.findall(source, token.start(), scan)))
+            newlines = LUA_NEWLINES.findall(source, token.start(), scan)
+            chunks.append(b" " + b" ".join(newlines))
+            # A mixed CR/LF pair counts as one Lua newline. Keep the closing delimiter's separation.
+            if newlines and newlines[-1][-1:] + source[scan:scan + 1] in (b"\r\n", b"\n\r"):
+                chunks.append(b" ")
             start = scan
         elif marker in LUA_SHORT:
             literal = LUA_SHORT[marker].match(source, token.start())
