@@ -242,7 +242,7 @@ Addon:RegisterLocale("zhTW", {
     ["ui.override_char"] = "此角色已個別設定",
     ["ui.override_acc"] = "已在帳號預設中修改",
     ["ui.unknown_time"] = "時間不明",
-    ["ui.no_snapshot"] = "本次登入期間還沒有快照。點擊「匯出」即可收集。",
+    ["ui.no_snapshot"] = "本次登入期間還沒有快照。點擊「重新整理」即可收集。",
 
     ["btn.side_rail"] = "擷取面板",
     ["btn.refresh"] = "重新整理",

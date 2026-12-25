@@ -318,7 +318,7 @@ Addon:RegisterLocale("koKR", {
     ["rail.manage_sections"] = "수집 항목 ->",
     ["footer.ready"] = "준비됨 - %s (%d/%d)",
     ["footer.new_data"] = "새로 수집된 데이터 있음",
-    ["footer.last_snapshot"] = "이전 세션 스냅샷",
+    ["footer.last_snapshot"] = "이번 접속의 이전 스냅샷",
     ["sections.timeline"] = "상태 표시: 최근 리포트 기준 - 설정 변경: 다음 리포트부터 적용",
 
     ["ui.copy"] = "Ctrl+C 복사",
@@ -336,7 +336,7 @@ Addon:RegisterLocale("koKR", {
     ["ui.override_char"] = "이 캐릭터에서 별도 설정됨",
     ["ui.override_acc"] = "계정 프리셋에서 별도 변경됨",
     ["ui.unknown_time"] = "시각 알 수 없음",
-    ["ui.no_snapshot"] = "이번 접속의 수집 기록이 없습니다. 내보내기를 클릭해 수집하세요.",
+    ["ui.no_snapshot"] = "이번 접속의 수집 기록이 없습니다. 새로고침을 클릭해 수집하세요.",
     ["preset.custom"] = "사용자 설정",
     ["tooltip.preset_custom"] = "저장한 수집 항목과 기준 프리셋을 불러옵니다.",
     ["tooltip.preview_preset"] = "결과 탭에서는 수동 보고서만 바뀌며, 저장한 설정은 그대로"

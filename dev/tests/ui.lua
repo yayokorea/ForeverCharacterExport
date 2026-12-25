@@ -1609,3 +1609,95 @@ Tests["ui.gear_only_preview_does_not_prompt_or_probe_unrelated_captures"] = func
         end)
     end)
 end
+
+Tests["ui.refresh_keeps_showing_diagnostics"] = function()
+    withUI(nil, function()
+        Addon:HandleSlash("diag")
+        local ui, first = Addon.ui, Addon.lastReport
+        assert(ui.kind == "diag")
+        local opening = ui.rawText:sub(1, 20)
+        click(ui.refreshBtn)
+        assert(ui.kind == "diag" and Addon.lastMode == "diag" and Addon.lastReport ~= first)
+        assert(ui.rawText:sub(1, 20) == opening)
+        Addon:HandleSlash("last")
+        assert(ui.kind == "last_diag")
+        click(ui.refreshBtn)
+        assert(ui.kind == "diag")
+        Addon:HandleSlash("export")
+        click(ui.refreshBtn)
+        assert(ui.kind == "report" and Addon.lastMode == "report")
+    end)
+end
+
+Tests["ui.quick_capture_does_not_wait_forever"] = function()
+    withUI(nil, function()
+        local timers = {}
+        WithGlobals({
+            C_Timer = { After = function(delay, fn) timers[delay] = fn end },
+            ToggleLegacyChallenges = function() end,
+            GetNumFilteredAchievements = function() return 0 end,
+            OpenProfessionUIToSkillLine = function() end, -- already selected: Blizzard sends no event
+            GetProfessions = function() return 1 end,
+            GetProfessionInfo = function() return "Alchemy", nil, 300, 300, 1, 0, 171 end,
+            Enum = { SpellBookSpellBank = { Player = 0 } },
+            C_SpellBook = { GetSpellBookItemInfo = function() return { spellID = 101 } end },
+            C_TradeSkillUI = { CanTradeSkillShowCraftingUI = function() return true end },
+        }, function()
+            Addon:ShowWindow("result")
+            local ui = Addon.ui
+            for _, row in ipairs({ ui.qcLegacy, ui.qcProfRows[1] }) do
+                click(row.btn)
+                assert(row.sub.text == "Waiting...")
+                local older = timers[10]
+                click(row.btn)
+                older()
+                assert(row.sub.text == "Waiting...", "an older timeout cannot end a newer request")
+                timers[10]()
+                assert(row.sub.text == "Not captured", row.sub.text)
+            end
+            assert(next(ui.capturePending) == nil)
+        end)
+    end)
+end
+
+Tests["ui.messages_are_not_described_as_a_snapshot"] = function()
+    withUI(nil, function()
+        Addon:HandleSlash("last") -- nothing collected yet
+        local footer = Addon.ui.footerStatus
+        assert(footer.text == Addon:L("title.last") and footer.text ~= Addon:L("footer.last_snapshot"))
+        assert(Addon.ui.rawText:find(Addon:L("btn.refresh"), 1, true), "the hint names a button that exists")
+        Addon:HandleSlash("help")
+        assert(footer.text == Addon:L("title.help"))
+        Addon:HandleSlash("export")
+        Addon:HandleSlash("last")
+        Addon.ui.edit:ClearFocus()
+        assert(footer.text == Addon:L("footer.last_snapshot"), footer.text)
+    end)
+end
+
+Tests["ui.closing_the_crafting_window_does_not_flag_new_data"] = function()
+    withUI(nil, function()
+        local window = Addon.tradeSkillWindow
+        Addon:ShowWindow("result")
+        local ui = Addon.ui
+        ui.capturePending["prof:171"] = true
+        Addon.Dispatch(nil, "TRADE_SKILL_CLOSE")
+        assert(not ui.pendingRefresh and not Addon.captureDirty and ui.capturePending["prof:171"] == nil)
+        Addon.tradeSkillWindow = { open = true }
+        Addon.Dispatch(nil, "TRADE_SKILL_LIST_UPDATE")
+        Addon.tradeSkillWindow = window
+        assert(ui.pendingRefresh, "an update while it is open does")
+    end)
+end
+
+Tests["ui.launcher_survives_a_damaged_saved_angle"] = function()
+    for _, angle in ipairs({ "left", false, 0 / 0, 90 }) do
+        withUI({ db = { schema = 2, snapshots = {}, minimap = { angle = angle }, window = {}, ui = {} } }, function()
+            Addon:CreateLauncher()
+            local point = Addon.launcher.points[1]
+            local expected = math.rad(angle == 90 and 90 or 215)
+            local radius = Minimap:GetWidth() / 2 + 5
+            assert(math.abs(point[4] - math.cos(expected) * radius) < 0.001)
+        end)
+    end
+end

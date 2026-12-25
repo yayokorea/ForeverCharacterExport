@@ -254,7 +254,7 @@ Comandi alternativi: /charexport, /fce all (esporta), /fce window, /fce toggle]]
     ["ui.override_char"] = "Personalizzato per questo personaggio",
     ["ui.override_acc"] = "Modificato dal profilo dell'account",
     ["ui.unknown_time"] = "Ora sconosciuta",
-    ["ui.no_snapshot"] = "Nessun dato raccolto in questa sessione. Fai clic su Esporta per avviare la raccolta.",
+    ["ui.no_snapshot"] = "Nessun dato raccolto in questa sessione. Fai clic su Aggiorna per avviare la raccolta.",
 
     ["btn.side_rail"] = "Pannello",
     ["btn.refresh"] = "Aggiorna",
@@ -284,7 +284,7 @@ Comandi alternativi: /charexport, /fce all (esporta), /fce window, /fce toggle]]
     ["diag.mode_section"] = "Sezione",
     ["diag.mode_full"] = "Completo",
     ["diag.section_pick"] = "Sezione: %s",
-    ["diag.no_report"] = "Apri prima Risultati per creare un report prima della diagnostica.",
+    ["diag.no_report"] = "Apri prima Risultato per creare un report prima della diagnostica.",
     ["tooltip.side_rail"] = "Mostra o nasconde il pannello Acquisizione rapida e Ambito.",
     ["tooltip.select"] = "Seleziona tutto il testo del report per copiarlo con Ctrl+C.",
     ["tooltip.refresh"] = "Raccoglie i dati aggiornati del personaggio e ricrea il report.",

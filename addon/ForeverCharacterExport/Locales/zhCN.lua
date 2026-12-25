@@ -242,7 +242,7 @@ Addon:RegisterLocale("zhCN", {
     ["ui.override_char"] = "此角色已单独设置",
     ["ui.override_acc"] = "已在账号预设中修改",
     ["ui.unknown_time"] = "时间未知",
-    ["ui.no_snapshot"] = "本次登录期间还没有快照。点击“导出”即可采集。",
+    ["ui.no_snapshot"] = "本次登录期间还没有快照。点击“刷新”即可采集。",
 
     ["btn.side_rail"] = "采集面板",
     ["btn.refresh"] = "刷新",

@@ -400,14 +400,6 @@ local function padFor(bp)
     return 16
 end
 
-local function inCombat()
-    if type(InCombatLockdown) == "function" then
-        local ok, locked = pcall(InCombatLockdown)
-        if ok then return locked == true end
-    end
-    return false
-end
-
 function Addon:SaveWindow()
     local frame, db = self.window, self.db
     if not frame or type(db) ~= "table" then return end
@@ -504,8 +496,23 @@ local function probeLegacyState(self, ui)
     return "missing"
 end
 
+-- A panel that already shows the requested content may send no event at all, so never wait without a limit.
+local function waitForCapture(self, ui, key)
+    local token = {}
+    ui.capturePending[key] = token
+    -- UITimerDocumentation.lua: C_Timer.After(seconds, callback).
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        C_Timer.After(10, function()
+            if ui.capturePending[key] ~= token then return end
+            ui.capturePending[key] = nil
+            if self.window:IsShown() then self:RefreshSettingsUI() end
+        end)
+    end
+    refreshSideRail(self, ui)
+end
+
 local function openLegacyChallenges(self, ui)
-    if inCombat() then return false end
+    if self:InCombat() then return false end
     if probeLegacyState(self, ui) == "locked" then return false end
     local opened = false
     if type(LegacySystemFrame) == "table" and type(LegacySystemFrame.IsShown) == "function" then
@@ -522,14 +529,13 @@ local function openLegacyChallenges(self, ui)
         opened = pcall(ToggleLegacyChallenges)
     end
     if opened then
-        ui.capturePending.legacy = true
-        refreshSideRail(self, ui)
+        waitForCapture(self, ui, "legacy")
     end
     return opened
 end
 
 local function openProfession(self, ui, skillLineID)
-    if inCombat() then return false end
+    if self:InCombat() then return false end
     local opened = false
     if type(skillLineID) == "number" and skillLineID > 0 then
         if type(OpenProfessionUIToSkillLine) == "function" then
@@ -543,8 +549,7 @@ local function openProfession(self, ui, skillLineID)
         opened = pcall(ToggleProfessionsBook)
     end
     if opened then
-        ui.capturePending["prof:" .. tostring(skillLineID or "book")] = true
-        refreshSideRail(self, ui)
+        waitForCapture(self, ui, "prof:" .. tostring(skillLineID or "book"))
     end
     return opened
 end
@@ -819,7 +824,9 @@ buildMain = function(self, frame, ui)
     setTooltip(ui.select, "tooltip.select")
 
     ui.refreshBtn = localizedButton(ui, footer, "btn.refresh", 88, 30, function()
-        collectResult(self, ui, "manual refresh", ui.previewPreset)
+        -- Refresh what is on screen: diagnostics stay diagnostics.
+        local diag = ui.kind == "diag" or ui.kind == "last_diag"
+        collectResult(self, ui, "manual refresh", ui.previewPreset, diag and "diag" or nil)
     end)
     ui.refreshBtn:SetPoint("RIGHT", ui.select, "LEFT", -8, 0)
     setTooltip(ui.refreshBtn, "tooltip.refresh")
@@ -1695,12 +1702,12 @@ refreshFooter = function(self, ui)
         if ui.isSelected then
             ui.footerStatus:SetText(self:L("ui.copied_hint"))
             ui.footerStatus:SetTextColor(unpack(COLOR.ok))
+        elseif ui.messageKey then -- a message, not a report: nothing here is ready or earlier
+            ui.footerStatus:SetText(self:L(TITLES[ui.kind] or TITLES.report))
+            ui.footerStatus:SetTextColor(unpack(COLOR.muted))
         elseif ui.kind == "last" or ui.kind == "last_diag" then
             ui.footerStatus:SetText(self:L("footer.last_snapshot"))
             ui.footerStatus:SetTextColor(unpack(COLOR.info))
-        elseif ui.kind == "help" then
-            ui.footerStatus:SetText(self:L("title.help"))
-            ui.footerStatus:SetTextColor(unpack(COLOR.muted))
         else
             ui.footerStatus:SetText(self:L("footer.ready", presetName, enabledCount, #self.order))
             ui.footerStatus:SetTextColor(unpack(COLOR.secondary))
@@ -1873,7 +1880,7 @@ refreshSideRail = function(self, ui)
     end
     local legacy, professions, played = includes("legacy"), includes("professions"), includes("character")
     local bank, flight = includes("bank"), includes("flightpaths")
-    local combat = (legacy or professions) and inCombat()
+    local combat = (legacy or professions) and self:InCombat()
     showIf(ui.qcHeading, legacy or professions or played)
     showIf(ui.combatBanner, combat)
     showIf(ui.qcLegacy, legacy)
@@ -2638,13 +2645,10 @@ function Addon:ToggleWindow()
 end
 
 local function resultSize(text)
-    local characters, lines = 0, 0
-    for byte in text:gmatch("[^\128-\191]") do
-        characters = characters + 1
-        if byte == "\n" then lines = lines + 1 end
-    end
+    local _, continuation = text:gsub("[\128-\191]", "") -- UTF-8 bytes that do not start a character
+    local _, lines = text:gsub("\n", "\n")
     if text ~= "" and text:sub(-1) ~= "\n" then lines = lines + 1 end
-    return lines, characters
+    return lines, #text - continuation
 end
 
 function Addon:ShowText(text, kind, autoSelect, messageKey)
@@ -2690,19 +2694,9 @@ end
 -- ---------------------------------------------------------------------------------------------------------------
 -- Real-time event synchronization (protects active user text selection!)
 
-local function onLiveCaptureEvent(self, section)
+local function queueRailRefresh(self)
     local ui = self.ui
-    -- A capture is not permission to replace a report or diagnostic, even when the
-    -- edit box has lost focus. Hidden windows collect again on the next normal open.
-    local options = self.lastReport and self.lastReport.options
-    local relevant = not options or not options.sections or
-        (options.sections[section] and options.sections[section].enabled)
-    if relevant then self.captureDirty = true end
     if not ui or not self.window:IsShown() or ui.activeView ~= "result" then return end
-    if relevant and ui.kind == "report" and not ui.messageKey then
-        ui.pendingRefresh = true
-        refreshFooter(self, ui)
-    end
     if not self:IsSideRailOpen() or ui.railUpdateQueued then return end
     local function updateRail()
         ui.railUpdateQueued = nil
@@ -2717,6 +2711,22 @@ local function onLiveCaptureEvent(self, section)
     else
         updateRail()
     end
+end
+
+local function onLiveCaptureEvent(self, section)
+    local ui = self.ui
+    -- A capture is not permission to replace a report or diagnostic, even when the
+    -- edit box has lost focus. Hidden windows collect again on the next normal open.
+    local options = self.lastReport and self.lastReport.options
+    local relevant = not options or not options.sections or
+        (options.sections[section] and options.sections[section].enabled)
+    if relevant then self.captureDirty = true end
+    if not ui or not self.window:IsShown() or ui.activeView ~= "result" then return end
+    if relevant and ui.kind == "report" and not ui.messageKey then
+        ui.pendingRefresh = true
+        refreshFooter(self, ui)
+    end
+    queueRailRefresh(self)
 end
 
 -- Bank.lua already filters the interaction kind, snapshot outcomes and late slot updates.
@@ -2736,7 +2746,8 @@ end
 
 local function placeButton(button)
     local db = Addon.db
-    local angle = db and db.minimap and db.minimap.angle or 215
+    local angle = db and type(db.minimap) == "table" and db.minimap.angle
+    if type(angle) ~= "number" or angle ~= angle then angle = 215 end -- a damaged save must not hide the button
     local radius = Minimap:GetWidth() / 2 + 5
     local rad = math.rad(angle)
     button:ClearAllPoints()
@@ -2894,15 +2905,19 @@ Addon:On("ACHIEVEMENT_SEARCH_UPDATED", function(self)
     onLiveCaptureEvent(self, "legacy")
 end)
 
-for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "NEW_RECIPE_LEARNED", "TRADE_SKILL_CLOSE" }) do
-    Addon:On(event, function(self, actual)
-        if actual ~= "TRADE_SKILL_CLOSE" and not (self.tradeSkillWindow and self.tradeSkillWindow.open) then
-            return
-        end
+for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "NEW_RECIPE_LEARNED" }) do
+    Addon:On(event, function(self)
+        if not (self.tradeSkillWindow and self.tradeSkillWindow.open) then return end
         clearPendingPrefix(self.ui, "prof:")
         onLiveCaptureEvent(self, "professions")
     end)
 end
+
+-- Closing the window brings no new data, so the report on screen is not out of date.
+Addon:On("TRADE_SKILL_CLOSE", function(self)
+    clearPendingPrefix(self.ui, "prof:")
+    queueRailRefresh(self)
+end)
 
 Addon:On("TAXIMAP_OPENED", function(self)
     onLiveCaptureEvent(self, "flightpaths")
