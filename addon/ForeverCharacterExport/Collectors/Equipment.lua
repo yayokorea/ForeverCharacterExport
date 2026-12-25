@@ -138,6 +138,30 @@ local function readIdentity(self, entry, isAmmo)
     return slot
 end
 
+-- On logout the client can return nil for every slot while the player is still dressed.
+-- Remember only who had gear, without collecting tooltips or persisting another inventory.
+local leavingWorld = false
+function Addon:RefreshEquippedPlayer()
+    self.equippedPlayerGUID = nil
+    if not self:IsAutoSaveEnabled() then return end
+    for _, entry in ipairs(SLOTS) do
+        if readIdentity(self, entry).occupied then
+            self.equippedPlayerGUID = self:Val(self:Probe("UnitGUID", "player"))
+            return
+        end
+    end
+end
+
+-- Ignore equipment events during teardown. Recheck on the other side of a loading screen.
+Addon:On("PLAYER_LEAVING_WORLD", function() leavingWorld = true end)
+Addon:On("PLAYER_ENTERING_WORLD", function(self)
+    leavingWorld = false
+    self:RefreshEquippedPlayer()
+end)
+Addon:On("PLAYER_EQUIPMENT_CHANGED", function(self)
+    if not leavingWorld then self:RefreshEquippedPlayer() end
+end)
+
 local function tooltipHasUseSpell(self, tooltip)
     local data = self:Val(tooltip)
     if type(data) ~= "table" or type(data.lines) ~= "table" then return nil end

@@ -67,6 +67,87 @@ Tests["settings.logout_saves_full_reports_for_distinct_characters"] = function()
     end)
 end
 
+Tests["settings.logout_preserves_equipment_until_the_player_actually_unequips_it"] = function()
+    withDb(freshDb(), function()
+        local account = Addon.accountDB
+        local guid, now, helm = "Player-1-Gear", 100, 123
+        local slots, nextSlot = { HeadSlot = 1 }, 2
+        WithGlobals({
+            UnitGUID = function() return guid end,
+            UnitName = function() return "Hunter" end,
+            GetServerTime = function() return now end,
+            C_PaperDollInfo = { GetInventorySlotInfo = function(name)
+                if not slots[name] then slots[name], nextSlot = nextSlot, nextSlot + 1 end
+                return slots[name]
+            end },
+            GetInventoryItemID = function(_, slot) return slot == 1 and helm or nil end,
+        }, function()
+            Addon.Dispatch(nil, "PLAYER_ENTERING_WORLD")
+            assert(nextSlot == 2, "do not scan equipment while Account Export is disabled")
+            Addon:SetAutoSaveEnabled(true)
+            Addon.Dispatch(nil, "PLAYER_LOGOUT") -- /reload with readable gear
+            local saved = account.characterSnapshots[guid]
+            has(saved.report, "Equipped 1/19")
+            Addon.Dispatch(nil, "PLAYER_ENTERING_WORLD")
+            now, helm = 101, nil -- client clears the slots without an equipment change
+            Addon.Dispatch(nil, "PLAYER_LEAVING_WORLD")
+            Addon.Dispatch(nil, "PLAYER_EQUIPMENT_CHANGED", 1, false) -- late notification during teardown
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid] == saved, "logout overwrote equipped gear with empty slots")
+            assert(account.characterSnapshotAttempts[guid].capturedAt == now)
+
+            now, helm = 102, 123
+            Addon.Dispatch(nil, "PLAYER_ENTERING_WORLD")
+            helm = nil
+            Addon.Dispatch(nil, "PLAYER_EQUIPMENT_CHANGED", 1, false)
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid].capturedAt == now and not account.characterSnapshotAttempts[guid])
+            has(account.characterSnapshots[guid].report, "Equipped 0/19")
+
+            -- A first login with no readable gear history can still return a fully zeroed player.
+            now, guid = 103, "Player-2-Gear"
+            WithGlobals({
+                UnitXPMax = function() return 0 end,
+                UnitStat = function() return 0, 0, 0, 0 end,
+            }, function()
+                Addon.Dispatch(nil, "PLAYER_LOGOUT")
+                assert(not account.characterSnapshots[guid])
+                assert(account.characterSnapshotAttempts[guid].capturedAt == now)
+            end)
+        end)
+    end)
+end
+
+Tests["settings.logout_rejects_zero_xp_max_below_cap_but_allows_zero_xp_and_max_level"] = function()
+    withDb(freshDb(), function()
+        local account = Addon.accountDB
+        local guid, now, level, xpMax = "Player-1-XP", 100, 24, 20000
+        WithGlobals({
+            UnitGUID = function() return guid end,
+            UnitName = function() return "Hunter" end,
+            GetServerTime = function() return now end,
+            UnitLevel = function() return level end,
+            UnitXP = function() return 0 end,
+            UnitXPMax = function() return xpMax end,
+            GetMaxPlayerLevel = function() return 60 end,
+        }, function()
+            Addon:SetAutoSaveEnabled(true)
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            local saved = account.characterSnapshots[guid]
+            has(saved.report, "level: 24")
+            now, level, xpMax = 101, 23, 0
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid] == saved, "logout overwrote leveling progress with 0/0 XP")
+            assert(account.characterSnapshotAttempts[guid].capturedAt == now)
+
+            now, level = 102, 60
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid].capturedAt == now and not account.characterSnapshotAttempts[guid])
+            has(account.characterSnapshots[guid].report, "level: 60")
+        end)
+    end)
+end
+
 Tests["settings.account_export_summary_handles_empty_and_unreadable_records_without_mutation"] = function()
     withDb(nil, function()
         local count, _, unreadable = Addon:GetAccountExportSummary()
