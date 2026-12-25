@@ -340,6 +340,7 @@ Tests["collector.classstate.tracking_none_active_unreadable_and_truncated"] = fu
         local text, section = run()
         assert(infoCalls == 60 and #section.tracking.entries == 60 and section.tracking.complete == false)
         has(text, "Tracking list truncated: 60/100 types")
+        assert(Addon:SectionScope({}, section).trimmed, "a capped list is reported in the section scope")
         has(text, "T5 (active)")
     end)
     -- unsupported and error

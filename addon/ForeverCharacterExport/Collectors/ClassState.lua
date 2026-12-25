@@ -99,6 +99,7 @@ local function collectForms(self, section)
     else
         forms.total = count
         forms.complete = count <= MAX_FORMS
+        forms.truncated = not forms.complete or nil
         for index = 1, math.min(count, MAX_FORMS) do
             local entry = {
                 index = index,
@@ -178,6 +179,7 @@ local function collectWeapon(self, section)
     end
     weapon.total = #list
     weapon.complete = #list <= MAX_WEAPON_SLOTS
+    weapon.truncated = not weapon.complete or nil
     weapon.permanentType = enumMember("ItemEnchantType", "Permanent")
     for index = 1, math.min(#list, MAX_WEAPON_SLOTS) do
         local item = list[index]
@@ -200,6 +202,7 @@ local function collectTotems(self, section)
     else
         totems.total = slots
         totems.complete = slots <= MAX_TOTEM_SLOTS
+        totems.truncated = not totems.complete or nil
         for slot = 1, math.min(slots, MAX_TOTEM_SLOTS) do
             local entry = { slot = slot, info = self:Probe("GetTotemInfo", slot) }
             -- Time left is only read for a slot that reports a totem.
@@ -228,6 +231,7 @@ local function collectTracking(self, section)
     end
     tracking.total = count
     tracking.complete = count <= MAX_TRACKING
+    tracking.truncated = not tracking.complete or nil
     local active, unreadable = 0, 0
     for index = 1, math.min(count, MAX_TRACKING) do
         local entry = {

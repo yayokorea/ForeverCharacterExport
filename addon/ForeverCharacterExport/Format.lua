@@ -22,14 +22,51 @@ function Addon:Describe(result)
     return text .. ">"
 end
 
--- Strip color/hyperlink escapes so copied text stays plain; leftover pipes become slashes.
+-- Grammar escapes are resolved by the font string, so tooltip and description text still carries them raw.
+-- |4one:many; (or |4one:few:many;) follows the number before it.
+local function plural(before, forms)
+    local list = {}
+    for form in (forms .. ":"):gmatch("([^:]*):") do list[#list + 1] = form end
+    local number = tonumber(before:match("(%d[%d%.]*)%D*$"))
+    if not number then return list[#list] end
+    if #list < 3 then return number == 1 and list[1] or list[#list] end
+    local ones, tens = number % 10, number % 100
+    if ones == 1 and tens ~= 11 then return list[1] end
+    return ones >= 2 and ones <= 4 and (tens < 12 or tens > 14) and list[2] or list[3]
+end
+
+-- |1closed;open; is a Korean particle: the first form follows a final consonant. Digits are read aloud
+-- (0 1 3 6 7 8 end in one); a final rieul takes the open form of "(eu)ro".
+local DIGIT_FINAL = { ["0"] = 21, ["1"] = 8, ["3"] = 16, ["6"] = 1, ["7"] = 8, ["8"] = 8 }
+local function particle(before, closed, open)
+    local last = before:match("([\234-\237][\128-\191][\128-\191])[%p%s]*$")
+    local final = DIGIT_FINAL[before:match("(%d)[%p%s]*$")] or 0
+    if last then
+        local first, second, third = last:byte(1, 3)
+        final = ((first - 224) * 4096 + (second - 128) * 64 + (third - 128) - 44032) % 28
+    end
+    return (final == 0 or (final == 8 and open == "\235\161\156")) and open or closed
+end
+
+local function grammar(text)
+    text = text:gsub("()|4([^;|]*);", function(at, forms) return plural(text:sub(1, at - 1), forms) end)
+    text = text:gsub("()|1([^;|]*);([^;|]*);", function(at, closed, open)
+        return particle(text:sub(1, at - 1), closed, open)
+    end)
+    text = text:gsub("|2%s*([AEIOUYaeiouy]?)", function(vowel) return vowel ~= "" and "d'" .. vowel or "de " end)
+    return (text:gsub("|3%-%d+%(([^)]*)%)", "%1"))
+end
+
+-- Strip UI escapes so copied text stays plain; leftover pipes become slashes. Named colors: ColorManager.lua:291,
+-- atlases and |n: StringUtilDocumentation.lua (71139).
 function Addon:Clean(text)
-    text = string.gsub(text, "|c%x%x%x%x%x%x%x%x", "")
-    text = string.gsub(text, "|r", "")
-    text = string.gsub(text, "|H.-|h(.-)|h", "%1")
-    text = string.gsub(text, "|T.-|t", "")
-    text = string.gsub(text, "[\r\n]+", " ")
-    return (string.gsub(text, "|", "/"))
+    if string.find(text, "|", 1, true) then
+        text = text:gsub("||", "\1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", "")
+        text = text:gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|K.-|k", ""):gsub("|H.-|h(.-)|h", "%1")
+        text = text:gsub("|n", " "):gsub("|[Ww]", "")
+        text = grammar(text):gsub("[|\1]", "/")
+    end
+    return (string.gsub(text, "[\r\n]+", " "))
 end
 
 -- Compact scalar/table formatting. Tables print as {k=v,...} with sorted keys, depth- and size-limited.

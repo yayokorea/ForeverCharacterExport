@@ -11,7 +11,7 @@ local _, Addon = ...
 local ITEM_SPELL, ITEM_FUTURE, ITEM_PET_ACTION, ITEM_FLYOUT = 1, 2, 3, 4
 local COMPACT_SPELLS = 10 -- spells detailed in the default compact mode
 local FULL_SPELLS = 250 -- spells detailed in full mode (cap, with a truncated marker)
-local DESC_MAX = 500 -- bytes of one description printed (cap, with a truncated marker)
+local DESC_MAX = 500 -- characters of one description printed (cap, with a truncated marker)
 
 local function isNumber(v)
     return type(v) == "number"
@@ -160,17 +160,19 @@ local function listSpells(self, section, bank)
     return list
 end
 
--- Description text with colour escapes and newlines removed, cut at DESC_MAX bytes on a UTF-8 boundary.
+-- Description text with colour escapes and newlines removed, cut after DESC_MAX characters (not bytes, which would
+-- leave Korean, Chinese and Russian clients a third to a half of the text). Second value: whether it was cut.
 local function clip(self, text)
-    if type(text) ~= "string" then return "<error: description is not text>" end
+    if type(text) ~= "string" then return "<error: description is not text>", true end
     local clean = self:Clean(text)
-    if #clean <= DESC_MAX then return clean end
-    local cut = DESC_MAX
-    while cut > 0 do
-        local byte = string.byte(clean, cut + 1)
-        if byte and byte >= 128 and byte < 192 then cut = cut - 1 else break end
+    if #clean <= DESC_MAX then return clean, false end
+    local count, cut = 0, nil
+    for position in clean:gmatch("()[^\128-\191]") do
+        count = count + 1
+        if count == DESC_MAX + 1 then cut = position - 1 end
     end
-    return string.sub(clean, 1, cut) .. "... (truncated, original length " .. #clean .. " bytes)"
+    if not cut then return clean, false end
+    return clean:sub(1, cut) .. "... (truncated, original length " .. count .. " characters)", true
 end
 
 local function castText(self, entry, castTime)
@@ -402,8 +404,10 @@ end, function(self, section, out, report)
             out:Add(head .. (#parts > 0 and (" " .. table.concat(parts, ", ")) or ""))
             if full and desc.status ~= "unsupported" then
                 local text = self:Val(desc)
-                out:Add("    Description: " .. (descTag or clip(self, text)))
-                if text and #self:Clean(text) <= DESC_MAX then
+                local body, cut = descTag, true
+                if not descTag then body, cut = clip(self, text) end
+                out:Add("    Description: " .. body)
+                if not cut then
                     seenDescriptions[entry.spellID] = { text = text, label = "Spellbook" }
                 end
             end

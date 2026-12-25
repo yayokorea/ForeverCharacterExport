@@ -196,12 +196,16 @@ Tests["collector.spelldetails.truncates_at_the_cap_with_a_marker"] = function()
 end
 
 Tests["collector.spelldetails.long_description_is_clipped_on_a_utf8_boundary"] = function()
-    local long = string.rep("\234\176\128", 400) -- U+AC00 x 400 = 1200 bytes
-    WithGlobals(fixture({ descriptions = { [1] = long } }), function()
+    local syllable = "\234\176\128" -- U+AC00, three bytes
+    -- The cap counts characters: 400 Korean characters are 1200 bytes and still fit.
+    WithGlobals(fixture({ descriptions = { [1] = syllable:rep(400) } }), function()
         local text = run(true)
-        has(text, "truncated, original length 1200 bytes")
-        local body = string.match(text, "Description: (.-)%.%.%. %(truncated")
-        assert(body and #body % 3 == 0 and #body <= 500, "cut inside a multibyte character")
+        has(text, "Description: " .. syllable:rep(400))
+        assert(not text:find("truncated, original", 1, true))
+    end)
+    WithGlobals(fixture({ descriptions = { [1] = syllable:rep(600) } }), function()
+        local text = run(true)
+        has(text, "Description: " .. syllable:rep(500) .. "... (truncated, original length 600 characters)")
     end)
 end
 

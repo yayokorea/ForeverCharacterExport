@@ -437,3 +437,26 @@ Tests["collector.character.offhand_only_when_dual_wielding_is_verified"] = funct
     has(unknown, "off-hand applicability: <unsupported")
     assert(not string.find(unknown, "offhand 53-74", 1, true))
 end
+
+Tests["collector.character.totals_beyond_a_32_bit_integer_are_printed"] = function()
+    -- The client's %d raises "integer overflow" above 2^31 - 1; Lua 5.1 here would print it either way.
+    local format = string.format
+    local strict = function(pattern, ...)
+        for index = 1, select("#", ...) do
+            local value = select(index, ...)
+            assert(not (pattern:find("%%d") and type(value) == "number" and value > 2147483647), "integer overflow")
+        end
+        return format(pattern, ...)
+    end
+    WithGlobals({ UnitXP = function() return 1000 end, UnitXPMax = function() return 3000000000 end }, function()
+        string.format = strict
+        local ok, err = pcall(function()
+            local section = Addon.collectors.character(Addon)
+            local out = Addon:NewWriter()
+            Addon.formatters.character(Addon, section, out)
+            assert(out:Output():find("xp: 1000 / 3000000000 (", 1, true), out:Output())
+        end)
+        string.format = format
+        assert(ok, err)
+    end)
+end

@@ -487,3 +487,56 @@ Tests["core.account_autosave_keeps_latest_good_tracks_failure_and_recovers_per_c
     Addon.formatters, Addon.lastReport, Addon.handlerErrors = formatters, last, origErrors
     assert(ok, err)
 end
+
+Tests["core.table_with_denied_contents_is_restricted"] = function()
+    local sealed = { name = "x" }
+    WithGlobals({
+        canaccesstable = function(value) return value ~= sealed end,
+        ProbeSealed = function() return sealed end,
+        ProbeNestedSealed = function() return { inner = sealed } end,
+        ProbeOpen = function() return { inner = { 1 } } end,
+    }, function()
+        assert(Addon:Probe("ProbeSealed").status == "restricted")
+        assert(Addon:Probe("ProbeNestedSealed").status == "restricted")
+        assert(Addon:Probe("ProbeOpen").status == "ok")
+        assert(Addon:Sanitize(sealed) == false)
+    end)
+end
+
+Tests["core.clean_removes_every_ui_escape"] = function()
+    for _, case in ipairs({
+        { "plain", "plain" },
+        { "|cff1eff00|Hitem:1:2|h[Blade]|h|r x2", "[Blade] x2" },
+        { "|cnRED_FONT_COLOR:Requires Level 10|r", "Requires Level 10" },
+        { "|cnGREEN_FONT_COLOR:|Hspell:5|h[Rank 1: Bolt]|h|r", "[Rank 1: Bolt]" },
+        { "|TInterface\\Icons\\x:0|t5 |A:coin-gold:12:12|agold", "5 gold" },
+        { "one|ntwo\r\nthree", "one two three" },
+        { "a||b|zc", "a/b/zc" }, -- a literal pipe, then an unknown escape
+        { "||cffffffffraw", "/cffffffffraw" }, -- an escaped pipe does not start a color
+        { "|Wno wrap|w", "no wrap" },
+    }) do
+        local text = Addon:Clean(case[1])
+        assert(text == case[2], case[1] .. " -> " .. text)
+    end
+    assert(tostring(Addon:Clean(12)) == "12", "numbers pass through")
+end
+
+Tests["core.clean_resolves_grammar_escapes"] = function()
+    for _, case in ipairs({
+        { "Lasts 1 |4hour:hours;.", "Lasts 1 hour." },
+        { "Lasts 2 |4hour:hours;.", "Lasts 2 hours." },
+        { "1.5 |4sec:sec;, 1 |4min:mins;", "1.5 sec, 1 min" }, -- each uses its own number
+        { "21 |4день:дня:дней;", "21 день" }, { "22 |4день:дня:дней;", "22 дня" },
+        { "11 |4день:дня:дней;", "11 дней" }, { "5 |4день:дня:дней;", "5 дней" },
+        -- Korean particles follow the final consonant, also through a closing bracket or a number.
+        { "검|1을;를; 듭니다", "검을 듭니다" }, { "도끼|1을;를; 듭니다", "도끼를 듭니다" },
+        { "[서리검]|1이;가;", "[서리검]이" }, { "숲|1으로;로;", "숲으로" }, { "마을|1으로;로;", "마을로" },
+        { "10|1을;를;", "10을" }, { "2|1을;를;", "2를" }, { "7|1으로;로;", "7로" },
+        { "|cffffffff검|r|1은;는;", "검은" }, -- colors do not separate the noun from its particle
+        { "le chef |2 Orgrimmar, |2 Durotar", "le chef d'Orgrimmar, de Durotar" },
+        { "|3-6(Огриммар)", "Огриммар" },
+    }) do
+        local text = Addon:Clean(case[1])
+        assert(text == case[2], case[1] .. " -> " .. text)
+    end
+end

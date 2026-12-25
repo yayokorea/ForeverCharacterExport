@@ -379,11 +379,11 @@ local function collect(self, report)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
--- Formatting (labels in Korean, API names and status tags kept as is)
+-- Formatting
 
 local function num(value)
     if type(value) ~= "number" then return Addon:Fmt(value) end
-    if value == floor(value) then return string.format("%d", value) end
+    if value == floor(value) then return string.format("%.0f", value) end -- %d stops at 2^31 - 1
     return string.format("%.2f", value)
 end
 

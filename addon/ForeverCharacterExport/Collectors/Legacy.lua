@@ -72,7 +72,8 @@ Addon.legacyLimits = Addon.legacyLimits or {
     challenges = 80, -- challenge reads in Summary
     challengesFull = 400, -- challenge reads in Full
     visibleIDs = 2000, -- reads from the client search results
-    criteria = 5, -- criteria reads per challenge
+    criteria = 5, -- criteria reads per challenge in Summary
+    criteriaFull = 40, -- criteria reads per challenge in Full
     rewardLevels = 40,
     rewardsPerLevel = 4,
     nodes = 200,      -- tree nodes read per tree
@@ -706,6 +707,7 @@ Addon:RegisterCollector("legacy", function(self)
         detailFull = self:IsDetailFull("legacy"),
         legacyFilter = self:GetLegacyFilter(),
     }
+    if section.detailFull then limits.criteria = limits.criteriaFull end
     if not legacyConstants() then
         section.constants = self:State("unsupported", "Constants.LegacyConsts unavailable at runtime")
     end
@@ -938,9 +940,14 @@ end, function(self, section, out)
                     and self:Val(tree.staged) == false then
                     out:Add("  No invested nodes")
                 end
-                for index, node in ipairs(tree.nodes) do
+                local listed = 0
+                for _, node in ipairs(tree.nodes) do
                     if not isNumber(node.rank) then
-                        if index > 10 then break end
+                        listed = listed + 1
+                        if listed > 10 then
+                            out:Add("  ... " .. (unreadable - 10) .. " more unreadable nodes")
+                            break
+                        end
                         out:Add("  unreadable node " .. node.nodeID .. ": " .. (self:Describe(node.info) or "<error>"))
                     end
                 end

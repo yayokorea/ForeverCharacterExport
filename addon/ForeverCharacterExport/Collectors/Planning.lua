@@ -674,7 +674,7 @@ end, function(self, section, out, report)
             end
         end)
         if not ok then
-            out:Add("### " .. title .. ": <error: formatter failed: " .. tostring(err) .. ">")
+            out:Add("### " .. title .. ": <error: formatter failed: " .. self:Failure(err).reason .. ">")
         end
     end
 end)
@@ -1009,7 +1009,7 @@ local function formatSpellCooldowns(self, block, out, nowTag)
     if c.restricted > 0 or c.chargesRestricted > 0 then
         out:Add("    <restricted: cooldown data is restricted in some contexts. Readiness is unknown>")
     end
-    out:Add("Global cooldown identity is unverified outside a SPELL_UPDATE_COOLDOWN event.")
+    out:Add("    Global cooldown identity is unverified outside a SPELL_UPDATE_COOLDOWN event.")
     for _, entry in ipairs(block.entries) do
         local info = self:Val(entry.cd)
         local text = "    - " .. nameOf(self, entry.name) .. " (spellID " .. entry.spellID .. ") "
@@ -1043,8 +1043,11 @@ local function formatSpellCooldowns(self, block, out, nowTag)
     if block.entriesTruncated then
         out:Add("    ... " .. block.entriesTruncated .. " more (list limit " .. CAP.cooldownList .. ", truncated)")
     end
-    for name, sample in pairs(block.samples or {}) do
-        out:Add("    Example issue (" .. name .. "): " .. (self:Describe(sample) or "ok"))
+    local samples = {}
+    for name in pairs(block.samples or {}) do samples[#samples + 1] = name end
+    table.sort(samples)
+    for _, name in ipairs(samples) do
+        out:Add("    Example issue (" .. name .. "): " .. (self:Describe(block.samples[name]) or "ok"))
     end
 end
 

@@ -24,7 +24,8 @@ local PRIMARY = {
 
 local function num(value)
     if type(value) ~= "number" then return Addon:Fmt(value) end
-    if value == floor(value) then return string.format("%d", value) end
+    -- Not %d: the client's formatter cannot store a value above 2^31 - 1.
+    if value == floor(value) then return string.format("%.0f", value) end
     return string.format("%.2f", value)
 end
 
@@ -39,7 +40,7 @@ local function duration(seconds)
     local d = floor(seconds / 86400)
     local h = floor((seconds % 86400) / 3600)
     local m = floor((seconds % 3600) / 60)
-    return string.format("%dd %dh %dm %ds (%d seconds)", d, h, m, seconds % 60, seconds)
+    return string.format("%dd %dh %dm %ds (%.0f seconds)", d, h, m, seconds % 60, seconds)
 end
 
 local function hasAccess(value)
@@ -112,7 +113,7 @@ function Addon:RequestPlayedTime()
         return false
     end
     local ok, err = pcall(RequestTimePlayed)
-    self.playedRequest = ok and "requested via /fce played" or ("failed: " .. tostring(err))
+    self.playedRequest = ok and "requested via /fce played" or ("failed: " .. self:Failure(err).reason)
     return ok
 end
 

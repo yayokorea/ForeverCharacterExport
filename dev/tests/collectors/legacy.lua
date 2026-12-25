@@ -207,7 +207,7 @@ end
 Tests["collector.legacy.class_default_first_and_collection_caps_are_snapshotted"] = function()
     withOptions("full", "all", function() WithGlobals(fixture(), function()
         local section, text
-        withLimits({ challengesFull = 2, categories = 2, criteria = 0, visibleIDs = 2 }, function()
+        withLimits({ challengesFull = 2, categories = 2, criteriaFull = 0, visibleIDs = 2 }, function()
             text, section = run()
         end)
         text = run(section)
@@ -478,5 +478,41 @@ Tests["collector.legacy.unlocked_catalog_preserves_reward_fallback_and_search_sc
         local text = run()
         has(text, "Season reward (item 276236, from toastDescription)")
         has(text, "completed/incomplete display filters are not applied")
+    end) end)
+end
+
+Tests["collector.legacy.full_detail_reads_more_criteria_than_summary"] = function()
+    local list = {}
+    for index = 1, 12 do list[index] = { "Step " .. index, 0, false, index, 20, "", 1 } end
+    local criteria = { [7001] = {}, [7002] = {}, [7003] = list, [7100] = {} }
+    withOptions("full", "all", function() WithGlobals(fixture({ criteria = criteria }), function()
+        local text = run()
+        has(text, "Step 12: 12/20")
+        lacks(text, "criteria cap reached")
+    end) end)
+    withOptions("summary", "all", function() WithGlobals(fixture({ criteria = criteria }), function()
+        local text = run()
+        lacks(text, "Step 12")
+        has(text, "criteria cap reached")
+    end) end)
+end
+
+Tests["collector.legacy.unreadable_nodes_are_listed_up_to_a_count"] = function()
+    -- Readable nodes come first: the limit counts unreadable nodes, not their position in the tree.
+    local mocks = fixture({ nodeInfo = function(_, node)
+        if node > 15 then return nil end
+        return { currentRank = 0, ranksPurchased = 0, maxRanks = 1, entryIDs = { 51 } }
+    end })
+    mocks.C_Traits.GetTreeNodes = function(tree)
+        local nodes = {}
+        for index = 1, tree == 12 and 28 or 1 do nodes[index] = index end
+        return nodes
+    end
+    withOptions("full", "all", function() WithGlobals(mocks, function()
+        local text = run()
+        has(text, "unreadable node 16:")
+        has(text, "unreadable node 25:")
+        lacks(text, "unreadable node 26:")
+        has(text, "... 3 more unreadable nodes")
     end) end)
 end
