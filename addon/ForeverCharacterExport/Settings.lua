@@ -229,6 +229,7 @@ end
 function Addon:SetAutoSaveEnabled(enabled)
     if not self.accountDB or type(enabled) ~= "boolean" then return false end
     self.accountDB.autoSave = enabled
+    self:RefreshEquippedPlayer()
     return true
 end
 

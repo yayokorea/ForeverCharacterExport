@@ -72,6 +72,7 @@ Record build, class, level, locale, combat state, expected vs. actual output, an
 
 ## Next live checks (unreleased changes, not verified in-game)
 
+- With Account Export enabled, run `/reload` on an equipped leveling character. Record the report timestamp, gear and XP. Log out to character selection without changing equipment. If logout clears the slots or XP maximum, verify the previous report and timestamp survive and the failed attempt appears in Preferences. Log back in, unequip everything and run `/reload` to confirm a genuine empty loadout saves and clears the failure. Repeat with a max-level character.
 - On an existing install, compare a one-section and an all-disabled report with raw diagnostics. Switched-off sections must have no readable bodies, yet diagnostics must retain explicit off states.
 - Confirm event registration status in diagnostics and that a new manual capture updates `/fce last` while a logout/reload capture does not change the active manual settings.
 - Verify a fresh Full account export, then inspect its timestamp and report text in Preferences and the account file. A genuine critical collection/render failure must leave the good text intact; expected closed-window or partial data must not create a failure marker. Invalid clock/secret/exception fixtures are exercised offline instead of forcing faults in a live client.

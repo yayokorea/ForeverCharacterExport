@@ -197,11 +197,30 @@ function Addon:Report(report, cached, formatFailures)
     return out:Output()
 end
 
--- Only a whole critical section failing bars replacement. A restricted field, empty equipment slot,
--- closed bank, incomplete recipe or other partial result remains useful in a Full report.
+-- A restricted field, empty equipment slot, closed bank or incomplete recipe can still be useful.
 local function hardFailure(section)
     return type(section) ~= "table" or section.status == "error" or section.status == "restricted"
         or section.status == "unsupported" or section.status == "not_collected"
+end
+
+-- PLAYER_LOGOUT can return ordinary zeros instead of API errors as the world unloads.
+-- Reject the whole capture so the previous report keeps its original timestamp.
+local function clearedOnLogout(self, guid, character, equipment)
+    local slots = equipment.summary
+    local empty = slots and slots.total and slots.total > 0 and slots.empty == slots.total
+    if empty and self.equippedPlayerGUID == guid then return true end
+
+    -- Zero current XP is normal after leveling. Only a leveling character needs a positive XP maximum.
+    local progress = character.progress
+    if progress and self:Val(progress.xpMax) == 0 then
+        local level = self:Val(character.id.level)
+        local cap = self:Val(self:Probe("GetMaxPlayerLevel"))
+        if type(level) == "number" and type(cap) == "number" and level < cap then return true end
+        -- Even at the cap, taking off every item cannot zero the player's primary stats.
+        local stats = character.stats
+        if empty and stats and self:Val(stats.strength) == 0 and self:Val(stats.stamina) == 0 then return true end
+    end
+    return false
 end
 
 local function newer(self, entry, epoch)
@@ -232,6 +251,7 @@ Addon:On("PLAYER_LOGOUT", function(self)
 
     local character, equipment = report.sections.character, report.sections.equipment
     if hardFailure(character) or hardFailure(equipment) or type(character.id) ~= "table" then return failed() end
+    if clearedOnLogout(self, guid, character, equipment) then return failed() end
     local identity = character.id
     local name = self:Val(identity.name)
     if type(name) ~= "string" or name == "" then return failed() end
