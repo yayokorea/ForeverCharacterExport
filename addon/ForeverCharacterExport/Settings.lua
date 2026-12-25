@@ -229,6 +229,7 @@ end
 function Addon:SetAutoSaveEnabled(enabled)
     if not self.accountDB or type(enabled) ~= "boolean" then return false end
     self.accountDB.autoSave = enabled
+    if enabled then self:QueueEquipmentCapture() end
     return true
 end
 
@@ -844,8 +845,20 @@ local function knownGaps(self, name, section, counts)
     return note, detail
 end
 
+-- Only the logout export carries saved equipment, and its report is always English (no locale key for the reason).
+local function equipmentStatus(self, section, reportTime)
+    if not section.savedAt then return end
+    local counts = self:Tally(section, false)
+    knownGaps(self, "equipment", section, counts)
+    local _, issue = unreadStatus(counts)
+    local text = message("status.bank_snapshot", age(section.savedAt, reportTime))
+    if issue then text = message("status.with_issue", text, issue) end
+    return "stale", text, "Equipment was no longer readable at logout; using the last capture from this session."
+end
+
 local WINDOW_STATUS = {
     bank = bankStatus,
+    equipment = equipmentStatus,
     flightpaths = flightStatus,
     legacy = legacyStatus,
     professions = professionStatus,

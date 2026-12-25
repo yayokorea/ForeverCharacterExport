@@ -102,7 +102,7 @@ Addon:On("ADDON_LOADED", function(self, _, loaded)
     self:InitializeSettings(character, account, legacyCharacter)
 end)
 
-local function collect(self, trigger, options)
+local function collect(self, trigger, options, atLogout)
     local source = type(trigger) == "string" and trigger ~= "" and trigger or "manual command"
     local report = {
         schema = 2,
@@ -116,7 +116,7 @@ local function collect(self, trigger, options)
         options = options,
         scope = {},
     }
-    local capture = { itemFacts = {} }
+    local capture = { itemFacts = {}, atLogout = atLogout }
     report.build = self:Probe("GetBuildInfo")
     for _, name in ipairs(self.order) do
         local collector = self.collectors[name]
@@ -145,11 +145,12 @@ local function collect(self, trigger, options)
 end
 
 -- Explicit options leave /fce last alone. Nested/failed collections cannot leak their spell-book cache.
-function Addon:Collect(trigger, exportOptions)
+-- atLogout: the client may already have dropped character data, so an empty read is not evidence of absence.
+function Addon:Collect(trigger, exportOptions, atLogout)
     local options = exportOptions or self:SnapshotOptions()
     local previousOptions, previousCache = self.collectionOptions, self.spellBookProbeCache
     self.collectionOptions, self.spellBookProbeCache = options, {}
-    local ok, report = pcall(collect, self, trigger, options)
+    local ok, report = pcall(collect, self, trigger, options, atLogout)
     self.collectionOptions, self.spellBookProbeCache = previousOptions, previousCache
     if not ok then error(self:Failure(report).reason, 0) end
     if not exportOptions then self.lastReport = report end

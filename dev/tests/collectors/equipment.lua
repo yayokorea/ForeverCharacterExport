@@ -325,3 +325,187 @@ Tests["collector.equipment.forever_tooltip_binding_reqlevel_ammo_and_slot_breakd
         assert(section.ammo.stats.status == "empty" and section.ammo.stats.info == true)
     end)
 end
+
+-- GitHub issue 1: a normal logout drops the inventory before PLAYER_LOGOUT, while /reload does not.
+local function logoutWorld(fn)
+    local items, state = sample(), { now = 100, mode = "live", timers = {} }
+    items[21] = { id = 900, name = "Test Sword", tex = 7, quality = 2, dur = { 50, 50 }, ilvl = 12 }
+    state.items = items
+    local env = world(items)
+    env.C_Item.GetItemInfoInstant = function(id)
+        if id == 900 then return id, "Weapon", "Swords", "INVTYPE_WEAPON", 1, 2, 7 end
+        return id, "Armor", "Leather", "INVTYPE_CHEST", 1, 4, 2
+    end
+    env.C_TooltipInfo = { GetInventoryItem = function(_, slot)
+        if state.mode ~= "live" or not items[slot] then return nil end
+        return { lines = { { type = 0, leftText = items[slot].name }, { type = 0, leftText = "Tip " .. slot } } }
+    end }
+    for _, api in ipairs({ "GetInventoryItemTexture", "GetInventoryItemID", "GetInventoryItemLink",
+        "GetInventoryItemQuality", "GetInventoryItemCount", "GetInventoryItemBroken" }) do
+        local live = env[api]
+        env[api] = function(...)
+            if state.mode == "error" then error("inventory gone") end
+            if state.mode == "live" then return live(...) end
+        end
+    end
+    env.UnitGUID = function() return "Player-1-A" end
+    env.UnitName = function() return "Hunter" end
+    env.UnitClass = function() return "Hunter", "HUNTER", 3 end
+    env.GetServerTime = function() return state.now end
+    env.Enum = { ItemClass = { Weapon = 2 }, ItemWeaponSubclass = { Sword1H = 7 } }
+    env.C_Timer = { After = function(delay, callback)
+        state.timers[#state.timers + 1] = { delay = delay, callback = callback }
+    end }
+    -- Frames stop once the client starts tearing the character down, so queued timers never run after that.
+    function state.frames()
+        local rounds = 0
+        while #state.timers > 0 do
+            rounds = rounds + 1
+            assert(rounds < 20, "capture retries must be bounded")
+            local due = state.timers
+            state.timers = {}
+            for _, timer in ipairs(due) do timer.callback() end
+        end
+    end
+    function state.logout(mode, at)
+        Addon.Dispatch(nil, "PLAYER_LEAVING_WORLD")
+        state.mode, state.now = mode, at
+        Addon.Dispatch(nil, "PLAYER_LOGOUT")
+        return Addon.accountDB.characterSnapshots and Addon.accountDB.characterSnapshots["Player-1-A"],
+            (Addon.accountDB.characterSnapshotAttempts or {})["Player-1-A"]
+    end
+    local keys = { "db", "accountDB", "lastReport", "handlerErrors", "equipmentCapture", "equipmentChanged",
+        "outOfWorld" }
+    local kept = {}
+    for _, key in ipairs(keys) do kept[key] = Addon[key] end
+    Addon.handlerErrors, Addon.equipmentCapture, Addon.equipmentChanged, Addon.outOfWorld = {}, nil, nil, nil
+    local ok, err = pcall(WithGlobals, env, function()
+        Addon:InitializeSettings({ snapshots = {}, minimap = {}, window = {}, ui = {} }, {}, false)
+        fn(state)
+        assert(#Addon.handlerErrors == 0, Addon.handlerErrors[1])
+        state.mode = "live"
+        state.frames() -- never leave a pending flag behind for the next test
+    end)
+    for _, key in ipairs(keys) do Addon[key] = kept[key] end
+    if not ok then error(err, 0) end
+end
+
+local function has(text, needle)
+    assert(string.find(text, needle, 1, true), "missing '" .. needle .. "' in:\n" .. text)
+end
+local function hasNot(text, needle)
+    assert(not string.find(text, needle, 1, true), "unexpected '" .. needle .. "' in:\n" .. text)
+end
+
+Tests["collector.equipment.logout_keeps_gear_captured_in_world"] = function()
+    for _, mode in ipairs({ "nil", "error" }) do
+        logoutWorld(function(state)
+            Addon:SetAutoSaveEnabled(true)
+            Addon.Dispatch(nil, "PLAYER_ENTERING_WORLD", true, false)
+            state.frames()
+            local snapshot, attempt = state.logout(mode, 160)
+            assert(snapshot.capturedAt == 160 and attempt == nil)
+            local text = snapshot.report
+            has(text, "## equipment  [Saved (1m)")
+            has(text, "Equipment: [stale snapshot captured " .. Addon:Date(100) .. ", 60s ago; not a live read]")
+            has(text, "Equipped 6/19 slots, empty 13, unresolved 0")
+            has(text, "Head: Helm of Test (100)")
+            has(text, "Tip 1") -- Full detail survives as well
+            -- Sections that depend on worn items agree with the saved gear.
+            has(text, "Worn weapons: [stale snapshot captured " .. Addon:Date(100))
+            has(text, "weapon subclass Sword1H")
+            hasNot(text, "unarmed with an empty main hand")
+            has(text, "Worn items: [stale snapshot captured " .. Addon:Date(100))
+            hasNot(text, "### Equipped item details")
+        end)
+    end
+end
+
+Tests["collector.equipment.reload_prefers_live_gear"] = function()
+    logoutWorld(function(state)
+        Addon:SetAutoSaveEnabled(true)
+        state.frames()
+        state.items[1] = nil
+        local snapshot = state.logout("live", 160)
+        has(snapshot.report, "Equipped 5/19 slots")
+        hasNot(snapshot.report, "Equipment: [stale")
+        hasNot(snapshot.report, "Worn weapons: [stale")
+    end)
+end
+
+Tests["collector.equipment.logout_without_capture_keeps_previous_report"] = function()
+    logoutWorld(function(state)
+        Addon:SetAutoSaveEnabled(true)
+        local good = state.logout("live", 110)
+        local after, attempt = state.logout("nil", 120)
+        assert(after == good and after.capturedAt == 110)
+        assert(attempt.status == "error" and attempt.capturedAt == 120)
+    end)
+end
+
+Tests["collector.equipment.undressing_is_confirmed_by_the_change_event"] = function()
+    logoutWorld(function(state)
+        Addon:SetAutoSaveEnabled(true)
+        state.frames()
+        for slot in pairs(state.items) do state.items[slot] = nil end
+        -- An empty read alone (for example behind a loading screen) is not proof.
+        Addon.Dispatch(nil, "PLAYER_LEAVING_WORLD")
+        Addon.Dispatch(nil, "PLAYER_ENTERING_WORLD", false, false)
+        state.frames()
+        assert(Addon.equipmentCapture.summary.equipped == 6)
+        Addon.Dispatch(nil, "PLAYER_EQUIPMENT_CHANGED", 1, false)
+        state.frames()
+        assert(Addon.equipmentCapture.summary.equipped == 0)
+        local snapshot = state.logout("nil", 160)
+        has(snapshot.report, "Equipped 0/19 slots, empty 19, unresolved 0")
+        hasNot(snapshot.report, "Equipment: [stale")
+    end)
+end
+
+Tests["collector.equipment.teardown_events_cannot_overwrite_the_capture"] = function()
+    logoutWorld(function(state)
+        Addon:SetAutoSaveEnabled(true)
+        state.frames()
+        -- Change signals raised by the teardown itself, both before and after the world is left.
+        state.mode = "nil"
+        Addon.Dispatch(nil, "PLAYER_EQUIPMENT_CHANGED", 1, false)
+        Addon.Dispatch(nil, "UNIT_INVENTORY_CHANGED", "player")
+        Addon.Dispatch(nil, "PLAYER_LEAVING_WORLD")
+        Addon.Dispatch(nil, "PLAYER_EQUIPMENT_CHANGED", 5, false)
+        state.frames() -- even a late frame reads nothing once the world is left
+        has(state.logout("nil", 160).report, "Equipped 6/19 slots")
+    end)
+end
+
+Tests["collector.equipment.capture_refreshes_on_changes_and_only_with_account_export"] = function()
+    logoutWorld(function(state)
+        Addon.Dispatch(nil, "PLAYER_ENTERING_WORLD", true, false)
+        Addon.Dispatch(nil, "PLAYER_EQUIPMENT_CHANGED", 1, true)
+        assert(#state.timers == 0, "no background reads while Account Export is off")
+        Addon:SetAutoSaveEnabled(true)
+        Addon:SetAutoSaveEnabled(true)
+        assert(#state.timers == 1, "bursts share one capture")
+        state.frames()
+        assert(Addon.equipmentCapture.savedAt == 100)
+        for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "UPDATE_INVENTORY_DURABILITY", "PLAYER_CAMPING",
+            "PLAYER_QUITING" }) do
+            state.now = state.now + 1
+            Addon.Dispatch(nil, event, 1, true)
+            assert(#state.timers == 1, event)
+            state.frames()
+            assert(Addon.equipmentCapture.savedAt == state.now, event)
+        end
+        for _, unit in ipairs({ "target", FCE_SECRET, FCE_DENIED }) do
+            Addon.Dispatch(nil, "UNIT_INVENTORY_CHANGED", unit)
+            assert(#state.timers == 0)
+        end
+        Addon.Dispatch(nil, "UNIT_INVENTORY_CHANGED", "player")
+        assert(#state.timers == 1)
+        state.frames()
+        -- An unreadable inventory never replaces a good capture, and retries stay bounded.
+        state.mode = "error"
+        Addon.Dispatch(nil, "PLAYER_EQUIPMENT_CHANGED", 1, true)
+        state.frames()
+        assert(Addon.equipmentCapture.summary.equipped == 6)
+    end)
+end

@@ -1,4 +1,5 @@
 local _, Addon = ...
+-- luacheck: read globals C_Timer
 
 -- Equipment section. Evidence (pinned Blizzard UI commit, see references/upstream):
 --  * Slot names: Camelot PaperDollFrame.xml frames CharacterHeadSlot ... CharacterRangedSlot, CharacterAmmoSlot;
@@ -227,7 +228,7 @@ local function readSlot(self, entry, isAmmo, memo)
     return slot
 end
 
-local function collect(self, _, capture)
+local function readEquipment(self, capture)
     local memo = capture and capture.itemFacts or {}
     local section = { detail = self:IsDetailFull("equipment") and "full" or "summary" }
     self:Read(section, "rangedSlotShown", "C_PaperDollInfo.IsRangedSlotShown")
@@ -265,6 +266,19 @@ local function collect(self, _, capture)
     return section
 end
 
+-- On a normal logout every inventory read can return nil before PLAYER_LOGOUT, which looks exactly like a character
+-- wearing nothing; /reload still returns the gear (GitHub issue 1). So only a capture from play can confirm it.
+local function collect(self, _, capture)
+    local section = readEquipment(self, capture)
+    if not (capture and capture.atLogout) or section.summary.equipped > 0 then return section end
+    local saved = self.equipmentCapture
+    if not saved then
+        return self:State("not_collected", "no equipment readable at logout and no capture from this session")
+    end
+    if saved.summary.equipped == 0 and section.summary.unresolved == 0 then return section end
+    return saved
+end
+
 local DETAIL_FIELDS = { "stats", "spell", "tooltip", "spellDescription" }
 
 local function sameItem(self, first, second)
@@ -299,6 +313,7 @@ end
 
 function Addon:CollectEquipmentDetails(report)
     local equipment = capturedEquipment(report)
+    if equipment and equipment.savedAt then return {} end -- nothing live is left to retry against
     local items, memo = {}, {}
     local function fallback(entry, isAmmo, original)
         local slot = original
@@ -344,6 +359,92 @@ function Addon:CollectEquipmentDetails(report)
     end
     fallback(AMMO, true, equipment and equipment.ammo)
     return items
+end
+
+-- Other sections must judge worn items from the same source as the equipment section.
+function Addon:ReadEquippedItemID(report, slotName, slotID)
+    local api = "GetInventoryItemID"
+    local equipment = capturedEquipment(report)
+    if equipment and equipment.savedAt then
+        for _, slot in ipairs(equipment.slots) do
+            if slot.slotName == slotName and slot.itemIdRead then
+                if slot.occupied ~= false then return slot.itemIdRead end
+                return { status = "not_collected", api = api, values = { n = 1 } } -- the live empty-slot shape
+            end
+        end
+    end
+    return self:Probe(api, "player", slotID)
+end
+
+function Addon:EquipmentSavedAt(report)
+    local equipment = capturedEquipment(report)
+    return equipment and equipment.savedAt
+end
+
+-- Session-only capture for the logout export. Reads run from a timer, never inside the event itself: signals raised
+-- while the client tears the character down then cannot overwrite good gear, because no later frame runs.
+-- Events: PaperDollInfoDocumentation.lua, UnitDocumentation.lua, SystemDocumentation.lua (71139).
+local CHANGE_DELAY, DURABILITY_DELAY = 0.5, 5
+local RETRY_DELAYS = { 2, 5, 15 }
+local queued = {}
+
+-- Stats are left out: items such as shirts never return any.
+local function incomplete(slot)
+    return slot.occupied == nil or (slot.occupied and (not slot.itemName or needsRetry(slot.tooltip)))
+end
+
+local function captureEquipment(self, attempt)
+    if self.outOfWorld or not self:IsAutoSaveEnabled() then return end
+    local savedAt = self:Now()
+    if not self:IsValidEpoch(savedAt) then return end
+    local section = readEquipment(self)
+    local summary, previous = section.summary, self.equipmentCapture
+    local retry = summary.equipped == 0
+    for _, slot in ipairs(section.slots) do retry = retry or incomplete(slot) end
+    -- An empty read replaces known gear only after the client reported an equipment change.
+    local confirmed = summary.equipped > 0 or (summary.unresolved == 0
+        and (not previous or previous.summary.equipped == 0 or self.equipmentChanged))
+    if confirmed then
+        section.detail, section.savedAt = "full", savedAt
+        self.equipmentCapture, self.equipmentChanged = section, nil
+    end
+    -- Item data can still be loading right after login.
+    if retry and RETRY_DELAYS[attempt] then self:QueueEquipmentCapture(RETRY_DELAYS[attempt], attempt + 1) end
+end
+
+function Addon:QueueEquipmentCapture(delay, attempt)
+    delay = delay or CHANGE_DELAY
+    if queued[delay] or self.outOfWorld or not self:IsAutoSaveEnabled() then return end
+    if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return end
+    queued[delay] = true
+    C_Timer.After(delay, function()
+        queued[delay] = nil
+        local ok, err = pcall(captureEquipment, self, attempt or 1)
+        if not ok and #self.handlerErrors < 20 then
+            self.handlerErrors[#self.handlerErrors + 1] = "equipment capture: " .. self:Failure(err).reason
+        end
+    end)
+end
+
+Addon:On("PLAYER_ENTERING_WORLD", function(self)
+    self.outOfWorld = nil
+    self:QueueEquipmentCapture()
+end)
+Addon:On("PLAYER_LEAVING_WORLD", function(self) self.outOfWorld = true end)
+Addon:On("PLAYER_EQUIPMENT_CHANGED", function(self)
+    if self.outOfWorld then return end
+    self.equipmentChanged = true
+    self:QueueEquipmentCapture()
+end)
+Addon:On("UNIT_INVENTORY_CHANGED", function(self, _, unit)
+    -- UnitTokenVariant can be secret; comparing it first would raise.
+    local ok, token = self:Sanitize(unit)
+    if ok and token == "player" then self:QueueEquipmentCapture() end
+end)
+Addon:On("UPDATE_INVENTORY_DURABILITY", function(self) self:QueueEquipmentCapture(DURABILITY_DELAY) end)
+-- The logout/quit countdown starts while the character is still in the world: refresh on the next frame.
+for _, event in ipairs({ "PLAYER_CAMPING", "PLAYER_QUITING" }) do
+    Addon:On(event, function(self) self:QueueEquipmentCapture(0) end)
 end
 
 local function field(label, result, fmt)
@@ -539,6 +640,7 @@ local function render(_, section, out, report)
     local options = sections and sections.equipment
     local detail = options and options.detail or section.detail
     local full = detail == "full"
+    if section.savedAt then out:Stale("Equipment", { capturedAt = section.savedAt, data = section }) end
     out:Result("ranged slot shown", section.rangedSlotShown)
     out:Result("ammo needed", section.ammoNeeded)
     out:Result("uses ammo", section.usesAmmo)

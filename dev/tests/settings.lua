@@ -29,6 +29,8 @@ Tests["settings.logout_saves_full_reports_for_distinct_characters"] = function()
             UnitName = function() return name, realm end,
             GetRealmName = function() return "" end,
             GetServerTime = function() return now end,
+            C_PaperDollInfo = { GetInventorySlotInfo = function() return 1 end },
+            GetInventoryItemID = function() return 100 end,
         }, function()
             assert(Addon:SetPreset("compact"))
             assert(Addon:SetCharacterSectionOption("bags", "enabled", false))

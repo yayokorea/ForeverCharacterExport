@@ -215,7 +215,7 @@ Addon:On("PLAYER_LOGOUT", function(self)
     local guid = self:Val(self:Probe("UnitGUID", "player"))
     if type(guid) ~= "string" or guid == "" then return end
 
-    local report = self:Collect("automatic logout/reload export", self:SnapshotOptions("full"))
+    local report = self:Collect("automatic logout/reload export", self:SnapshotOptions("full"), true)
     local capturedAt = self:Val(report.startedAt)
     if not self:IsValidEpoch(capturedAt) then return end
     local account = self.accountDB

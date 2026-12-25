@@ -265,7 +265,7 @@ local function skillSummary(self, skillLineID)
 end
 
 -- PaperDollFrameStats.lua:681-715 maps each equipped slot to its weapon skill.
-local function weaponSlot(self, ctx, slot)
+local function weaponSlot(self, ctx, slot, report)
     local rec = { slotName = slot.name, label = slot.label }
     rec.slotInfo = self:Probe("C_PaperDollInfo.GetInventorySlotInfo", slot.name)
     local slotID = self:Val(rec.slotInfo, 1)
@@ -287,7 +287,7 @@ local function weaponSlot(self, ctx, slot)
         end
     end
 
-    rec.itemID = self:Probe("GetInventoryItemID", PLAYER, slotID)
+    rec.itemID = self:ReadEquippedItemID(report, slot.name, slotID)
     local itemID = self:Val(rec.itemID, 1)
     if returnedNothing(rec.itemID) then
         -- UI contract (Stats:687-688): no item ID for a valid slot means nothing is equipped. Keep only the
@@ -345,10 +345,11 @@ local function weaponSlot(self, ctx, slot)
     return rec
 end
 
-local function collect(self)
+local function collect(self, report)
     local section = {
         scope = "Player and current pet combat snapshot. Weapon skill mapping follows the in-game character panel.",
         capturedAt = self:Timestamp(),
+        equipmentSavedAt = self:EquipmentSavedAt(report),
     }
     local ctx = {}
     section.context = {}
@@ -370,7 +371,7 @@ local function collect(self)
             basis = "druid shapeshift form " .. ctx.form, skill = skillSummary(self, FERAL_SKILL) }
     else
         for _, slot in ipairs(WEAPON_SLOTS) do
-            section.weaponSkills[#section.weaponSkills + 1] = weaponSlot(self, ctx, slot)
+            section.weaponSkills[#section.weaponSkills + 1] = weaponSlot(self, ctx, slot, report)
         end
     end
     section.completeness = "fixed field list; no truncation"
@@ -541,6 +542,9 @@ end
 
 local function formatWeapons(self, section, out)
     out:Add("### Equipped weapon skills")
+    if section.equipmentSavedAt then
+        out:Stale("Worn weapons", { capturedAt = section.equipmentSavedAt, data = section })
+    end
     for _, rec in ipairs(section.weaponSkills) do formatSkillLink(self, out, rec) end
 end
 

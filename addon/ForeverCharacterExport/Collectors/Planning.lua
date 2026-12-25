@@ -494,9 +494,10 @@ local function readSpellCooldowns(self, scan, now)
     return block
 end
 
-local function readItemCooldowns(self, now)
+local function readItemCooldowns(self, now, report)
     local block = { entries = {}, counts = { slots = #ITEM_SLOTS, empty = 0, unresolved = 0, checked = 0, ready = 0,
         active = 0, disabled = 0, restricted = 0, errors = 0 }, okReads = 0 }
+    block.equipmentSavedAt = self:EquipmentSavedAt(report)
     local counts = block.counts
     for _, slotName in ipairs(ITEM_SLOTS) do
         local slotInfo = self:Probe("C_PaperDollInfo.GetInventorySlotInfo", slotName)
@@ -505,7 +506,7 @@ local function readItemCooldowns(self, now)
             counts.unresolved = counts.unresolved + 1
         else
             block.okReads = block.okReads + 1
-            local idResult = self:Probe("GetInventoryItemID", "player", slotID)
+            local idResult = self:ReadEquippedItemID(report, slotName, slotID)
             local itemID = self:Val(idResult)
             if returnedNothing(idResult) then
                 counts.empty = counts.empty + 1
@@ -542,10 +543,10 @@ local function readItemCooldowns(self, now)
     return block
 end
 
-local function readCooldowns(self, scan, now)
+local function readCooldowns(self, scan, now, report)
     local block = {}
     guard(self, block, "spells", readSpellCooldowns, scan, now)
-    guard(self, block, "items", readItemCooldowns, now)
+    guard(self, block, "items", readItemCooldowns, now, report)
     return block
 end
 
@@ -631,7 +632,7 @@ end
 
 -- ---------------------------------------------------------------------------------------------------------------
 
-Addon:RegisterCollector("planning", function(self)
+Addon:RegisterCollector("planning", function(self, report)
     local section = { capturedAt = self:Timestamp(), time = self:Probe("GetTime") }
     local now = self:Val(section.time)
     guard(self, section, "trainer", readTrainer)
@@ -647,7 +648,7 @@ Addon:RegisterCollector("planning", function(self)
     if type(section.flyouts) == "table" and not section.flyouts.spellbook then
         section.flyouts.spellbook = { state = scan.state }
     end
-    guard(self, section, "cooldowns", readCooldowns, scan, now)
+    guard(self, section, "cooldowns", readCooldowns, scan, now, report)
     guard(self, section, "pvp", readPvp, self:Val(section.capturedAt))
     return section
 end, function(self, section, out, report)
@@ -1049,6 +1050,9 @@ end
 
 local function formatItemCooldowns(self, block, out, nowTag)
     head(self, out, "  Equipped items", block)
+    if block.equipmentSavedAt then
+        out:Stale("    Worn items", { capturedAt = block.equipmentSavedAt, data = block })
+    end
     local c = block.counts
     out:Add("    Slots: " .. c.slots .. " | empty: " .. c.empty .. ", unresolved: " .. c.unresolved
         .. ", checked: " .. c.checked .. " (not on cooldown: " .. c.ready .. ", on cooldown: " .. c.active

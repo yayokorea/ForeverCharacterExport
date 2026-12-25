@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Account Export** no longer replaces your equipment with empty slots when you log out normally. If the game has already cleared your gear, the report uses the last equipment read during that session and shows when it was captured. Weapon skills and equipped-item cooldowns follow the same gear. ([#1](https://github.com/yayokorea/ForeverCharacterExport/issues/1))
+
 ## 0.8.0
 
 ### Added

@@ -74,6 +74,7 @@ Record build, class, level, locale, combat state, expected vs. actual output, an
 
 - On an existing install, compare a one-section and an all-disabled report with raw diagnostics. Switched-off sections must have no readable bodies, yet diagnostics must retain explicit off states.
 - Confirm event registration status in diagnostics and that a new manual capture updates `/fce last` while a logout/reload capture does not change the active manual settings.
+- **Equipment at logout (issue #1):** With **Account Export** on, compare the saved equipment after `/reload`, a normal logout (both the countdown and an instant logout in a rest area), and **Exit Game**. All must list the same gear; a logout report may label it `[stale snapshot captured ...]` with a time from that session. Repeat after swapping a weapon, after removing all gear, and shortly after login. In the same logout report, compare Bags, Auras, Character stats, Skills, Talents, and Quests with the `/reload` report: whether the client clears those too is unknown.
 - Verify a fresh Full account export, then inspect its timestamp and report text in Preferences and the account file. A genuine critical collection/render failure must leave the good text intact; expected closed-window or partial data must not create a failure marker. Invalid clock/secret/exception fixtures are exercised offline instead of forcing faults in a live client.
 
 ## Earlier Live Observations (Historical Baseline)

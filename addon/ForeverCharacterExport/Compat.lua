@@ -212,6 +212,7 @@ end
 -- Persisted snapshots (SavedVariablesPerCharacter). Rules:
 --  * Only for data the client can read only while a UI is open (bank, taxi map) or only via an event (played time).
 --  * Always read back with its capture time and printed as stale. Never a fallback for a failed live read.
+--    (Worn gear at logout is the labelled, session-only exception: see Equipment.lua.)
 function Addon:Persist(key, data)
     local db = self.db
     if type(db) ~= "table" or type(db.snapshots) ~= "table" then
