@@ -26,7 +26,7 @@ python dev/measure_reports.py
 
 Current local coverage:
 
-- **Syntax & lint:** Lua 5.1 compilation across all 38 TOC Lua files and `luacheck 1.2.0` (0 warnings/errors).
+- **Syntax & lint:** Lua 5.1 compilation across every TOC Lua file and `luacheck 1.2.0` (0 warnings/errors).
 - **Mocked tests:** Core contracts, settings/migration, locales, UI/scroll/entry points (`Bindings.xml`, AddOn Compartment, Blizzard Settings canvas), and all 21 collectors.
 - **Release tests:** Offline validation of tag/TOC matching, `CHANGELOG.md` extraction, CurseForge project ID, and single-root ZIP packaging.
 
@@ -74,7 +74,11 @@ Record build, class, level, locale, combat state, expected vs. actual output, an
 
 - On an existing install, compare a one-section and an all-disabled report with raw diagnostics. Switched-off sections must have no readable bodies, yet diagnostics must retain explicit off states.
 - Confirm event registration status in diagnostics and that a new manual capture updates `/fce last` while a logout/reload capture does not change the active manual settings.
-- **Equipment at logout (issue #1):** With **Account Export** on, compare the saved equipment after `/reload`, a normal logout (both the countdown and an instant logout in a rest area), and **Exit Game**. All must list the same gear; a logout report may label it `[stale snapshot captured ...]` with a time from that session. Repeat after swapping a weapon, after removing all gear, and shortly after login. In the same logout report, compare Bags, Auras, Character stats, Skills, Talents, and Quests with the `/reload` report: whether the client clears those too is unknown.
+- **Equipment at logout (issue #1):** With **Account Export** on, compare the saved equipment after `/reload`, a normal logout (both the countdown and an instant logout in a rest area), and **Exit Game**. All must list the same gear; a logout report may label it `[stale snapshot captured ...]` with a time from that session. Repeat after swapping a weapon, after removing all gear, and shortly after login.
+- **Other sections at logout:** Compare every section of a normal logout report with a `/reload` report made just before it. Note whether the header line `# NOTE: written while logging out ...` appears and which sections lost data; that is unknown and decides whether more sections need a capture. Bags must list the same items, if necessary as `[stale snapshot captured ...]`. Repeat once while standing at the open bank: the bank section must keep its contents.
+- **Background captures:** With **Account Export** on, loot, craft, and fight for a few minutes with several full bags. Watch for frame drops when bags change (scan 2 seconds after the change, 10 seconds in combat).
+- **Formatting codes:** Look for a leftover `/` followed by a letter or digit in item tooltips, spell descriptions, and quest objectives. In a Korean client, check particles after item names (을/를, 이/가, 으로/로).
+- **Quick Capture:** Open a profession that is already selected in its window and confirm "Waiting..." ends within 10 seconds. Refresh a `/fce diag` view and confirm it stays a diagnostic.
 - Verify a fresh Full account export, then inspect its timestamp and report text in Preferences and the account file. A genuine critical collection/render failure must leave the good text intact; expected closed-window or partial data must not create a failure marker. Invalid clock/secret/exception fixtures are exercised offline instead of forcing faults in a live client.
 
 ## Earlier Live Observations (Historical Baseline)

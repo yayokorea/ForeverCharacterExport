@@ -5,6 +5,23 @@
 ### Fixed
 
 - **Account Export** no longer replaces your equipment with empty slots when you log out normally. If the game has already cleared your gear, the report uses the last equipment read during that session and shows when it was captured. Weapon skills and equipped-item cooldowns follow the same gear. ([#1](https://github.com/yayokorea/ForeverCharacterExport/issues/1))
+- The same protection now covers your bags. If the game has already cleared your character at logout, the report says so at the top, and auras, quests, currency, and similar sections are marked as unread instead of empty.
+- Logging out or passing a loading screen with the bank open no longer risks replacing the saved bank contents with an empty list.
+- Text copied from tooltips and descriptions no longer contains leftover formatting codes, such as named colors, inline icons, plural forms, and Korean particles.
+- **Refresh** on a diagnostics view now refreshes the diagnostics instead of switching to the normal report.
+- **Quick Capture** no longer stays on "Waiting..." when the game window was already open. It returns to its previous state after 10 seconds.
+- Closing a crafting window no longer marks the report as out of date.
+- `/fce last` without a snapshot no longer calls the message an earlier snapshot, and its hint names the **Refresh** button that is actually on screen.
+- A damaged saved minimap position no longer prevents the minimap button from appearing.
+- Values above 2,147,483,647 no longer cause a section to fail.
+
+### Improved
+
+- Long spell descriptions are cut at 500 characters instead of 500 bytes, so Korean, Chinese, and Russian text is no longer shortened early.
+- **Full** Legacy reports list up to 40 criteria per challenge instead of 5, and state how many tree nodes could not be read.
+- Saved recipe lists of a profession you have since unlearned are labelled as such.
+- Reports that hit a display limit for forms, weapon enchants, totems, or tracking now say so in **Sections**.
+- Corrected missing accents and umlauts in the German, French, Spanish, and Portuguese interface, and unclear snapshot wording in Korean and English.
 
 ## 0.8.0
 
