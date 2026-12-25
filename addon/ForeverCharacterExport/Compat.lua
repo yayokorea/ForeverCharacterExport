@@ -1,4 +1,5 @@
 local _, Addon = ...
+-- luacheck: read globals canaccesstable
 local unpack = unpack
 
 local function pack(...)
@@ -10,8 +11,10 @@ function Addon:State(status, reason)
 end
 
 -- Check before comparison, formatting, arithmetic, or traversing API values.
+-- FrameScriptDocumentation.lua (71139): canaccesstable is separate, a readable table value can still deny its contents.
 local function accessible(value)
-    return not issecretvalue(value) and canaccessvalue(value)
+    if issecretvalue(value) or not canaccessvalue(value) then return false end
+    return type(value) ~= "table" or type(canaccesstable) ~= "function" or canaccesstable(value)
 end
 
 local function copy(value, seen, depth, budget)
@@ -199,6 +202,10 @@ function Addon:Now()
     return self:First(self:Timestamp())
 end
 
+function Addon:InCombat()
+    return self:Val(self:Probe("InCombatLockdown")) == true
+end
+
 -- Copy through the access guards. Returns ok, value-or-error. Used before anything is persisted.
 function Addon:Sanitize(value)
     if type(issecretvalue) ~= "function" or type(canaccessvalue) ~= "function" then
@@ -214,6 +221,8 @@ end
 --  * Always read back with its capture time and printed as stale. Never a fallback for a failed live read.
 --    (Worn gear at logout is the labelled, session-only exception: see Equipment.lua.)
 function Addon:Persist(key, data)
+    -- Windows close and containers empty out while the client drops the character; keep the last good snapshot.
+    if self.outOfWorld then return false, "character is leaving the world" end
     local db = self.db
     if type(db) ~= "table" or type(db.snapshots) ~= "table" then
         return false, "saved variables not loaded"

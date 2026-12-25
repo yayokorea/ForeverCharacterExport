@@ -461,6 +461,7 @@ local function queue(self, session, scan, rows, trigger, poll)
 end
 
 snapshot = function(self, session, trigger, retry)
+    if self.outOfWorld then return end -- the client is dropping its containers; the stored snapshot is still right
     if not retry then session.polls = 0 end
     self.bankDirty, session.reading = nil, true
     local ok, err = pcall(capture, self, session, trigger)
@@ -569,7 +570,7 @@ end
 
 local function dirty(self, event, onlyMetadata)
     local session = self.bankSession
-    if not session or session.reading then return end
+    if not session or session.reading or self.outOfWorld then return end
     if not onlyMetadata then
         self.bankDirty, session.changeEvent = true, event
     elseif not self.bankDirty then
@@ -598,7 +599,8 @@ Addon:On("BAG_UPDATE", function(self, event, bagID)
 end)
 for _, event in ipairs({ "BANK_TABS_CHANGED", "BANK_TAB_SETTINGS_UPDATED" }) do
     Addon:On(event, function(self)
-        if self.bankSession then snapshot(self, self.bankSession, event) end
+        local session = self.bankSession
+        if session and not session.reading then snapshot(self, session, event) end
     end)
 end
 Addon:On("BAG_UPDATE_DELAYED", function(self, event)
@@ -661,7 +663,9 @@ local function writeHistory(self, out, tab)
 end
 
 Addon:RegisterCollector("bank", function(self, _, context)
-    local section = { open = self.bankOpen == true, mode = self:IsDetailFull("bank") and "full" or "summary" }
+    -- Logging out at the banker: the emptied live tabs must not stand in for the stored snapshot.
+    local live = self.bankOpen == true and not (context and context.cleared)
+    local section = { open = live, mode = self:IsDetailFull("bank") and "full" or "summary" }
     local entry = self:Persisted("bank")
     section.snapshot = entry
     if not entry then

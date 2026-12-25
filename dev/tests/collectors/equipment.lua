@@ -375,10 +375,11 @@ local function logoutWorld(fn)
             (Addon.accountDB.characterSnapshotAttempts or {})["Player-1-A"]
     end
     local keys = { "db", "accountDB", "lastReport", "handlerErrors", "equipmentCapture", "equipmentChanged",
-        "outOfWorld" }
+        "bagCapture", "outOfWorld" }
     local kept = {}
     for _, key in ipairs(keys) do kept[key] = Addon[key] end
     Addon.handlerErrors, Addon.equipmentCapture, Addon.equipmentChanged, Addon.outOfWorld = {}, nil, nil, nil
+    Addon.bagCapture = nil
     local ok, err = pcall(WithGlobals, env, function()
         Addon:InitializeSettings({ snapshots = {}, minimap = {}, window = {}, ui = {} }, {}, false)
         fn(state)
@@ -500,7 +501,12 @@ Tests["collector.equipment.capture_refreshes_on_changes_and_only_with_account_ex
             assert(#state.timers == 0)
         end
         Addon.Dispatch(nil, "UNIT_INVENTORY_CHANGED", "player")
-        assert(#state.timers == 1)
+        assert(#state.timers == 1 and state.timers[1].delay < 1)
+        state.frames()
+        WithGlobals({ InCombatLockdown = function() return true end }, function()
+            for _ = 1, 3 do Addon.Dispatch(nil, "UNIT_INVENTORY_CHANGED", "player") end
+        end)
+        assert(#state.timers == 1 and state.timers[1].delay == 5, "every shot in a fight shares one slow refresh")
         state.frames()
         -- An unreadable inventory never replaces a good capture, and retries stay bounded.
         state.mode = "error"

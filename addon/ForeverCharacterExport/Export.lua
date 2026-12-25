@@ -151,6 +151,11 @@ function Addon:Report(report, cached, formatFailures)
         out:Add("# excluded from this report (not collected): "
             .. table.concat(report.disabled, ", "))
     end
+    if report.cleared then
+        out:Add("# NOTE: written while logging out, after the game had already dropped this character's data. "
+            .. "Missing, zero or shorter values are not proof of none. "
+            .. "Sections marked [stale ...] were captured earlier.")
+    end
     local summary = self:SectionSummary(report)
     for _, entry in ipairs(summary) do
         local name = entry.name

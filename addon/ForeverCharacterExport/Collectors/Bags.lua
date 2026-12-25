@@ -517,14 +517,12 @@ local function computeAmmo(self, bags)
     return ammo
 end
 
-Addon:RegisterCollector("bags", function(self, _, capture)
-    local memo = capture and capture.itemFacts or {}
+local function readBags(self, mode, memo)
     local ids, source, keyring = bagIDs()
     if not ids then
         return self:State("not_collected", source)
     end
-    local section = { mode = self:IsDetailFull("bags") and "full" or "summary",
-        bagIdSource = source, ids = { ids[1], ids[#ids] }, bags = {} }
+    local section = { mode = mode, bagIdSource = source, ids = { ids[1], ids[#ids] }, bags = {} }
     for _, id in ipairs(ids) do
         section.bags[#section.bags + 1] = self:ReadContainer(id, {
             bagItem = id ~= ids[1], details = section.mode == "full", memo = memo,
@@ -538,11 +536,60 @@ Addon:RegisterCollector("bags", function(self, _, capture)
     end
     section.ammo = computeAmmo(self, section.bags)
     return section
+end
+
+local function hasItems(section)
+    for _, bag in ipairs(section.bags or {}) do
+        if #bag.items > 0 then return true end
+    end
+    return false
+end
+
+-- Every character carries a backpack with slots, so a size of 0 (or none at all) means the client has no bag data.
+local function hasBackpack(section)
+    local backpack = section.bags and section.bags[1]
+    return backpack ~= nil and type(backpack.size) == "number" and backpack.size > 0
+end
+
+-- Capture for the logout export (see LogoutCapture.lua). BAG_UPDATE_DELAYED: ContainerDocumentation.lua (71139).
+local CAPTURE_DELAY, COMBAT_CAPTURE_DELAY = 2, 10
+
+Addon:RegisterLogoutCapture("bags", function(self, savedAt)
+    local section = readBags(self, "full", {})
+    if section.status then return false end
+    if not hasBackpack(section) then return true end
+    local loading = false
+    for _, bag in ipairs(section.bags) do
+        loading = loading or bag.unreadableCount > 0
+        for _, item in ipairs(bag.items) do
+            loading = loading or not item.name or item.details.tooltip.status == "not_collected"
+        end
+    end
+    section.savedAt = savedAt
+    self.bagCapture = section
+    return loading
+end)
+
+Addon:On("BAG_UPDATE_DELAYED", function(self)
+    self:QueueCapture("bags", self:InCombat() and COMBAT_CAPTURE_DELAY or CAPTURE_DELAY)
+end)
+
+Addon:RegisterCollector("bags", function(self, _, capture)
+    local section = readBags(self, self:IsDetailFull("bags") and "full" or "summary",
+        capture and capture.itemFacts or {})
+    if not (capture and capture.atLogout) or section.status or hasItems(section) then return section end
+    -- Nothing readable while logging out: only a capture from play can tell empty bags from dropped ones.
+    if self.bagCapture and (capture.cleared or hasItems(self.bagCapture)) then return self.bagCapture end
+    if capture.cleared or not hasBackpack(section) then
+        return self:State("not_collected", "no bag contents readable at logout and no capture from this session")
+    end
+    return section
 end, function(self, section, out)
     if type(section) ~= "table" or type(section.bags) ~= "table" then
         out:Add("<not_collected: bag section missing>")
         return
     end
+    if section.savedAt then out:Stale("Bags", { capturedAt = section.savedAt, data = section }) end
     local ids = section.ids or {}
     out:Add("bag ids scanned: " .. tostring(ids[1]) .. ".." .. tostring(ids[2])
         .. (section.keyringId and (" + keyring " .. section.keyringId .. " (not counted in slot totals)") or "")

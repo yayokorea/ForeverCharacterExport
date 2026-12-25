@@ -981,13 +981,14 @@ Tests["collector.professions.camelot_craft_tabs_identify_expected_secondary_prof
         [2] = { name = "Fishing", id = 356 },
         [3] = { name = "Cooking", id = 185 },
     }
+    local firstAid = 1
     local o = { fn = {
         GetChildProfessionInfo = function() return selected end,
         GetBaseProfessionInfo = function() return selected end,
         GetFilteredRecipeIDs = function() return { selected.professionID + 500 } end,
         CanTradeSkillShowCraftingUI = function(spellID) return spellID ~= 502 end,
     }, globals = {
-        GetProfessions = function() return nil, nil, 1, 2, 3 end, -- Camelot secondary return positions
+        GetProfessions = function() return nil, nil, firstAid, 2, 3 end, -- Camelot secondary return positions
         GetProfessionInfo = function(index)
             return tabs[index].name, 1, 1, 75, 1, index - 1, tabs[index].id
         end,
@@ -1022,6 +1023,17 @@ Tests["collector.professions.camelot_craft_tabs_identify_expected_secondary_prof
         assert(summary.expectedCoverage == "partial" and #summary.expected == 0 and #summary.entries == 2)
         has(partialText, "Craftable profession slot check: partial "
             .. "(checks which professions have crafting windows, not recipe completeness)")
+
+        -- Losing the crafting window is not losing the profession; losing its slot is.
+        o.api.CanTradeSkillShowCraftingUI = function() return false end
+        hasNot((run()), "NOT a current profession")
+        firstAid = nil
+        local dropped = run()
+        has(dropped:match("[^\n]*First Aid %(professionID 129%)[^\n]*"), "| NOT a current profession of this character")
+        hasNot(dropped:match("[^\n]*Cooking %(professionID 185%)[^\n]*"), "NOT a current profession")
+        -- An unreadable slot could be the missing profession.
+        tabs[2].id = nil
+        hasNot((run()), "NOT a current profession")
     end)
     reset()
 end

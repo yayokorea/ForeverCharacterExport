@@ -440,18 +440,21 @@ Addon:On("TRADE_SKILL_CLOSE", function(self, event)
 end)
 
 -- Use the same spellbook test as Camelot's craft tabs. GetProfessions return slots can have nil gaps.
-local function expectedCraftLines(self)
+-- The third result holds every current profession ID, craftable or not; nil when any of them could not be read.
+local function expectedCraftLines(self, cleared)
+    if cleared then return {}, "unavailable" end -- no profession slots left is not the same as no professions
     local professions = self:Probe("GetProfessions")
     if professions.status ~= "ok" then return {}, "unavailable" end
     local bank = type(Enum) == "table" and Enum.SpellBookSpellBank
     bank = type(bank) == "table" and bank.Player
     -- "confirmed" refers to checking the client tab slots and their craftability, never to recipe completeness.
-    local expected, seen, coverage = {}, {}, "confirmed"
+    local expected, seen, coverage, held = {}, {}, "confirmed", {}
     for index = 1, 7 do
         local skillIndex = self:Val(professions, index)
         if skillIndex ~= nil then
             local info = isID(skillIndex) and self:Probe("GetProfessionInfo", skillIndex)
             local name, offset, id = self:Val(info, 1), self:Val(info, 6), self:Val(info, 7)
+            if not isID(id) then held = nil elseif held then held[id] = true end
             local canCraft
             if isID(id) and hasName(name) and isCount(offset) and type(bank) == "number" then
                 local spell = tableOf(self,
@@ -469,21 +472,21 @@ local function expectedCraftLines(self)
         end
     end
     table.sort(expected, byProfessionID)
-    return expected, coverage
+    return expected, coverage, held
 end
 
-local function learnedRecipesSection(self)
+local function learnedRecipesSection(self, cleared)
     local entries = {}
     local saved = self:Persisted(SNAPSHOT_KEY)
     for _, entry in pairs(saved and saved.data or {}) do entries[#entries + 1] = entry end
     table.sort(entries, byProfessionID)
 
-    local expected, expectedCoverage = expectedCraftLines(self)
+    local expected, expectedCoverage, held = expectedCraftLines(self, cleared)
     for _, line in ipairs(expected) do
         line.capture = saved and saved.data[line.professionID] and "captured" or "missing"
     end
     return {
-        entries = entries, expected = expected, expectedCoverage = expectedCoverage,
+        entries = entries, expected = expected, expectedCoverage = expectedCoverage, held = held,
         coverage = "observational", confirmation = "client_learned",
         lastScan = self.tradeSkillWindow and self.tradeSkillWindow.lastScan,
         finalUpdate = self.tradeSkillWindow and self.tradeSkillWindow.finalUpdate,
@@ -520,7 +523,9 @@ local function writeLearnedRecipes(self, learned, out)
         out:Add(self:Fmt(entry.name) .. " (professionID " .. entry.professionID .. ")"
             .. " [stale snapshot captured " .. self:Date(entry.capturedAt) .. ", " .. self:Age(entry.capturedAt) .. "]"
             .. " | skill line " .. entry.skillLineID .. " | observed this scan: " .. entry.observedCount
-            .. " | retained from earlier scans: " .. entry.retainedCount)
+            .. " | retained from earlier scans: " .. entry.retainedCount
+            .. (learned.held and not learned.held[entry.professionID]
+                and " | NOT a current profession of this character (unlearned since the scan?)" or ""))
         for _, recipe in ipairs(entry.recipes) do
             local history = ""
             if recipe.retained then
@@ -752,13 +757,13 @@ local function noteState(self, reason, kind)
     return self:State(kind or "not_collected", reason)
 end
 
-Addon:RegisterCollector("professions", function(self)
+Addon:RegisterCollector("professions", function(self, _, capture)
     local section = {
         scope = "Saved learned recipes and details from the open profession window. See Skills for skill levels.",
         observedAt = self:Timestamp(),
         limits = readLimits(self),
         items = {},
-        learnedRecipes = learnedRecipesSection(self),
+        learnedRecipes = learnedRecipesSection(self, capture and capture.cleared),
     }
     local events = eventSignal(self)
     local prof = readProfession(self)

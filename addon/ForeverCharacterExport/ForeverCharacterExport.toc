@@ -59,6 +59,7 @@ Locales/ruRU.lua
 Locales/itIT.lua
 Compat.lua
 Format.lua
+LogoutCapture.lua
 Collectors/Character.lua
 Collectors/Equipment.lua
 ItemDetails.lua

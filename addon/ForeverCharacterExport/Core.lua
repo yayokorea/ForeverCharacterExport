@@ -116,7 +116,8 @@ local function collect(self, trigger, options, atLogout)
         options = options,
         scope = {},
     }
-    local capture = { itemFacts = {}, atLogout = atLogout }
+    local capture = { itemFacts = {}, atLogout = atLogout, cleared = atLogout and self:InventoryCleared() or nil }
+    report.cleared = capture.cleared
     report.build = self:Probe("GetBuildInfo")
     for _, name in ipairs(self.order) do
         local collector = self.collectors[name]
@@ -135,6 +136,8 @@ local function collect(self, trigger, options, atLogout)
                 section = self:Failure(section)
             elseif type(section) ~= "table" then
                 section = self:State("error", "collector returned no section table")
+            elseif capture.cleared then
+                self:WithdrawEmpty(name, section)
             end
             report.sections[name] = section
         end
