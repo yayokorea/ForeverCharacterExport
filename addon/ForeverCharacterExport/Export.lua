@@ -209,6 +209,15 @@ local function hardFailure(section)
         or section.status == "unsupported" or section.status == "not_collected"
 end
 
+-- A leveling character needs a positive XP maximum. GetMaxPlayerLevel is documented in
+-- PlayerScriptDocumentation.lua and reflects the player's level cap.
+local function invalidLevelingXP(self, character)
+    if not character.progress or self:Val(character.progress.xpMax) ~= 0 then return false end
+    local level = self:Val(character.id.level)
+    local cap = self:Val(self:Probe("GetMaxPlayerLevel"))
+    return type(level) == "number" and type(cap) == "number" and level < cap
+end
+
 local function newer(self, entry, epoch)
     return type(entry) == "table" and self:IsValidEpoch(entry.capturedAt) and entry.capturedAt > epoch
 end
@@ -237,6 +246,7 @@ Addon:On("PLAYER_LOGOUT", function(self)
 
     local character, equipment = report.sections.character, report.sections.equipment
     if hardFailure(character) or hardFailure(equipment) or type(character.id) ~= "table" then return failed() end
+    if invalidLevelingXP(self, character) then return failed() end
     local identity = character.id
     local name = self:Val(identity.name)
     if type(name) ~= "string" or name == "" then return failed() end

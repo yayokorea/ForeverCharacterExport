@@ -5,6 +5,7 @@
 ### Fixed
 
 - **Account Export** no longer replaces your equipment with empty slots when you log out normally. If the game has already cleared your gear, the report uses the last equipment read during that session and shows when it was captured. Weapon skills and equipped-item cooldowns follow the same gear. ([#1](https://github.com/yayokorea/ForeverCharacterExport/issues/1))
+- **Account Export** keeps the last good report if the game returns a zero XP maximum during logout for a character below their level cap. ([#2](https://github.com/yayokorea/ForeverCharacterExport/pull/2))
 - The same protection now covers your bags. If the game has already cleared your character at logout, the report says so at the top, and auras, quests, currency, and similar sections are marked as unread instead of empty.
 - Logging out or passing a loading screen with the bank open no longer risks replacing the saved bank contents with an empty list.
 - Text copied from tooltips and descriptions no longer contains leftover formatting codes, such as named colors, inline icons, plural forms, and Korean particles.

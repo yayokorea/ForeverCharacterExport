@@ -69,6 +69,47 @@ Tests["settings.logout_saves_full_reports_for_distinct_characters"] = function()
     end)
 end
 
+Tests["settings.logout_rejects_zero_xp_max_below_the_level_cap"] = function()
+    withDb(freshDb(), function()
+        local account = Addon.accountDB
+        local guid = "Player-1-XP"
+        local now, level, xpMax, levelCap = 100, 24, 20000, 60
+        WithGlobals({
+            UnitGUID = function() return guid end,
+            UnitName = function() return "Hunter" end,
+            GetServerTime = function() return now end,
+            UnitLevel = function() return level end,
+            UnitXP = function() return 0 end,
+            UnitXPMax = function() return xpMax end,
+            GetMaxPlayerLevel = function() return levelCap end,
+            C_PaperDollInfo = { GetInventorySlotInfo = function() return 1 end },
+            GetInventoryItemID = function() return 100 end,
+        }, function()
+            assert(Addon:SetAutoSaveEnabled(true))
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            local saved = account.characterSnapshots[guid]
+            assert(saved.capturedAt == now)
+            has(saved.report, "xp: 0 / 20000")
+
+            now, xpMax = 101, 0
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid] == saved and saved.capturedAt == 100,
+                "logout overwrote a valid leveling report with zero maximum XP")
+            local attempt = account.characterSnapshotAttempts[guid]
+            assert(attempt.capturedAt == now and attempt.status == "error")
+
+            now, level = 102, levelCap
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid].capturedAt == now and not account.characterSnapshotAttempts[guid])
+            has(account.characterSnapshots[guid].report, "xp: 0 / 0")
+
+            now, level, levelCap = 103, 24, nil
+            Addon.Dispatch(nil, "PLAYER_LOGOUT")
+            assert(account.characterSnapshots[guid].capturedAt == now, "an unreadable cap cannot prove invalid XP")
+        end)
+    end)
+end
+
 Tests["settings.account_export_summary_handles_empty_and_unreadable_records_without_mutation"] = function()
     withDb(nil, function()
         local count, _, unreadable = Addon:GetAccountExportSummary()
