@@ -7,7 +7,7 @@ The supported target is WoW Forever 1.60.1 (`## Interface: 16001`). The release 
 - `## Category: Utility` defines the English default; `Category-<locale>` provides localized category labels for each supported locale (including `enGB`).
 - The main add-on declares an empty `## Group:`. If a separately installed module is added later, its TOC should declare `## Group: ForeverCharacterExport` using the exact parent folder name and casing.
 - The AddOn List, minimap button, and AddOn Compartment share `Interface\AddOns\ForeverCharacterExport\icon`. The packaged ZIP ships a 128 × 128, 32-bit uncompressed `icon.tga` derived from `assets/curseforge/logo_transparent.png` with an 8 px transparent margin.
-- Metadata and compartment behavior are cross-checked against the local Blizzard UI reference in `references/upstream-71139/` (see `references/sources.json`).
+- Use the [current Blizzard UI reference](architecture.md#target-and-ui-reference-policy) to check metadata and compartment behavior.
 
 ## Changelog and Packaging
 

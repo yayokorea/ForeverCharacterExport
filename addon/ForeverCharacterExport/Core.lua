@@ -107,7 +107,7 @@ local function collect(self, trigger, options, atLogout)
     local report = {
         schema = 2,
         addonVersion = self.version,
-        uiSourceCommit = "eac30af597e5aaa43a60f6675ef5fdcea100375f",
+        uiSourceCommit = "2b3f09328bec9bc7ccc08aa3a15090d0307d86ac",
         mode = "snapshot",
         startedAt = self:Timestamp(),
         conditions = source .. "; player only; no UI expansion or data requests",

@@ -1101,7 +1101,7 @@ Tests["ui.migrated_character_export_through_minimap_slash_and_bindings"] = funct
             slash("diag")
             local raw = Addon.lastReport
             assert(idReads == 4 and raw ~= readable and raw.options.sections.equipment.detail == "full")
-            assert(raw.schema == 2 and raw.uiSourceCommit == "eac30af597e5aaa43a60f6675ef5fdcea100375f")
+            assert(raw.schema == 2 and raw.uiSourceCommit == "2b3f09328bec9bc7ccc08aa3a15090d0307d86ac")
             assert(raw.sections.equipment.slots[1].quality.status == "restricted")
             assert(raw.sections.equipment.slots[1].quality.values == nil)
             assert(raw.sections.equipment.slots[2].itemIdRead.status == "empty")

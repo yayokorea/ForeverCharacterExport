@@ -3,8 +3,9 @@
 ## Target and UI Reference Policy
 
 - **Target:** WoW Forever 1.60.1 (`## Interface: 16001`).
-- **Local reference:** `references/upstream-71139/` (`1.60.1.71139`), tracked in `references/sources.json`.
-- **No guessed APIs:** Only call WoW APIs verified against `Blizzard_APIDocumentationGenerated/` or actual Camelot/Shared UI call sites under `references/upstream-71139/Interface/AddOns/`.
+- **Local reference:** `references/upstream-71619/` (`1.60.1.71619`), pinned to the [upstream `forever` commit](https://github.com/Gethe/wow-ui-source/commit/2b3f09328bec9bc7ccc08aa3a15090d0307d86ac). The local manifest is `references/sources.json`, and new diagnostics record the commit in `uiSourceCommit`.
+- **No guessed APIs:** Only call WoW APIs verified against `Blizzard_APIDocumentationGenerated/` or actual Camelot/Shared UI call sites under the current reference's `Interface/AddOns/`.
+- **Historical citations:** Source comments retain the builds used for their original checks. Look up `references/upstream-71139/` in [build 71139](https://github.com/Gethe/wow-ui-source/tree/d9c22e32cb240afb82bb2ecefbb78ef935333f59) and older `references/upstream/` citations in [build 70790](https://github.com/Gethe/wow-ui-source/tree/eac30af597e5aaa43a60f6675ef5fdcea100375f).
 - **Graceful degradation:** Retail-derived API declarations can still be absent at runtime in Forever; every collector reads through guarded probes so missing functions report `unsupported` rather than throwing Lua errors.
 
 ## Module Layout
