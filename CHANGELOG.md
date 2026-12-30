@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+### Added
+
+- **Boss Kills** now appears under Progression. Standard shows how many different bosses you have defeated and your total recorded kills. Full adds each boss's name and kill count. Compact leaves this section off. You can change these settings in Sections.
+- The report uses your character's existing in-game statistics, including kills recorded before you installed the add-on. Only bosses tracked by the game are included. Thanks to rosewood3323 for the suggestion!
+
 ## 0.9.0
 
 ### Fixed
