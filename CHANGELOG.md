@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Account Export** now saves your report as soon as you choose to log out or exit the game. Previously, a normal logout below the level cap could leave the old report in place because the game had already cleared your character's data. The time on the report is when you asked to log out. Thanks to tcconway for the report and the fix! ([#3](https://github.com/yayokorea/ForeverCharacterExport/issues/3))
+
 ## 0.10.0
 
 ### Added

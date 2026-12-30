@@ -1,4 +1,5 @@
 local _, Addon = ...
+-- luacheck: read globals hooksecurefunc
 
 -- Deterministic Lua-style text, with explicit nil slots in packed API returns.
 local function serialize(value, depth)
@@ -218,18 +219,21 @@ local function invalidLevelingXP(self, character)
     return type(level) == "number" and type(cap) == "number" and level < cap
 end
 
+-- Seconds: the countdown lasts 20; its event follows Logout() or Quit() at once.
+local REQUEST_WINDOW, REQUEST_REPEAT = 60, 5
+
 local function newer(self, entry, epoch)
     return type(entry) == "table" and self:IsValidEpoch(entry.capturedAt) and entry.capturedAt > epoch
 end
 
 -- PLAYER_LOGOUT fires before WoW writes account SavedVariables, including on UI reload.
 -- SystemDocumentation.lua declares the event and UnitDocumentation.lua declares UnitGUID.
-Addon:On("PLAYER_LOGOUT", function(self)
+local function save(self, atLogout)
     if not self:IsAutoSaveEnabled() then return end
     local guid = self:Val(self:Probe("UnitGUID", "player"))
     if type(guid) ~= "string" or guid == "" then return end
 
-    local report = self:Collect("automatic logout/reload export", self:SnapshotOptions("full"), true)
+    local report = self:Collect("automatic logout/reload export", self:SnapshotOptions("full"), atLogout)
     local capturedAt = self:Val(report.startedAt)
     if not self:IsValidEpoch(capturedAt) then return end
     local account = self.accountDB
@@ -238,7 +242,12 @@ Addon:On("PLAYER_LOGOUT", function(self)
     if snapshots ~= nil and type(snapshots) ~= "table" or attempts ~= nil and type(attempts) ~= "table" then return end
     if newer(self, snapshots and snapshots[guid], capturedAt) or newer(self, attempts and attempts[guid], capturedAt)
         then return end
+    local stored = atLogout and snapshots and snapshots[guid]
+    local requested = type(stored) == "table" and stored.capturedAt == self.logoutSavedAt
+        and self:IsValidEpoch(stored.capturedAt) and capturedAt - stored.capturedAt <= REQUEST_WINDOW
+    if requested and report.cleared then return end
     local function failed()
+        if requested then return end
         attempts = attempts or {}
         attempts[guid] = { capturedAt = capturedAt, status = "error" }
         account.characterSnapshotAttempts = attempts
@@ -260,4 +269,26 @@ Addon:On("PLAYER_LOGOUT", function(self)
     snapshots[guid] = snapshot
     account.characterSnapshots = snapshots
     if attempts then attempts[guid] = nil end
-end)
+    return capturedAt
+end
+
+Addon:On("PLAYER_LOGOUT", function(self) save(self, true) end)
+
+-- A normal logout can drop the character before PLAYER_LOGOUT, so save as soon as one is requested, while every
+-- section still reads live. PLAYER_LOGOUT keeps that report unless the character is still readable (/reload).
+local function saveRequested(self)
+    if self.outOfWorld or self:InCombat() then return end -- the client refuses to log out in combat
+    local now = self:Now()
+    local age = self.logoutSavedAt and self:IsValidEpoch(now) and now - self.logoutSavedAt
+    if age and age >= 0 and age < REQUEST_REPEAT then return end
+    self.logoutSavedAt = save(self) or self.logoutSavedAt
+end
+
+-- Rest areas log out without a countdown, so hook the request itself (ConnectionDocumentation.lua, 71619).
+for _, name in ipairs({ "Logout", "Quit" }) do
+    if type(hooksecurefunc) == "function" and type(_G[name]) == "function" then
+        hooksecurefunc(name, function() Addon.Dispatch(nil, "FCE_LOGOUT_REQUESTED") end)
+    end
+end
+Addon.handlers.FCE_LOGOUT_REQUESTED = { saveRequested }
+for _, event in ipairs({ "PLAYER_CAMPING", "PLAYER_QUITING" }) do Addon:On(event, saveRequested) end

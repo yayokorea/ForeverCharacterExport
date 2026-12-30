@@ -9,6 +9,14 @@ GetBuildInfo = function() return "1.60.1", "70790", "Nov 3 2026", 16001 end
 SlashCmdList = {}
 Enum = {}
 date = os.date
+Logout, Quit = function() end, function() end
+hooksecurefunc = function(name, hook)
+    local original = _G[name]
+    _G[name] = function(...)
+        original(...)
+        hook(...)
+    end
+end
 
 local noop = function() end
 StartupFrameCount = 0

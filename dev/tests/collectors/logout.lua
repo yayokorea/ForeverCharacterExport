@@ -5,7 +5,7 @@ local Addon = AddonUnderTest
 
 local GUID = "Player-1-A"
 local SAVED = { "db", "accountDB", "lastReport", "handlerErrors", "equipmentCapture", "equipmentChanged", "bagCapture",
-    "outOfWorld", "bankOpen", "bankSnapshotNote", "bankSession", "bankDirty", "tradeSkillWindow" }
+    "outOfWorld", "logoutSavedAt", "bankOpen", "bankSnapshotNote", "bankSession", "bankDirty", "tradeSkillWindow" }
 
 local function link(id, name)
     return "|cffffffff|Hitem:" .. id .. "::::::::80:::::|h[" .. name .. "]|h|r"
@@ -333,4 +333,92 @@ Tests["logout.withdrawal_keeps_snapshots_information_and_non_empty_values"] = fu
     captured.savedAt = 100
     Addon:WithdrawEmpty("bags", captured)
     assert(captured.state.status == "empty")
+end
+
+-- A leveling character whose XP is dropped with the rest of the character on a normal logout.
+local function leveling(fn)
+    world(function(state)
+        state.level = 24
+        WithGlobals({
+            UnitLevel = function() return state.level end,
+            UnitXP = function() return state.live and 500 or 0 end,
+            UnitXPMax = function() return state.live and state.level < 60 and 20000 or 0 end,
+            GetMaxPlayerLevel = function() return 60 end,
+        }, function()
+            function state.leave(live, now)
+                Addon.Dispatch(nil, "PLAYER_LEAVING_WORLD")
+                state.live, state.now = live, now
+                Addon.Dispatch(nil, "PLAYER_LOGOUT")
+                local attempts = Addon.accountDB.characterSnapshotAttempts
+                return (Addon.accountDB.characterSnapshots or {})[GUID], attempts and attempts[GUID]
+            end
+            state.frames()
+            state.now = 150
+            fn(state)
+        end)
+    end)
+end
+
+local REQUESTS = {
+    Logout = function() Logout() end,
+    Quit = function() Quit() end,
+    PLAYER_CAMPING = function() Addon.Dispatch(nil, "PLAYER_CAMPING") end,
+    PLAYER_QUITING = function() Addon.Dispatch(nil, "PLAYER_QUITING") end,
+}
+
+Tests["logout.request_saves_the_live_character_before_the_client_drops_it"] = function()
+    for request, run in pairs(REQUESTS) do
+        for _, level in ipairs({ 24, 60 }) do
+            leveling(function(state)
+                state.level = level
+                run()
+                local saved, attempt = state.leave(false, 170)
+                assert(saved and saved.capturedAt == 150 and not attempt, request .. " did not save at level " .. level)
+                hasNot(saved.report, NOTE)
+                hasNot(saved.report, WITHDRAWN)
+                has(part(saved.report, "character"), level < 60 and "xp: 500 / 20000" or "xp: 500 / 0")
+                has(part(saved.report, "auras"), "Arcane Intellect (1459)")
+                has(part(saved.report, "bags"), "Spring Water (159) x5")
+            end)
+        end
+    end
+end
+
+Tests["logout.readable_data_still_replaces_the_requested_save"] = function()
+    leveling(function(state)
+        Logout()
+        local saved, attempt = state.leave(true, 170)
+        assert(saved.capturedAt == 170 and not attempt)
+    end)
+end
+
+Tests["logout.cancelled_request_does_not_hide_a_later_failure"] = function()
+    leveling(function(state)
+        Logout()
+        local saved, attempt = state.leave(false, 400)
+        assert(saved.capturedAt == 150, "the last good report stays")
+        assert(attempt.capturedAt == 400 and attempt.status == "error")
+    end)
+end
+
+Tests["logout.request_is_saved_once_and_only_when_allowed"] = function()
+    leveling(function(state)
+        local snapshots = function() return Addon.accountDB.characterSnapshots end
+        state.combat = true
+        Logout() -- the client refuses to log out in combat
+        assert(not snapshots())
+        state.combat = false
+        Addon:SetAutoSaveEnabled(false)
+        Logout()
+        assert(not snapshots(), "account export is opt-in")
+        Addon:SetAutoSaveEnabled(true)
+        Logout()
+        local saved = snapshots()[GUID]
+        state.now = 151
+        Addon.Dispatch(nil, "PLAYER_CAMPING")
+        assert(snapshots()[GUID] == saved, "the countdown follows the same request")
+        state.now = 180
+        Logout()
+        assert(snapshots()[GUID].capturedAt == 180, "a new request saves again")
+    end)
 end
