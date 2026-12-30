@@ -81,6 +81,7 @@ Addon:RegisterLocale("ptBR", {
     ["section.auras"] = "Bônus / Penalidades",
     ["section.flightpaths"] = "Rotas de Voo",
     ["section.addons"] = "AddOns",
+    ["section.bosskills"] = "Chefes derrotados",
     ["section.legacy"] = "Legado",
     ["section.classstate"] = "Estado da classe",
     ["section.combatdetails"] = "Detalhes de combate",
@@ -99,6 +100,8 @@ Addon:RegisterLocale("ptBR", {
     ["detail_tip.quests.full"] = "Resumo + lista completa de IDs e títulos de missões concluídas",
     ["detail_tip.skills.summary"] = "Apenas linhas de perícias principais",
     ["detail_tip.skills.full"] = "Resumo + subperícias de profissões",
+    ["detail_tip.bosskills.summary"] = "Chefes distintos e total de vitórias",
+    ["detail_tip.bosskills.full"] = "Inclui vitórias por chefe",
     ["detail_tip.legacy.summary"] = "Trilha de recompensas, árvores e até 80 desafios sem descrições",
     ["detail_tip.legacy.full"] = "Até 400 desafios com descrições completas",
     ["detail_tip.legacy.relevant"] = "Oculta apenas desafios comprovadamente não iniciados. Progresso desconhecido"
@@ -200,8 +203,8 @@ Addon:RegisterLocale("ptBR", {
     ["tooltip.reset_acc"] = "Após confirmar, descarta os ajustes personalizados da conta e restaura o perfil de "
         .. "base.",
     ["tooltip.preset_compact"] = "Apenas 8 seções principais em Resumo (saída mais curta).",
-    ["tooltip.preset_standard"] = "21 seções em Resumo; Profissões +Reagentes (15); Legado relevante.",
-    ["tooltip.preset_full"] = "21 seções em Completo; todas as missões; 250 feitiços; 200 receitas.",
+    ["tooltip.preset_standard"] = "22 seções em Resumo; Profissões +Reagentes (15); Legado relevante.",
+    ["tooltip.preset_full"] = "22 seções em Completo; todas as missões; 250 feitiços; 200 receitas.",
     ["tooltip.master_check"] = "Ativa ou desativa todas as seções no escopo atual.",
     ["tooltip.section_toggle"] = "Inclui ou exclui esta seção na próxima exportação.",
     ["tooltip.reset_one_title"] = "Redefinir esta seção",

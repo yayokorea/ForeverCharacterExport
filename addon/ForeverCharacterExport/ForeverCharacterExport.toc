@@ -77,6 +77,7 @@ Collectors/Auras.lua
 Collectors/FlightPaths.lua
 Collectors/Addons.lua
 Collectors/Legacy.lua
+Collectors/BossKills.lua
 Collectors/ClassState.lua
 Collectors/CombatDetails.lua
 Collectors/Professions.lua

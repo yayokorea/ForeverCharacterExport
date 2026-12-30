@@ -119,6 +119,7 @@ Addon:RegisterLocale("koKR", {
     ["section.auras"] = "버프/디버프",
     ["section.flightpaths"] = "비행 경로",
     ["section.addons"] = "애드온",
+    ["section.bosskills"] = "우두머리 처치",
     ["section.legacy"] = "유산",
     ["section.classstate"] = "직업 상태",
     ["section.combatdetails"] = "전투 세부 정보",
@@ -138,6 +139,8 @@ Addon:RegisterLocale("koKR", {
     ["detail_tip.quests.full"] = "요약 + 완료한 퀘스트 전체 ID, 제목 목록 포함",
     ["detail_tip.skills.summary"] = "상위 기술 줄만 표시",
     ["detail_tip.skills.full"] = "요약 + 전문기술 하위 기술 행 포함",
+    ["detail_tip.bosskills.summary"] = "처치한 우두머리 수와 총 처치 횟수",
+    ["detail_tip.bosskills.full"] = "우두머리별 누적 처치 횟수 포함",
     ["detail_tip.legacy.summary"] = "보상 트랙, 트리 + 도전과제 최대 80개 (설명 제외)",
     ["detail_tip.legacy.full"] = "도전과제 최대 400개와 각 도전과제 설명문 포함",
     ["detail_tip.legacy.relevant"] = "미시작이 확인된 항목만 숨깁니다. 진행 상태를 알 수 없"
@@ -248,9 +251,9 @@ Addon:RegisterLocale("koKR", {
     ["tooltip.reset_acc"] = "확인하면 계정의 사용자 설정을 지우고 기준 프리셋으로 돌아갑"
         .. "니다.",
     ["tooltip.preset_compact"] = "핵심 8개 구역만 켜고 전부 요약 (가장 짧은 출력)",
-    ["tooltip.preset_standard"] = "21개 수집 항목을 요약 중심으로 표시합니다. 전문기술 도안 "
+    ["tooltip.preset_standard"] = "22개 수집 항목을 요약 중심으로 표시합니다. 전문기술 도안 "
         .. "최대 15개와 필요 재료, 관련 유산 도전과제를 포함합니다.",
-    ["tooltip.preset_full"] = "21개 수집 항목을 상세히 표시합니다. 완료 퀘스트 전체, 주문 "
+    ["tooltip.preset_full"] = "22개 수집 항목을 상세히 표시합니다. 완료 퀘스트 전체, 주문 "
         .. "설명 최대 250개, 전문기술 도안 최대 200개를 포함합니다.",
     ["tooltip.master_check"] = "현재 범위의 모든 구역을 한 번에 켜거나 끕니다.",
     ["tooltip.section_toggle"] = "다음 내보내기에 이 항목을 포함할지 설정합니다.",

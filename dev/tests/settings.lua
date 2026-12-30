@@ -20,6 +20,31 @@ local function has(text, needle)
     assert(string.find(text, needle, 1, true), "missing '" .. needle .. "' in:\n" .. text)
 end
 
+Tests["settings.bosskills_custom_detail_and_disabled_exports"] = function()
+    withDb(freshDb(), function()
+        local reads = 0
+        WithGlobals({
+            GetStatisticsCategoryList = function() reads = reads + 1 return { 14821 } end,
+            GetCategoryNumAchievements = function() return 1 end,
+            GetStatistic = function() return "87", false, 1097 end,
+            GetAchievementInfo = function() return 1097, "Baron Rivendare kills (Stratholme)" end,
+        }, function()
+            local summary = Addon:Collect("test")
+            assert(summary.scope.bosskills.summary)
+            assert(Addon:SetSectionOption("bosskills", "detail", "full"))
+            local full = Addon:Collect("test")
+            assert(Addon:SetSectionOption("bosskills", "enabled", false))
+            local off = Addon:Collect("test")
+            assert(reads == 2 and off.scope.bosskills.disabled)
+            assert(not Addon:Report(off):find("## bosskills", 1, true))
+            has(Addon:Report(full), "Baron Rivendare kills (Stratholme): 87")
+            local text = Addon:Report(summary)
+            has(text, "Total recorded kills: 87")
+            assert(not text:find("Baron Rivendare", 1, true))
+        end)
+    end)
+end
+
 Tests["settings.logout_saves_full_reports_for_distinct_characters"] = function()
     withDb(freshDb(), function()
         local account = Addon.accountDB

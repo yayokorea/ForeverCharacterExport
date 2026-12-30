@@ -81,6 +81,7 @@ Addon:RegisterLocale("deDE", {
     ["section.auras"] = "Buffs / Debuffs",
     ["section.flightpaths"] = "Flugrouten",
     ["section.addons"] = "AddOns",
+    ["section.bosskills"] = "Bosskills",
     ["section.legacy"] = "Vermächtnis",
     ["section.classstate"] = "Klassenstatus",
     ["section.combatdetails"] = "Kampfdetails",
@@ -99,6 +100,8 @@ Addon:RegisterLocale("deDE", {
     ["detail_tip.quests.full"] = "Übersicht + vollständige Liste aller abgeschlossenen Quest-IDs & Titel",
     ["detail_tip.skills.summary"] = "Nur übergeordnete Fertigkeitszeilen",
     ["detail_tip.skills.full"] = "Übersicht + untergeordnete Berufsfertigkeiten",
+    ["detail_tip.bosskills.summary"] = "Anzahl verschiedener Bosse und Siege insgesamt",
+    ["detail_tip.bosskills.full"] = "Mit Siegen pro Boss",
     ["detail_tip.legacy.summary"] = "Belohnungspfad, Bäume & bis zu 80 Herausforderungen ohne Beschreibung",
     ["detail_tip.legacy.full"] = "Bis zu 400 Herausforderungen inkl. vollständiger Beschreibungen",
     ["detail_tip.legacy.relevant"] = "Nur nachweislich nicht begonnene Herausforderungen ausblenden. Unklarer "
@@ -199,8 +202,8 @@ Addon:RegisterLocale("deDE", {
     ["tooltip.reset_acc"] = "Nach Bestätigung eigene Kontoeinstellungen löschen und die Basisvorgabe "
         .. "wiederherstellen.",
     ["tooltip.preset_compact"] = "Nur 8 Kernabschnitte, alle als Übersicht (kürzeste Ausgabe).",
-    ["tooltip.preset_standard"] = "Alle 21 Abschnitte, meist Übersicht; Berufe +Reagenzien (15); Vermächtnis relevant.",
-    ["tooltip.preset_full"] = "Alle 21 Abschnitte in Details; alle Quests; 250 Zaubertexte; 200 Rezepte.",
+    ["tooltip.preset_standard"] = "Alle 22 Abschnitte, meist Übersicht; Berufe +Reagenzien (15); Vermächtnis relevant.",
+    ["tooltip.preset_full"] = "Alle 22 Abschnitte in Details; alle Quests; 250 Zaubertexte; 200 Rezepte.",
     ["tooltip.master_check"] = "Alle Abschnitte im gewählten Bereich auf einmal ein- oder ausschalten.",
     ["tooltip.section_toggle"] = "Diesen Abschnitt in den nächsten Export aufnehmen oder weglassen.",
     ["tooltip.reset_one_title"] = "Diesen Abschnitt zurücksetzen",

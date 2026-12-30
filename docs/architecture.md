@@ -12,17 +12,23 @@
 
 `addon/ForeverCharacterExport/ForeverCharacterExport.toc` loads modules in order:
 
-1. `Core.lua` — Registers collectors (`RegisterCollector`), guarded event dispatch (`On` under `pcall`), `ADDON_LOADED` version/DB initialization, `Addon.order` (21 sections), and `Collect()`.
+1. `Core.lua` — Registers collectors (`RegisterCollector`), guarded event dispatch (`On` under `pcall`), `ADDON_LOADED` version/DB initialization, `Addon.order` (22 sections), and `Collect()`.
 2. `Locale.lua` + `Locales/*.lua` — Runtime UI localization (10 non-English locales + English fallback). Reports always use English headings and status labels while preserving game-supplied names as returned by the client.
 3. `Compat.lua` — Guarded API invocation and deep-copy helpers (`Probe`, `ProbeFields`, `ProbeListField`, `Read`, `Val`, `Persist`, `Persisted`).
 4. `Format.lua` — Plain-text report formatting, status tags (`Describe`), and API result tallies (`Tally`). `Clean` removes UI escapes (colors, links, textures, atlases) and resolves plural and particle grammar escapes. `ItemDetails.lua` uses the shared tooltip reader to collect item-specific detail for Bags and Bank.
 5. `LogoutCapture.lua` — Session-only captures for the logout export (`RegisterLogoutCapture`, `QueueCapture`), detection of a character the client has already dropped (`InventoryCleared`), and withdrawal of unproven emptiness (`WithdrawEmpty`).
-6. `Collectors/*.lua` — 21 independent section collectors and formatters (`character`, `equipment`, `bags`, `bank`, `quests`, `talents`, `spells`, `pet`, `actionbars`, `skills`, `reputation`, `currency`, `auras`, `flightpaths`, `addons`, `legacy`, `classstate`, `combatdetails`, `professions`, `spelldetails`, `planning`).
+6. `Collectors/*.lua` — 22 independent section collectors and formatters (`character`, `equipment`, `bags`, `bank`, `quests`, `talents`, `spells`, `pet`, `actionbars`, `skills`, `reputation`, `currency`, `auras`, `flightpaths`, `addons`, `legacy`, `bosskills`, `classstate`, `combatdetails`, `professions`, `spelldetails`, `planning`).
 7. `Settings.lua` — Pure settings logic (account defaults, per-character overrides, presets, migration, section summaries, required user actions). Contains no UI widgets so it is directly unit-testable.
 8. `Export.lua` — Builds readable plain-text reports (`Report`) and raw Lua diagnostic dumps (`Export` / `/fce diag`), plus session-only `lastReport`.
 9. `UI.lua` — Main Results/Settings window, shared custom scrollbar, minimap button, AddOn Compartment callbacks, Blizzard Settings canvas launcher, and `/fce` (`/charexport`) slash commands.
 
 `Bindings.xml` sits at the add-on root and is discovered by the client separately from the TOC file list.
+
+## Boss Kills
+
+Compact omits this section. Standard counts distinct bosses with positive statistics and sums their kills. Full also reads localized names. Custom can change both settings. No event tracker or separate history is stored.
+
+The Camelot Statistics frame supplies the enumeration contract. Category 14821 comes from [Achievement_Category](https://wago.tools/db2/Achievement_Category/csv?build=1.60.1.71619). Check the [Achievement rows](https://wago.tools/db2/Achievement/csv?build=1.60.1.71619) for that category on build updates. Builds 71139 and 71619 share the same IDs. Ignore hidden non-kill achievements and flag unknown visible IDs as incomplete. Count Rivendare IDs 1097 and 15031 once using the larger visible value, since their overlap is unknown. Totals cover reported statistics only and do not measure dungeon runs or loot.
 
 ## API Safety and Probe Rules
 

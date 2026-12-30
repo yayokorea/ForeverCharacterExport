@@ -70,8 +70,13 @@ Record build, class, level, locale, combat state, expected vs. actual output, an
 7. **Account export**
    - Enable **Save on Logout or Reload**, run `/reload` on one character and log out of a second character with the option enabled. Inspect `WTF/Account/<account>/SavedVariables/ForeverCharacterExport.lua` for both reports, their timestamps, and sections that the manual report has disabled. Reload the first character again and confirm that its report is replaced while the second report remains. After logging back in, compare the character count (two on a fresh account), latest capture time (client local), and account-level path in Preferences with the file. Turn the option off, reload, and verify that both reports and their timestamps remain unchanged. Check the file hint and path in a narrow window and in the selected UI language.
 
-## Next live checks (unreleased changes, not verified in-game)
+## Boss Kills live check (build 71619, 2026-12-30)
 
+On a Korean client with no recorded boss kills, the expanded **우두머리 처치** category was blank. Category 14821 returned 30 rows. All 30 IDs were recognized and every row returned `"--"` with `skip=true`. Rivendare appeared as ID 15031 only. The Full export showed `## bosskills  [Empty]` and `<empty: no positive boss kill statistics reported>`.
+
+## Remaining live checks
+
+- With recorded kills, compare Character → Statistics and Boss Kills before and after opening the pane. Check Compact omission, Standard totals, Full localized rows, Custom overrides and a refresh after a kill. If both Rivendare IDs appear, confirm the larger value counts once. Repeat at logout for Account Export.
 - On an existing install, compare a one-section and an all-disabled report with raw diagnostics. Switched-off sections must have no readable bodies, yet diagnostics must retain explicit off states.
 - Confirm event registration status in diagnostics and that a new manual capture updates `/fce last` while a logout/reload capture does not change the active manual settings.
 - **Equipment at logout (issue #1):** With **Account Export** on, compare the saved equipment after `/reload`, a normal logout (both the countdown and an instant logout in a rest area), and **Exit Game**. All must list the same gear; a logout report may label it `[stale snapshot captured ...]` with a time from that session. Repeat after swapping a weapon, after removing all gear, and shortly after login.

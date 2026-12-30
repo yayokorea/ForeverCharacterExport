@@ -29,7 +29,9 @@ function Addon:SectionLabel(name)
 end
 
 local LEGACY_DETAIL_SECTIONS = { legacy = true, spelldetails = true, planning = true }
-Addon.detailSections = { "equipment", "bags", "bank", "quests", "skills", "legacy", "spelldetails", "planning" }
+Addon.detailSections = {
+    "equipment", "bags", "bank", "quests", "skills", "legacy", "bosskills", "spelldetails", "planning",
+}
 local DETAIL_SECTIONS = {}
 for _, name in ipairs(Addon.detailSections) do DETAIL_SECTIONS[name] = true end
 Addon.professionRecipeChoices = { 15, 50, 100, 200 }

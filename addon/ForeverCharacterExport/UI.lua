@@ -33,7 +33,7 @@ local WINDOW_NAME = "ForeverCharacterExportWindow"
 
 local SECTION_GROUPS = {
     { id = "core", sections = { "character", "equipment", "bags", "bank" } },
-    { id = "prog", sections = { "quests", "talents", "skills", "reputation", "currency", "legacy" } },
+    { id = "prog", sections = { "quests", "talents", "skills", "reputation", "currency", "legacy", "bosskills" } },
     { id = "combat", sections = { "spells", "spelldetails", "pet", "actionbars", "auras",
         "classstate", "combatdetails" } },
     { id = "other", sections = { "flightpaths", "professions", "planning", "addons" } },

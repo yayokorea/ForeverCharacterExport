@@ -81,6 +81,7 @@ Addon:RegisterLocale("frFR", {
     ["section.auras"] = "Buffs / Debuffs",
     ["section.flightpaths"] = "Trajets aériens",
     ["section.addons"] = "AddOns",
+    ["section.bosskills"] = "Boss vaincus",
     ["section.legacy"] = "Héritage",
     ["section.classstate"] = "État de la classe",
     ["section.combatdetails"] = "Détails du combat",
@@ -99,6 +100,8 @@ Addon:RegisterLocale("frFR", {
     ["detail_tip.quests.full"] = "Résumé + liste complète des ID et titres de quêtes terminées",
     ["detail_tip.skills.summary"] = "Lignes de compétences principales uniquement",
     ["detail_tip.skills.full"] = "Résumé + sous-compétences de métiers",
+    ["detail_tip.bosskills.summary"] = "Boss distincts et total des victoires",
+    ["detail_tip.bosskills.full"] = "Inclut les victoires par boss",
     ["detail_tip.legacy.summary"] = "Suivi de récompenses, arbres & jusqu'à 80 défis sans descriptions",
     ["detail_tip.legacy.full"] = "Jusqu'à 400 défis avec descriptions complètes",
     ["detail_tip.legacy.relevant"] = "Masque seulement les défis dont on sait qu’ils ne sont pas commencés. Les"
@@ -199,8 +202,8 @@ Addon:RegisterLocale("frFR", {
     ["tooltip.reset_acc"] = "Après confirmation, supprimer les réglages personnalisés du compte et rétablir le "
         .. "préréglage de base.",
     ["tooltip.preset_compact"] = "8 sections clés uniquement, tout en Résumé (sortie la plus courte).",
-    ["tooltip.preset_standard"] = "21 sections en Résumé ; Métiers +Composants (15) ; Héritage pertinent.",
-    ["tooltip.preset_full"] = "21 sections en Complet ; toutes les quêtes ; 250 sorts ; 200 recettes.",
+    ["tooltip.preset_standard"] = "22 sections en Résumé ; Métiers +Composants (15) ; Héritage pertinent.",
+    ["tooltip.preset_full"] = "22 sections en Complet ; toutes les quêtes ; 250 sorts ; 200 recettes.",
     ["tooltip.master_check"] = "Activer ou désactiver toutes les sections de la portée active.",
     ["tooltip.section_toggle"] = "Inclure ou exclure cette section lors du prochain export.",
     ["tooltip.reset_one_title"] = "Réinitialiser cette section",

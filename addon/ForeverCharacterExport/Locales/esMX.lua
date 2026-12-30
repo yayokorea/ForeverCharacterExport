@@ -81,6 +81,7 @@ Addon:RegisterLocale("esMX", {
     ["section.auras"] = "Beneficios / Perjuicios",
     ["section.flightpaths"] = "Rutas de vuelo",
     ["section.addons"] = "AddOns",
+    ["section.bosskills"] = "Jefes derrotados",
     ["section.legacy"] = "Legado",
     ["section.classstate"] = "Estado de clase",
     ["section.combatdetails"] = "Detalles de combate",
@@ -101,6 +102,8 @@ Addon:RegisterLocale("esMX", {
     ["detail_tip.quests.full"] = "Resumen + lista completa de IDs y títulos de misiones completadas",
     ["detail_tip.skills.summary"] = "Solo filas de habilidades principales",
     ["detail_tip.skills.full"] = "Resumen + subhabilidades de profesión",
+    ["detail_tip.bosskills.summary"] = "Jefes distintos y total de victorias",
+    ["detail_tip.bosskills.full"] = "Incluye las victorias por jefe",
     ["detail_tip.legacy.summary"] = "Ruta de recompensas, árboles y hasta 80 desafíos sin descripción",
     ["detail_tip.legacy.full"] = "Hasta 400 desafíos con descripciones completas",
     ["detail_tip.legacy.relevant"] = "Solo oculta los desafíos que se sabe que no se han iniciado. Los de progreso"
@@ -201,8 +204,8 @@ Addon:RegisterLocale("esMX", {
     ["tooltip.reset_acc"] = "Tras confirmar, borra los ajustes personalizados de cuenta y restaura el preajuste "
         .. "base.",
     ["tooltip.preset_compact"] = "Solo 8 secciones clave en Resumen (salida más corta).",
-    ["tooltip.preset_standard"] = "21 secciones en Resumen; Profesiones +Comp. (15); Legado relevante.",
-    ["tooltip.preset_full"] = "21 secciones en Completo; todas las misiones; 250 hechizos; 200 recetas.",
+    ["tooltip.preset_standard"] = "22 secciones en Resumen; Profesiones +Comp. (15); Legado relevante.",
+    ["tooltip.preset_full"] = "22 secciones en Completo; todas las misiones; 250 hechizos; 200 recetas.",
     ["tooltip.master_check"] = "Activa o desactiva todas las secciones del ámbito actual.",
     ["tooltip.section_toggle"] = "Incluye o excluye esta sección en la próxima exportación.",
     ["tooltip.reset_one_title"] = "Restablecer esta sección",

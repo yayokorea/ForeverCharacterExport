@@ -12,7 +12,7 @@ Addon.handlerErrors = {}
 Addon.order = {
     "character", "equipment", "bags", "bank", "quests", "talents", "spells", "pet", "actionbars",
     "skills", "reputation", "currency", "auras", "flightpaths", "addons",
-    "legacy", "classstate", "combatdetails", "professions", "spelldetails", "planning",
+    "legacy", "bosskills", "classstate", "combatdetails", "professions", "spelldetails", "planning",
 }
 
 -- collector(self, report, capture) -> raw section table; capture holds transient caches, never exported.

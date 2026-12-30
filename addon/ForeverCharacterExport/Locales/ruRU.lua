@@ -80,6 +80,7 @@ Addon:RegisterLocale("ruRU", {
     ["section.auras"] = "Баффы / Дебаффы",
     ["section.flightpaths"] = "Маршруты полётов",
     ["section.addons"] = "Модификации",
+    ["section.bosskills"] = "Убийства боссов",
     ["section.legacy"] = "Старинные награды",
     ["section.classstate"] = "Состояние класса",
     ["section.combatdetails"] = "Сведения о бое",
@@ -98,6 +99,8 @@ Addon:RegisterLocale("ruRU", {
     ["detail_tip.quests.full"] = "Сводка + полный список ID и названий выполненных заданий",
     ["detail_tip.skills.summary"] = "Только основные строки навыков",
     ["detail_tip.skills.full"] = "Сводка + вложенные строки навыков профессий",
+    ["detail_tip.bosskills.summary"] = "Число разных боссов и всего убийств",
+    ["detail_tip.bosskills.full"] = "Включает число убийств каждого босса",
     ["detail_tip.legacy.summary"] = "Шкала наград, древа и до 80 испытаний без описаний",
     ["detail_tip.legacy.full"] = "До 400 испытаний с полными описаниями",
     ["detail_tip.legacy.relevant"] = "Скрывает лишь испытания, которые точно не "
@@ -199,8 +202,8 @@ Addon:RegisterLocale("ruRU", {
     ["tooltip.reset_acc"] = "После подтверждения удалить свои настройки уч"
         .. "ётной записи и восстановить базовый набор.",
     ["tooltip.preset_compact"] = "Только 8 ключевых разделов в Сводке (самый короткий отчёт).",
-    ["tooltip.preset_standard"] = "Все 21 раздел в Сводке; Профессии +Реагенты (15); Наследие подходящее.",
-    ["tooltip.preset_full"] = "Все 21 раздел Подробно; все задания; 250 описаний; 200 рецептов.",
+    ["tooltip.preset_standard"] = "Все 22 раздела в Сводке; Профессии +Реагенты (15); Наследие подходящее.",
+    ["tooltip.preset_full"] = "Все 22 раздела Подробно; все задания; 250 описаний; 200 рецептов.",
     ["tooltip.master_check"] = "Включить или выключить все разделы в выбранной области.",
     ["tooltip.section_toggle"] = "Включает или исключает этот раздел при следующем экспорте.",
     ["tooltip.reset_one_title"] = "Сбросить этот раздел",

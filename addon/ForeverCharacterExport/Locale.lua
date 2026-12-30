@@ -182,6 +182,7 @@ Addon:RegisterLocale("enUS", {
     ["section.auras"] = "Buffs / Debuffs",
     ["section.flightpaths"] = "Flight Paths",
     ["section.addons"] = "AddOns",
+    ["section.bosskills"] = "Boss Kills",
     ["section.legacy"] = "Legacy",
     ["section.classstate"] = "Class State",
     ["section.combatdetails"] = "Combat Details",
@@ -201,6 +202,8 @@ Addon:RegisterLocale("enUS", {
     ["detail_tip.quests.full"] = "Summary + full list of completed quest IDs & titles",
     ["detail_tip.skills.summary"] = "Top-level skill rows only",
     ["detail_tip.skills.full"] = "Summary + nested profession child skill rows",
+    ["detail_tip.bosskills.summary"] = "Distinct bosses defeated and total recorded kills",
+    ["detail_tip.bosskills.full"] = "Includes recorded kills for each boss",
     ["detail_tip.legacy.summary"] = "Reward track, trees & up to 80 challenges without descriptions",
     ["detail_tip.legacy.full"] = "Up to 400 challenges including full challenge descriptions",
     ["detail_tip.legacy.relevant"] = "Hides confirmed unstarted challenges; keeps entries whose progress is unknown"
@@ -309,9 +312,9 @@ Addon:RegisterLocale("enUS", {
     ["tooltip.sync_char"] = "After confirmation, discard this character's Custom and follow Account Defaults.",
     ["tooltip.reset_acc"] = "After confirmation, discard this account's Custom and return to its base preset.",
     ["tooltip.preset_compact"] = "Core 8 sections only, all in Summary (shortest output).",
-    ["tooltip.preset_standard"] = "All 21 sections, mostly Summary; up to 15 recipes with reagents; Relevant Legacy"
+    ["tooltip.preset_standard"] = "All 22 sections, mostly Summary; up to 15 recipes with reagents; Relevant Legacy"
         .. ".",
-    ["tooltip.preset_full"] = "All 21 sections in Full; all completed quests; 250 spell descriptions; 200 recipes.",
+    ["tooltip.preset_full"] = "All 22 sections in Full; all completed quests; 250 spell descriptions; 200 recipes.",
     ["tooltip.master_check"] = "Enable or disable all sections in the current scope.",
     ["tooltip.section_toggle"] = "Include or exclude this section in the next export.",
     ["tooltip.reset_one_title"] = "Reset this section",

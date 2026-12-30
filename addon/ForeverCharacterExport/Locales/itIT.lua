@@ -81,6 +81,7 @@ Addon:RegisterLocale("itIT", {
     ["section.auras"] = "Buff / Debuff",
     ["section.flightpaths"] = "Percorsi di volo",
     ["section.addons"] = "AddOn",
+    ["section.bosskills"] = "Boss sconfitti",
     ["section.legacy"] = "Legacy",
     ["section.classstate"] = "Stato della classe",
     ["section.combatdetails"] = "Dati combattimento",
@@ -99,6 +100,8 @@ Addon:RegisterLocale("itIT", {
     ["detail_tip.quests.full"] = "Riepilogo + lista completa di ID e titoli delle missioni completate",
     ["detail_tip.skills.summary"] = "Solo righe delle abilità principali",
     ["detail_tip.skills.full"] = "Riepilogo + sotto-abilità delle professioni",
+    ["detail_tip.bosskills.summary"] = "Boss distinti e vittorie totali",
+    ["detail_tip.bosskills.full"] = "Include le vittorie per boss",
     ["detail_tip.legacy.summary"] = "Percorso ricompense, alberi e fino a 80 sfide senza descrizioni",
     ["detail_tip.legacy.full"] = "Fino a 400 sfide con descrizioni complete",
     ["detail_tip.legacy.relevant"] = "Nasconde solo le sfide che risultano non iniziate. I progressi sconosciuti "
@@ -199,8 +202,8 @@ Addon:RegisterLocale("itIT", {
     ["tooltip.reset_acc"] = "Dopo la conferma, elimina le impostazioni personalizzate dell'account e ripristina il "
         .. "preset di base.",
     ["tooltip.preset_compact"] = "Solo 8 sezioni principali in Riepilogo (output più breve).",
-    ["tooltip.preset_standard"] = "21 sezioni in Riepilogo; Professioni +Reagenti (15); Eredità rilevante.",
-    ["tooltip.preset_full"] = "21 sezioni Completo; tutte le missioni; 250 incantesimi; 200 ricette.",
+    ["tooltip.preset_standard"] = "22 sezioni in Riepilogo; Professioni +Reagenti (15); Eredità rilevante.",
+    ["tooltip.preset_full"] = "22 sezioni Completo; tutte le missioni; 250 incantesimi; 200 ricette.",
     ["tooltip.master_check"] = "Attiva o disattiva tutte le sezioni nell'ambito corrente.",
     ["tooltip.section_toggle"] = "Includi o escludi questa sezione nella prossima esportazione.",
     ["tooltip.reset_one_title"] = "Ripristina questa sezione",
